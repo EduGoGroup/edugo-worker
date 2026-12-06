@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
@@ -84,12 +86,92 @@ func TestRequestBytes_MatchGolden(t *testing.T) {
 
 func checkRequestBytes(t *testing.T, onCall llm.ModelCallObserver) {
 	t.Helper()
+	got := captureRequests(t, onCall, 0)
+
+	gotBytes, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBytes = append(gotBytes, '\n')
+	if *updateRequestBytes && onCall == nil {
+		if err := os.MkdirAll(filepath.Dir(requestBytesGolden), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(requestBytesGolden, gotBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantReqs := readGolden(t)
+	if len(wantReqs) != len(got) {
+		t.Fatalf("golden has %d requests, the client sent %d", len(wantReqs), len(got))
+	}
+	for i := range got {
+		if got[i] != wantReqs[i] {
+			t.Errorf("request %d (%s) differs from the golden:\n got: %+v\nwant: %+v", i, got[i].Name, got[i], wantReqs[i])
+		}
+	}
+}
+
+// readGolden reads the pinned requests of AR-MINT.2.
+func readGolden(t *testing.T) []capturedRequest {
+	t.Helper()
+	want, err := os.ReadFile(requestBytesGolden)
+	if err != nil {
+		t.Fatalf("reading golden (generate it with -update-request-bytes): %v", err)
+	}
+	var wantReqs []capturedRequest
+	if err := json.Unmarshal(want, &wantReqs); err != nil {
+		t.Fatalf("golden not parseable: %v", err)
+	}
+	return wantReqs
+}
+
+// TestRequestBytes_OnlyKeepAliveAdded pins what AR-MINT.3 changes in today's requests:
+// with a keep_alive of 30 minutes, every body of the AR-MINT.2 golden gets
+// `,"keep_alive":"30m0s"` before its last brace and nothing else; with zero, the body
+// is the golden one. The golden file itself does not change.
+func TestRequestBytes_OnlyKeepAliveAdded(t *testing.T) {
+	golden := readGolden(t)
+	t.Run("zero keep_alive is the golden", func(t *testing.T) {
+		got := captureRequests(t, nil, 0)
+		if len(got) != len(golden) {
+			t.Fatalf("golden has %d requests, the client sent %d", len(golden), len(got))
+		}
+		for i := range got {
+			if got[i] != golden[i] {
+				t.Errorf("request %d (%s) differs from the golden:\n got: %s\nwant: %s", i, got[i].Name, got[i].Body, golden[i].Body)
+			}
+		}
+	})
+	t.Run("30m adds only the suffix", func(t *testing.T) {
+		got := captureRequests(t, nil, 30*time.Minute)
+		if len(got) != len(golden) {
+			t.Fatalf("golden has %d requests, the client sent %d", len(golden), len(got))
+		}
+		const suffix = `,"keep_alive":"30m0s"}`
+		for i := range got {
+			want := golden[i]
+			if !strings.HasSuffix(want.Body, "}") {
+				t.Fatalf("golden body %d does not end in a brace", i)
+			}
+			want.Body = strings.TrimSuffix(want.Body, "}") + suffix
+			if got[i] != want {
+				t.Errorf("request %d (%s): only the keep_alive suffix may change:\n got: %s\nwant: %s", i, got[i].Name, got[i].Body, want.Body)
+			}
+		}
+	})
+}
+
+// captureRequests runs every request kind of the client against a recording stand-in
+// and returns them as they left, in order.
+func captureRequests(t *testing.T, onCall llm.ModelCallObserver, keepAlive time.Duration) []capturedRequest {
+	t.Helper()
 	rec := &bytesRecorder{}
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0, OnCall: onCall})
-	emb := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "golden-embed", OnCall: onCall})
+	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0, OnCall: onCall, KeepAlive: keepAlive})
+	emb := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "golden-embed", OnCall: onCall, KeepAlive: keepAlive})
 	ctx := context.Background()
 	retry := 0.3
 	prev := "resumen previo"
@@ -178,34 +260,5 @@ func checkRequestBytes(t *testing.T, onCall llm.ModelCallObserver) {
 	if len(got) != 16 {
 		t.Fatalf("expected 16 requests, got %d", len(got))
 	}
-
-	gotBytes, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	gotBytes = append(gotBytes, '\n')
-	if *updateRequestBytes && onCall == nil {
-		if err := os.MkdirAll(filepath.Dir(requestBytesGolden), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(requestBytesGolden, gotBytes, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(requestBytesGolden)
-	if err != nil {
-		t.Fatalf("reading golden (generate it with -update-request-bytes): %v", err)
-	}
-	var wantReqs []capturedRequest
-	if err := json.Unmarshal(want, &wantReqs); err != nil {
-		t.Fatalf("golden not parseable: %v", err)
-	}
-	if len(wantReqs) != len(got) {
-		t.Fatalf("golden has %d requests, the client sent %d", len(wantReqs), len(got))
-	}
-	for i := range got {
-		if got[i] != wantReqs[i] {
-			t.Errorf("request %d (%s) differs from the golden:\n got: %+v\nwant: %+v", i, got[i].Name, got[i], wantReqs[i])
-		}
-	}
+	return got
 }

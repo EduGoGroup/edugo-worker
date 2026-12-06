@@ -75,6 +75,28 @@ su mensaje, antes del candado; el material, la preparación y los embeddings lo 
 - La espera de cada turno sale en el log (`turno de inferencia tomado`, con `wait_ms`) y en el histograma
   `worker_inference_wait_seconds`, con la etiqueta `limiter` (`local` o `api`).
 
+## `keep_alive` y calentamiento al arrancar (AR-MINT.3)
+
+| Clave | Variable | Por defecto | Qué fija |
+|---|---|---|---|
+| `llm.local.keep_alive` | `LLM_LOCAL_KEEP_ALIVE` | `30m` | Cuánto guarda Ollama el modelo tras cada petición |
+| `llm.local.warmup` | `LLM_LOCAL_WARMUP` | `true` (en `config.yaml`) | Si el worker carga el modelo generador al arrancar |
+
+- Toda petición del worker a Ollama (`/api/generate` y `/api/embed`) lleva `keep_alive` con unidad
+  (`"30m0s"`), y ese valor **manda sobre el `OLLAMA_KEEP_ALIVE` del servidor**. Uno solo para el
+  generador y los embeddings.
+- `0` o ausente es el valor por defecto (`config.DefaultLocalKeepAlive`): el worker nunca manda 0, que
+  descargaría el modelo. Un negativo (`-1m`) es «para siempre», y la línea de arranque lo dice. Un valor
+  sin unidad (`-1`) no arranca: el cargador no lo lee como duración.
+- Con el calentamiento encendido, el worker pide a Ollama que cargue el modelo generador (un prompt vacío,
+  sin generar), en segundo plano y con su turno del tope local: las primeras llamadas esperan la carga en
+  la fila, fuera de su reloj de 120 s. Un intento. Sale «modelo cargado» con `load_duration_ms`, o
+  «calentamiento fallido; el worker sigue» con el error: el worker no muere por esto, y la primera
+  llamada de verdad carga el modelo como antes. El de embeddings no se calienta.
+- Si el worker apunta al Ollama de la Mac (`localhost`, el valor por defecto de `llm.local.base_url`), la
+  Mac carga el modelo cada vez que arranca el worker y lo guarda 30 minutos. Para no cargarlo:
+  `LLM_LOCAL_WARMUP=false`.
+
 ## Rescate de lo fallado en el carril de IA (HU-IA.6)
 
 El worker es el reloj del rescate (ADR 0050): cada `sweep_interval` llama a

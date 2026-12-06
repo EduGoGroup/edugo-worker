@@ -61,6 +61,9 @@ func Load() (*Config, error) {
 			// Tope de inferencias simultáneas por limitador (HU-IA.10).
 			"llm.local.max_in_flight": "LLM_LOCAL_MAX_IN_FLIGHT",
 			"llm.api.max_in_flight":   "LLM_API_MAX_IN_FLIGHT",
+			// keep_alive de Ollama y calentamiento al arrancar (AR-MINT.3).
+			"llm.local.keep_alive": "LLM_LOCAL_KEEP_ALIVE",
+			"llm.local.warmup":     "LLM_LOCAL_WARMUP",
 			// Rescate de lo fallado en el carril de IA (HU-IA.6).
 			"ai_rescue.enabled":                 "AI_RESCUE_ENABLED",
 			"ai_rescue.sweep_interval":          "AI_RESCUE_SWEEP_INTERVAL",

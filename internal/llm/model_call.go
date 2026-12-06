@@ -23,6 +23,11 @@ const (
 	CallEmbed             CallKind = "embed"
 )
 
+// CallWarmup is the load request the worker sends at startup (AR-MINT.3): it asks
+// Ollama to load the model without generating. It stays out of CallKinds, the closed
+// list of the calls that do the work: a warmup is not capped per kind.
+const CallWarmup CallKind = "warmup"
+
 // CallKinds is the closed list, in the fixed order of every per-kind table.
 func CallKinds() []CallKind {
 	return []CallKind{
