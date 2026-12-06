@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,7 +96,9 @@ type bankCaseRun struct {
 	ModelScore   *float64 `json:"model_score,omitempty"`   // el score del juicio global del modelo, si lo hubo
 	ScoreDiffers bool     `json:"score_differs,omitempty"` // el score del modelo, escalado, no es los puntos de Go
 	// ModelCalls es una entrada por petición a Ollama del caso (AR-MINT.2).
-	ModelCalls []modelCallRun `json:"model_calls"`
+	ModelCalls            []modelCallRun `json:"model_calls"`
+	CriterionVerdictFirst int            `json:"criterion_verdict_first,omitempty"`
+	PairVerdictFirst      int            `json:"pair_verdict_first,omitempty"`
 }
 
 // bankRunData es lo que se guarda en el historial.
@@ -231,8 +234,10 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 		IdeasFailed: audit.ideasError || audit.ideasEmpty,
 		Calls:       audit.calls, IdeasError: audit.ideasError, IdeasEmpty: audit.ideasEmpty,
 		ModelScore: audit.modelScore, Retries: audit.retries,
-		EmptyByRule: res.BlankByRule,
-		ModelCalls:  calls.take(),
+		EmptyByRule:           res.BlankByRule,
+		ModelCalls:            calls.take(),
+		CriterionVerdictFirst: audit.criterionVerdictFirst,
+		PairVerdictFirst:      audit.pairVerdictFirst,
 	}
 	if err == nil && audit.calls == 0 {
 		r.NoCalls = true
@@ -274,13 +279,15 @@ func classifyLaneError(err error) string {
 // guarda el score que dio el modelo, para compararlo con los puntos que salieron.
 type auditProvider struct {
 	llm.LLMProvider
-	calls      int
-	retries    int
-	subCalls   int
-	subInvalid int
-	ideasError bool
-	ideasEmpty bool
-	modelScore *float64
+	calls                 int
+	retries               int
+	subCalls              int
+	subInvalid            int
+	criterionVerdictFirst int
+	pairVerdictFirst      int
+	ideasError            bool
+	ideasEmpty            bool
+	modelScore            *float64
 }
 
 func (a *auditProvider) ReviewAnswer(ctx context.Context, req llm.ReviewRequest) (llm.ReviewResult, error) {
@@ -302,6 +309,9 @@ func (a *auditProvider) JudgePairEquivalence(ctx context.Context, req llm.PairEq
 	}
 	res, err := a.LLMProvider.JudgePairEquivalence(ctx, req)
 	a.countSub(res, err)
+	if err == nil && rawStartsWithVerdict(res.Raw) {
+		a.pairVerdictFirst++
+	}
 	return res, err
 }
 
@@ -311,6 +321,9 @@ func (a *auditProvider) CheckCriterion(ctx context.Context, req llm.CriterionChe
 	}
 	res, err := a.LLMProvider.CheckCriterion(ctx, req)
 	a.countSub(res, err)
+	if err == nil && rawStartsWithVerdict(res.Raw) {
+		a.criterionVerdictFirst++
+	}
 	return res, err
 }
 
@@ -334,6 +347,23 @@ func (a *auditProvider) countSub(res llm.ReviewResult, err error) {
 	}
 }
 
+// rawStartsWithVerdict indica si la primera clave del objeto JSON crudo del modelo es
+// "verdict" (decisión 10 de HU-MINT.2: mide si el esquema llevó al modelo a emitir el
+// veredicto antes que el comentario).
+func rawStartsWithVerdict(raw json.RawMessage) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return false
+	}
+	key, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	s, ok := key.(string)
+	return ok && s == "verdict"
+}
+
 func orDash(s string) string {
 	if s == "" {
 		return "—"
@@ -343,22 +373,24 @@ func orDash(s string) string {
 
 // bankRunRow es una fila de la tabla del modelo, por categoría.
 type bankRunRow struct {
-	Kind          string `json:"kind"`
-	Category      string `json:"category"`
-	Arrive        int    `json:"arrive"`
-	Hits          int    `json:"hits"`
-	FalseHits     int    `json:"false_hits"`
-	FalseMisses   int    `json:"false_misses"`
-	Invalid       int    `json:"invalid"`
-	ProviderError int    `json:"provider_errors"`
-	SubCalls      int    `json:"sub_calls"`
-	SubInvalid    int    `json:"sub_invalid"`
-	EmptyByRule   int    `json:"empty_by_rule"`
-	NoCalls       int    `json:"no_calls"`
-	Retries       int    `json:"retries"`
-	IdeasError    int    `json:"ideas_error"`
-	IdeasEmpty    int    `json:"ideas_empty"`
-	ScoreDiffers  int    `json:"score_differs"`
+	Kind                  string `json:"kind"`
+	Category              string `json:"category"`
+	Arrive                int    `json:"arrive"`
+	Hits                  int    `json:"hits"`
+	FalseHits             int    `json:"false_hits"`
+	FalseMisses           int    `json:"false_misses"`
+	Invalid               int    `json:"invalid"`
+	ProviderError         int    `json:"provider_errors"`
+	SubCalls              int    `json:"sub_calls"`
+	SubInvalid            int    `json:"sub_invalid"`
+	EmptyByRule           int    `json:"empty_by_rule"`
+	NoCalls               int    `json:"no_calls"`
+	Retries               int    `json:"retries"`
+	IdeasError            int    `json:"ideas_error"`
+	IdeasEmpty            int    `json:"ideas_empty"`
+	ScoreDiffers          int    `json:"score_differs"`
+	CriterionVerdictFirst int    `json:"criterion_verdict_first"`
+	PairVerdictFirst      int    `json:"pair_verdict_first"`
 }
 
 // bankTable agrupa los casos por categoría, en el orden en que aparecen.
@@ -381,6 +413,8 @@ func bankTable(runs []bankCaseRun) []bankRunRow {
 		row.IdeasError += b2i(r.IdeasError)
 		row.IdeasEmpty += b2i(r.IdeasEmpty)
 		row.ScoreDiffers += b2i(r.ScoreDiffers)
+		row.CriterionVerdictFirst += r.CriterionVerdictFirst
+		row.PairVerdictFirst += r.PairVerdictFirst
 		switch r.Outcome {
 		case bankHit:
 			row.Hits++
@@ -406,13 +440,13 @@ func bankRunMarkdown(info runInfo, bankSum string, bankCases int, table []bankRu
 	fmt.Fprintf(&b, "Modelo: %s (digest %s, Ollama %s), temperatura %.0f. Worker %s (árbol sucio: %v).\n",
 		info.Model, orDash(info.ModelDigest), orDash(info.OllamaVersion), info.Temperature, info.WorkerCommit, info.WorkerDirty)
 	fmt.Fprintf(&b, "Banco: sha256 %s, %d casos.\n\n", bankSum, bankCases)
-	b.WriteString("| Tipo | Categoría | Llegan | Aciertos | Falsos aciertos | Falsos rechazos | Inválidas | Errores del proveedor | Sub-llamadas | Sub-veredictos inválidos | Vacías por regla | Sin llamadas | Reintentos | Ideas con error | Ideas vacías | Score del modelo ≠ puntos |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Tipo | Categoría | Llegan | Aciertos | Falsos aciertos | Falsos rechazos | Inválidas | Errores del proveedor | Sub-llamadas | Sub-veredictos inválidos | Vacías por regla | Sin llamadas | Reintentos | Ideas con error | Ideas vacías | Score del modelo ≠ puntos | Criterio verdict 1º | Par verdict 1º |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	var t bankRunRow
 	for _, r := range table {
-		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
 			r.Kind, r.Category, r.Arrive, r.Hits, r.FalseHits, r.FalseMisses, r.Invalid, r.ProviderError, r.SubCalls, r.SubInvalid,
-			r.EmptyByRule, r.NoCalls, r.Retries, r.IdeasError, r.IdeasEmpty, r.ScoreDiffers)
+			r.EmptyByRule, r.NoCalls, r.Retries, r.IdeasError, r.IdeasEmpty, r.ScoreDiffers, r.CriterionVerdictFirst, r.PairVerdictFirst)
 		t.Arrive += r.Arrive
 		t.Hits += r.Hits
 		t.FalseHits += r.FalseHits
@@ -427,10 +461,12 @@ func bankRunMarkdown(info runInfo, bankSum string, bankCases int, table []bankRu
 		t.IdeasError += r.IdeasError
 		t.IdeasEmpty += r.IdeasEmpty
 		t.ScoreDiffers += r.ScoreDiffers
+		t.CriterionVerdictFirst += r.CriterionVerdictFirst
+		t.PairVerdictFirst += r.PairVerdictFirst
 	}
-	fmt.Fprintf(&b, "| **total** | | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+	fmt.Fprintf(&b, "| **total** | | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
 		t.Arrive, t.Hits, t.FalseHits, t.FalseMisses, t.Invalid, t.ProviderError, t.SubCalls, t.SubInvalid,
-		t.EmptyByRule, t.NoCalls, t.Retries, t.IdeasError, t.IdeasEmpty, t.ScoreDiffers)
+		t.EmptyByRule, t.NoCalls, t.Retries, t.IdeasError, t.IdeasEmpty, t.ScoreDiffers, t.CriterionVerdictFirst, t.PairVerdictFirst)
 	return b.String()
 }
 

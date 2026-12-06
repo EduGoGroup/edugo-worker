@@ -46,8 +46,10 @@ func BuildPairEquivalencePrompt(req PairEquivalenceRequest) string {
 // BuildCriterionCheckPrompt arma el prompt BINARIO de cumplimiento de UN criterio
 // (plan 042 F4b). Mínimo, del mismo estilo que BuildPairEquivalencePrompt: el modelo
 // solo decide si la RESPUESTA DEL ALUMNO cumple el CRITERIO dado. Anti-envoltorio,
-// anti-injection (<<< >>>), SOLO JSON {verdict,score,feedback} binario. La agregación
-// a un veredicto global la hace el worker de forma determinista.
+// anti-injection (<<< >>>), SOLO JSON {verdict,score,feedback} binario. Lo fijo y la
+// respuesta van delante del criterio para estabilizar el prefijo entre criterios de una
+// misma respuesta (HU-MINT.2). La agregación a un veredicto global la hace el worker de
+// forma determinista.
 func BuildCriterionCheckPrompt(req CriterionCheckRequest) string {
 	lang := req.Language
 	if lang == "" {
@@ -81,10 +83,11 @@ func BuildCriterionCheckPrompt(req CriterionCheckRequest) string {
 	if req.ExpectedAnswer != "" {
 		b.WriteString("RESPUESTA ESPERADA (contexto):\n" + req.ExpectedAnswer + "\n\n")
 	}
-	b.WriteString("CRITERIO A COMPROBAR:\n" + req.Criterion + "\n\n")
 	// F4 (D-045.9): si el alumno ya trae sus ideas extraídas, se ofrecen como AYUDA
-	// (ideas ya separadas de la prosa) SIN quitar la respuesta cruda de abajo. Vacío →
-	// el prompt queda EXACTAMENTE como antes de F4.
+	// (ideas ya separadas de la prosa) SIN quitar la respuesta cruda de abajo. Todo
+	// hasta aquí (reglas, pregunta, esperada, ideas y respuesta) es igual para todos
+	// los criterios de la misma respuesta; el criterio va detrás para estabilizar el
+	// prefijo (HU-MINT.2).
 	if len(req.ExtractedIdeas) > 0 {
 		b.WriteString("IDEAS EXTRAÍDAS DEL ALUMNO (ayuda; ideas ya separadas de su respuesta):\n")
 		for _, idea := range req.ExtractedIdeas {
@@ -96,6 +99,7 @@ func BuildCriterionCheckPrompt(req CriterionCheckRequest) string {
 	}
 	b.WriteString("RESPUESTA DEL ALUMNO (texto a evaluar, delimitado por <<< >>>):\n")
 	b.WriteString("<<<\n" + req.StudentAnswer + "\n>>>\n\n")
+	b.WriteString("CRITERIO A COMPROBAR:\n" + req.Criterion + "\n\n")
 	b.WriteString("Responde AHORA solo con el objeto JSON, empezando por {\"verdict\": ... y sin ninguna clave envolvente:\n")
 	return b.String()
 }
