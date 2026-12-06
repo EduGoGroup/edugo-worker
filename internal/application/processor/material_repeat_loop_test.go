@@ -39,12 +39,14 @@ type fakeOllamaCall struct {
 }
 
 // fakeOllama answers /api/generate. loops says, per kind, which calls (1-based, counted
-// per kind) get Ollama's repeat-limit 500; every other call gets a valid output.
+// per kind) get Ollama's repeat-limit 500; lengthCuts says which calls return 200 with
+// done_reason "length" and truncated JSON; every other call gets a valid output.
 type fakeOllama struct {
-	mu    sync.Mutex
-	loops map[string]map[int]bool
-	seen  map[string]int
-	calls []fakeOllamaCall
+	mu         sync.Mutex
+	loops      map[string]map[int]bool
+	lengthCuts map[string]map[int]bool
+	seen       map[string]int
+	calls      []fakeOllamaCall
 }
 
 func (f *fakeOllama) handler(t *testing.T) http.HandlerFunc {
@@ -70,11 +72,21 @@ func (f *fakeOllama) handler(t *testing.T) http.HandlerFunc {
 		n := f.seen[kind]
 		f.calls = append(f.calls, fakeOllamaCall{kind: kind, options: body.Options})
 		loop := f.loops[kind][n]
+		lengthCut := f.lengthCuts[kind][n]
 		f.mu.Unlock()
 
 		if loop {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(repeatLimitBody))
+			return
+		}
+		if lengthCut {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"response":    `{"version":1,"trunc`,
+				"done":        true,
+				"done_reason": "length",
+				"eval_count":  1024,
+			})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"response": output, "done": true})
@@ -96,7 +108,12 @@ func (f *fakeOllama) ofKind(kind string) []fakeOllamaCall {
 // server's record and the pipeline mock.
 func runRepeatLoopCase(t *testing.T, loops map[string]map[int]bool) (*fakeOllama, *mockMaterialPipeline) {
 	t.Helper()
-	fake := &fakeOllama{loops: loops, seen: map[string]int{}}
+	return runMaterialCase(t, loops, nil)
+}
+
+func runMaterialCase(t *testing.T, loops, lengthCuts map[string]map[int]bool) (*fakeOllama, *mockMaterialPipeline) {
+	t.Helper()
+	fake := &fakeOllama{loops: loops, lengthCuts: lengthCuts, seen: map[string]int{}}
 	srv := httptest.NewServer(fake.handler(t))
 	defer srv.Close()
 
