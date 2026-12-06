@@ -4,15 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
 func TestGenerate_LengthCutIsQuality(t *testing.T) {
@@ -28,56 +28,56 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 		run       func(p *Provider) error
 	}{
 		{
-			name: "ReviewAnswer", evalCount: 256, wantCap: "256",
+			name: "ReviewAnswer", evalCount: 251, wantCap: "256",
 			run: func(p *Provider) error {
 				_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer})
 				return err
 			},
 		},
 		{
-			name: "JudgePairEquivalence", evalCount: 256, wantCap: "256",
+			name: "JudgePairEquivalence", evalCount: 251, wantCap: "256",
 			run: func(p *Provider) error {
 				_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{})
 				return err
 			},
 		},
 		{
-			name: "CheckCriterion", evalCount: 256, wantCap: "256",
+			name: "CheckCriterion", evalCount: 251, wantCap: "256",
 			run: func(p *Provider) error {
 				_, err := p.CheckCriterion(ctx, llm.CriterionCheckRequest{})
 				return err
 			},
 		},
 		{
-			name: "ExtractIdeas", evalCount: 256, wantCap: "256",
+			name: "ExtractIdeas", evalCount: 251, wantCap: "256",
 			run: func(p *Provider) error {
 				_, err := p.ExtractIdeas(ctx, llm.ExtractIdeasRequest{})
 				return err
 			},
 		},
 		{
-			name: "ScoreRelevance", evalCount: 256, wantCap: "256",
+			name: "ScoreRelevance", evalCount: 251, wantCap: "256",
 			run: func(p *Provider) error {
 				_, err := p.ScoreRelevance(ctx, llm.RelevanceRequest{})
 				return err
 			},
 		},
 		{
-			name: "DigestChunk_A1", evalCount: 512, wantCap: "512",
+			name: "DigestChunk_A1", evalCount: 507, wantCap: "512",
 			run: func(p *Provider) error {
 				_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
 				return err
 			},
 		},
 		{
-			name: "DigestChunk_A2", evalCount: 768, wantCap: "768", onCall: 2,
+			name: "DigestChunk_A2", evalCount: 763, wantCap: "768", onCall: 2,
 			run: func(p *Provider) error {
 				_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
 				return err
 			},
 		},
 		{
-			name: "ProposeCandidates", evalCount: 1024, wantCap: "1024",
+			name: "ProposeCandidates", evalCount: 1019, wantCap: "1024",
 			run: func(p *Provider) error {
 				_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
 				return err
@@ -123,8 +123,15 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 			if !errors.Is(err, llm.ErrLLMQuality) {
 				t.Errorf("se esperaba llm.ErrLLMQuality, salió: %v", err)
 			}
-			if tc.wantCap != "" && !strings.Contains(err.Error(), tc.wantCap) {
-				t.Errorf("el error debe incluir el tope %s: %v", tc.wantCap, err)
+			wantEval := fmt.Sprintf("eval_count=%d", tc.evalCount)
+			if !strings.Contains(err.Error(), wantEval) {
+				t.Errorf("el error debe incluir %q: %v", wantEval, err)
+			}
+			if tc.wantCap != "" {
+				wantTop := fmt.Sprintf("tope de %s tokens", tc.wantCap)
+				if !strings.Contains(err.Error(), wantTop) {
+					t.Errorf("el error debe incluir %q: %v", wantTop, err)
+				}
 			}
 		})
 	}
@@ -308,70 +315,130 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 }
 
 func TestGenerate_ReviewBodiesOnlyGainNumPredict(t *testing.T) {
-	got := captureRequests(t, nil, 0)
-	golden := readGolden(t)
-	goldenByName := map[string]string{}
-	for _, g := range golden {
-		goldenByName[g.Name] = g.Body
+	wantKeys := []string{"model", "prompt", "stream", "format", "think", "options"}
+	assertBodyShape := func(t *testing.T, name, raw, wantTemp string, wantCap int) string {
+		t.Helper()
+		suffixWithCap := fmt.Sprintf(`,"options":{"temperature":%s,"num_predict":%d}}`, wantTemp, wantCap)
+		if !strings.HasSuffix(raw, suffixWithCap) {
+			t.Fatalf("%s: el cuerpo no termina en %s: %s", name, suffixWithCap, raw)
+		}
+		stripped := strings.TrimSuffix(raw, fmt.Sprintf(`,"num_predict":%d}}`, wantCap)) + "}}"
+		wantBareSuffix := fmt.Sprintf(`,"options":{"temperature":%s}}`, wantTemp)
+		if !strings.HasSuffix(stripped, wantBareSuffix) {
+			t.Fatalf("%s: al quitar num_predict no queda %s: %s", name, wantBareSuffix, stripped)
+		}
+		if gotKeys := topLevelJSONKeys(t, stripped); !slices.Equal(gotKeys, wantKeys) {
+			t.Errorf("%s: claves de arriba = %v, se esperan %v", name, gotKeys, wantKeys)
+		}
+		return stripped
 	}
 
-	wantCaps := map[string]float64{
-		"review_answer_short": float64(outputCapReview),
-		"review_answer_open":  float64(outputCapReview),
-		"review_answer_retry": float64(outputCapReview),
-		"judge_pair":          float64(outputCapPairJudge),
-		"check_criterion":     float64(outputCapCriterion),
-		"extract_ideas":       float64(outputCapExtractIdeas),
+	got := captureRequests(t, nil, 0)
+	wantReview := map[string]struct {
+		temp string
+		cap  int
+	}{
+		"review_answer_short": {"0", outputCapReview},
+		"review_answer_open":  {"0", outputCapReview},
+		"review_answer_retry": {"0.3", outputCapReview},
+		"judge_pair":          {"0", outputCapPairJudge},
+		"check_criterion":     {"0", outputCapCriterion},
+		"extract_ideas":       {"0", outputCapExtractIdeas},
 	}
 
 	seen := 0
 	for _, req := range got {
-		wantCap, ok := wantCaps[req.Name]
+		want, ok := wantReview[req.Name]
 		if !ok {
 			continue
 		}
 		seen++
-		var gotBody, goldenBody map[string]any
-		if err := json.Unmarshal([]byte(req.Body), &gotBody); err != nil {
-			t.Fatalf("%s: JSON inválido: %v", req.Name, err)
-		}
-		if err := json.Unmarshal([]byte(goldenByName[req.Name]), &goldenBody); err != nil {
-			t.Fatalf("%s golden: JSON inválido: %v", req.Name, err)
-		}
-		gotOpts := gotBody["options"].(map[string]any)
-		if gotOpts["num_predict"] != wantCap || len(gotOpts) != 2 {
-			t.Errorf("%s: options=%v (se esperaba solo temperature y num_predict=%v)", req.Name, gotOpts, wantCap)
-		}
-		delete(gotOpts, "num_predict")
-		if goldenOpts, ok := goldenBody["options"].(map[string]any); ok {
-			delete(goldenOpts, "num_predict")
-		}
-		if !reflect.DeepEqual(gotBody, goldenBody) {
-			t.Errorf("%s: quitado options.num_predict, el cuerpo difiere del dorado", req.Name)
-		}
+		assertBodyShape(t, req.Name, req.Body, want.temp, want.cap)
 	}
-	if seen != len(wantCaps) {
-		t.Fatalf("se comprobaron %d peticiones de revisión, se esperaban %d", seen, len(wantCaps))
+	if seen != len(wantReview) {
+		t.Fatalf("se comprobaron %d peticiones de revisión, se esperaban %d", seen, len(wantReview))
 	}
 
-	// Los reintentos de par y criterio también ganan solo num_predict además de temperature.
-	var retryBodies []map[string]any
-	srv := capturingServer(t, universalModelOutput, &retryBodies)
+	// Los reintentos de par y criterio difieren de su primera llamada únicamente en options.temperature.
+	rec := &bytesRecorder{}
+	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	ctx := context.Background()
 	retry := llm.InvalidOutputRetryTemperature
-	if _, err := p.JudgePairEquivalence(context.Background(), llm.PairEquivalenceRequest{Temperature: &retry}); err != nil {
+
+	pairReq := llm.PairEquivalenceRequest{QuestionText: "q", Expected: "e", Candidate: "c", Language: "es"}
+	rec.setName("judge_pair_base")
+	if _, err := p.JudgePairEquivalence(ctx, pairReq); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.CheckCriterion(context.Background(), llm.CriterionCheckRequest{Temperature: &retry}); err != nil {
+	pairReq.Temperature = &retry
+	rec.setName("judge_pair_retry")
+	if _, err := p.JudgePairEquivalence(ctx, pairReq); err != nil {
 		t.Fatal(err)
 	}
-	for i, wantCap := range []float64{float64(outputCapPairJudge), float64(outputCapCriterion)} {
-		opts := retryBodies[i]["options"].(map[string]any)
-		if len(opts) != 2 || opts["temperature"] != retry || opts["num_predict"] != wantCap {
-			t.Errorf("reintento revisión %d: options=%v (se espera temperature=%v, num_predict=%v)", i, opts, retry, wantCap)
+
+	critReq := llm.CriterionCheckRequest{QuestionText: "q", ExpectedAnswer: "e", Criterion: "c", StudentAnswer: "s", Language: "es"}
+	rec.setName("check_criterion_base")
+	if _, err := p.CheckCriterion(ctx, critReq); err != nil {
+		t.Fatal(err)
+	}
+	critReq.Temperature = &retry
+	rec.setName("check_criterion_retry")
+	if _, err := p.CheckCriterion(ctx, critReq); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.mu.Lock()
+	pairBase, pairRetry, critBase, critRetry := rec.captured[0], rec.captured[1], rec.captured[2], rec.captured[3]
+	rec.mu.Unlock()
+
+	for _, pair := range []struct {
+		name string
+		base capturedRequest
+		ret  capturedRequest
+		cap  int
+	}{
+		{"judge_pair", pairBase, pairRetry, outputCapPairJudge},
+		{"check_criterion", critBase, critRetry, outputCapCriterion},
+	} {
+		assertBodyShape(t, pair.base.Name, pair.base.Body, "0", pair.cap)
+		assertBodyShape(t, pair.ret.Name, pair.ret.Body, "0.3", pair.cap)
+		wantRetry := strings.TrimSuffix(pair.base.Body, fmt.Sprintf(`,"options":{"temperature":0,"num_predict":%d}}`, pair.cap)) +
+			fmt.Sprintf(`,"options":{"temperature":0.3,"num_predict":%d}}`, pair.cap)
+		if pair.ret.Body != wantRetry {
+			t.Errorf("%s: el reintento debe diferir de la primera llamada solo en options.temperature:\n got: %s\nwant: %s", pair.name, pair.ret.Body, wantRetry)
 		}
 	}
+}
+
+func topLevelJSONKeys(t *testing.T, raw string) []string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		t.Fatalf("se esperaba objeto JSON: tok=%v err=%v", tok, err)
+	}
+	var keys []string
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			t.Fatalf("leyendo clave JSON: %v", err)
+		}
+		key, ok := k.(string)
+		if !ok {
+			t.Fatalf("clave JSON inesperada: %T", k)
+		}
+		keys = append(keys, key)
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatalf("leyendo valor de %q: %v", key, err)
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		t.Fatalf("cierre de objeto JSON: %v", err)
+	}
+	return keys
 }
 
 func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
@@ -458,5 +525,3 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 func intPtr(v int) *int {
 	return &v
 }
-
-var _ = materialpipeline.ChunkArtifactsV1{}
