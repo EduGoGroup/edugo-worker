@@ -49,6 +49,11 @@ type Config struct {
 	// Limiter caps the inferences in flight against this Ollama (HU-IA.10). Every
 	// generation asks its turn right before the HTTP request opens; nil is "no cap".
 	Limiter *inferencecap.Limiter
+	// OnCall receives one record per request opened against Ollama: kind, tokens,
+	// timings, done_reason and the raw output (AR-MINT.2). It runs inside the turn,
+	// before the method returns (also before an error), so it must not block. nil is
+	// today's behaviour: nothing is recorded and no request changes.
+	OnCall llm.ModelCallObserver
 }
 
 // Provider es la implementación Ollama de llm.LLMProvider.
@@ -58,6 +63,7 @@ type Provider struct {
 	temperature float64
 	httpClient  *http.Client
 	limiter     *inferencecap.Limiter
+	onCall      llm.ModelCallObserver
 }
 
 // New construye el provider Ollama a partir de su config.
@@ -72,6 +78,7 @@ func New(cfg Config) *Provider {
 		temperature: cfg.Temperature,
 		httpClient:  &http.Client{Timeout: timeout},
 		limiter:     cfg.Limiter,
+		onCall:      cfg.OnCall,
 	}
 }
 
@@ -108,16 +115,25 @@ type generateOptions struct {
 	Seed *int `json:"seed,omitempty"`
 }
 
-// generateResponse es la respuesta (con stream:false, un solo objeto).
+// generateResponse es la respuesta (con stream:false, un solo objeto), con los tiempos
+// y los tokens que Ollama manda junto al texto (AR-MINT.2).
 type generateResponse struct {
 	Response string `json:"response"`
 	Done     bool   `json:"done"`
+	generateMetrics
+}
+
+// generation is what one /api/generate request leaves inside the package: the text and
+// its record (done_reason and tokens, for the per-kind cap of HU-MINT.1).
+type generation struct {
+	text string
+	call llm.ModelCall
 }
 
 // GenerateAssessment pide al modelo un JSON del contrato assessment_import v1.
 func (p *Provider) GenerateAssessment(ctx context.Context, material llm.MaterialInput, params llm.GenerationParams) (json.RawMessage, error) {
 	prompt := llm.BuildGenerationPrompt(material, params)
-	out, err := p.generate(ctx, prompt)
+	out, err := p.generate(ctx, llm.CallGenerateAssessment, prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +148,7 @@ var jsonFormat = json.RawMessage(`"json"`)
 // tipo de pregunta en format. El resultado lleva el crudo: lo revalida quien llama.
 func (p *Provider) ReviewAnswer(ctx context.Context, req llm.ReviewRequest) (llm.ReviewResult, error) {
 	schema := llm.VerdictSchema(llm.ReviewVerdicts(req.QuestionType)).JSON()
-	out, err := p.generateFormat(ctx, llm.BuildReviewPrompt(req), p.temperatureFor(req.Temperature), schema)
+	out, err := p.generateFormat(ctx, llm.CallReviewAnswer, llm.BuildReviewPrompt(req), p.temperatureFor(req.Temperature), schema)
 	if err != nil {
 		return llm.ReviewResult{}, err
 	}
@@ -145,7 +161,7 @@ func (p *Provider) ReviewAnswer(ctx context.Context, req llm.ReviewRequest) (llm
 // thinking. El caller valida el JSON contra el contrato antes de persistirlo.
 func (p *Provider) PrepareQuestion(ctx context.Context, req llm.PrepRequest) (json.RawMessage, error) {
 	prompt := llm.BuildPrepPrompt(req)
-	out, err := p.generateFormat(ctx, prompt, p.temperatureFor(req.Temperature), jsonFormat)
+	out, err := p.generateFormat(ctx, llm.CallPrepareQuestion, prompt, p.temperatureFor(req.Temperature), jsonFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +173,7 @@ func (p *Provider) PrepareQuestion(ctx context.Context, req llm.PrepRequest) (js
 // también al juez del dedupe, que usa esta llamada: solo le restringe la forma.
 func (p *Provider) JudgePairEquivalence(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
 	schema := llm.VerdictSchema(llm.BinaryVerdicts).JSON()
-	out, err := p.generateFormat(ctx, llm.BuildPairEquivalencePrompt(req), p.temperatureFor(req.Temperature), schema)
+	out, err := p.generateFormat(ctx, llm.CallJudgePair, llm.BuildPairEquivalencePrompt(req), p.temperatureFor(req.Temperature), schema)
 	if err != nil {
 		return llm.ReviewResult{}, err
 	}
@@ -168,7 +184,7 @@ func (p *Provider) JudgePairEquivalence(ctx context.Context, req llm.PairEquival
 // esquema binario en format. Mismo camino que ReviewAnswer.
 func (p *Provider) CheckCriterion(ctx context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
 	schema := llm.VerdictSchema(llm.BinaryVerdicts).JSON()
-	out, err := p.generateFormat(ctx, llm.BuildCriterionCheckPrompt(req), p.temperatureFor(req.Temperature), schema)
+	out, err := p.generateFormat(ctx, llm.CallCheckCriterion, llm.BuildCriterionCheckPrompt(req), p.temperatureFor(req.Temperature), schema)
 	if err != nil {
 		return llm.ReviewResult{}, err
 	}
@@ -183,7 +199,7 @@ func (p *Provider) CheckCriterion(ctx context.Context, req llm.CriterionCheckReq
 // el puerto llm.LLMProvider: la pasada la consume por una interfaz mínima propia (ISP).
 func (p *Provider) ScoreRelevance(ctx context.Context, req llm.RelevanceRequest) (llm.RelevanceResult, error) {
 	prompt := llm.BuildRelevancePrompt(req)
-	out, err := p.generate(ctx, prompt)
+	out, err := p.generate(ctx, llm.CallScoreRelevance, prompt)
 	if err != nil {
 		return llm.RelevanceResult{}, err
 	}
@@ -199,7 +215,7 @@ func (p *Provider) ScoreRelevance(ctx context.Context, req llm.RelevanceRequest)
 // {"ideas":[…]} (ParseExtractedIdeas). Una extracción que no parsea es un error de
 // calidad; el caller decide el fallback a la respuesta cruda y lo marca.
 func (p *Provider) ExtractIdeas(ctx context.Context, req llm.ExtractIdeasRequest) ([]string, error) {
-	out, err := p.generateFormat(ctx, llm.BuildExtractIdeasPrompt(req), p.temperature, llm.IdeasSchema.JSON())
+	out, err := p.generateFormat(ctx, llm.CallExtractIdeas, llm.BuildExtractIdeasPrompt(req), p.temperature, llm.IdeasSchema.JSON())
 	if err != nil {
 		return nil, err
 	}
@@ -223,13 +239,13 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	options := p.materialOptions(in.Temperature)
 
 	// A1: summary encadenable + tema (la mitad que sostiene el pipeline, va primero).
-	outS, err := p.generateWith(ctx, llm.BuildDigestSummaryPrompt(in), options, jsonFormat)
+	genS, err := p.generateWith(ctx, llm.CallDigestSummary, llm.BuildDigestSummaryPrompt(in), options, jsonFormat)
 	if err != nil {
 		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. La excepción es el
 		// 500 del bucle de repetición (ErrRepeatLimit), que ya llega como calidad.
 		return nil, err
 	}
-	rawS, err := llm.ExtractJSON(outS)
+	rawS, err := llm.ExtractJSON(genS.text)
 	if err != nil {
 		// El modelo respondió, pero su salida no trae un objeto JSON usable: CALIDAD.
 		return nil, fmt.Errorf("%w: digest A1: %v", llm.ErrLLMQuality, err)
@@ -240,11 +256,11 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	}
 
 	// A2: solo las ideas del trozo.
-	outI, err := p.generateWith(ctx, llm.BuildDigestIdeasPrompt(in), options, jsonFormat)
+	genI, err := p.generateWith(ctx, llm.CallDigestIdeas, llm.BuildDigestIdeasPrompt(in), options, jsonFormat)
 	if err != nil {
 		return nil, err
 	}
-	rawI, err := llm.ExtractJSON(outI)
+	rawI, err := llm.ExtractJSON(genI.text)
 	if err != nil {
 		return nil, fmt.Errorf("%w: digest A2: %v", llm.ErrLLMQuality, err)
 	}
@@ -263,13 +279,13 @@ func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidat
 	prompt := llm.BuildProposeCandidatesPrompt(in)
 	// Override opcional de temperatura (jitter del reintento por calidad de la fase B),
 	// con la semilla fija del reintento.
-	out, err := p.generateWith(ctx, prompt, p.materialOptions(in.Temperature), jsonFormat)
+	gen, err := p.generateWith(ctx, llm.CallProposeCandidates, prompt, p.materialOptions(in.Temperature), jsonFormat)
 	if err != nil {
 		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. La excepción es el
 		// 500 del bucle de repetición (ErrRepeatLimit), que ya llega como calidad.
 		return nil, err
 	}
-	rawJSON, err := llm.ExtractJSON(out)
+	rawJSON, err := llm.ExtractJSON(gen.text)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", llm.ErrLLMQuality, err)
 	}
@@ -281,8 +297,8 @@ func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidat
 }
 
 // generate ejecuta POST /api/generate con la temperatura por instancia del provider.
-func (p *Provider) generate(ctx context.Context, prompt string) (string, error) {
-	return p.generateFormat(ctx, prompt, p.temperature, jsonFormat)
+func (p *Provider) generate(ctx context.Context, kind llm.CallKind, prompt string) (string, error) {
+	return p.generateFormat(ctx, kind, prompt, p.temperature, jsonFormat)
 }
 
 // materialOptions son las opciones de una llamada del material («leer» o «preguntar»):
@@ -307,14 +323,16 @@ func (p *Provider) temperatureFor(override *float64) float64 {
 
 // generateFormat ejecuta POST /api/generate con una temperatura y un format
 // explícitos ("json" o un JSON Schema) y devuelve el texto crudo del modelo.
-func (p *Provider) generateFormat(ctx context.Context, prompt string, temperature float64, format json.RawMessage) (string, error) {
-	return p.generateWith(ctx, prompt, generateOptions{Temperature: temperature}, format)
+func (p *Provider) generateFormat(ctx context.Context, kind llm.CallKind, prompt string, temperature float64, format json.RawMessage) (string, error) {
+	gen, err := p.generateWith(ctx, kind, prompt, generateOptions{Temperature: temperature}, format)
+	return gen.text, err
 }
 
 // generateWith ejecuta POST /api/generate con las opciones y el format dados. Un estado
 // no 2xx es un error de infraestructura, salvo el 500 con que Ollama corta un bucle de
 // repetición del modelo: ese sale como ErrRepeatLimit (calidad) con el mensaje original.
-func (p *Provider) generateWith(ctx context.Context, prompt string, options generateOptions, format json.RawMessage) (string, error) {
+// Toda petición abierta deja su registro (kind dice para qué fue) antes de devolver nada.
+func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt string, options generateOptions, format json.RawMessage) (out generation, err error) {
 	reqBody := generateRequest{
 		Model:   p.model,
 		Prompt:  prompt,
@@ -325,13 +343,13 @@ func (p *Provider) generateWith(ctx context.Context, prompt string, options gene
 	}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", fmt.Errorf("marshaling ollama request: %w", err)
+		return generation{}, fmt.Errorf("marshaling ollama request: %w", err)
 	}
 
 	url := p.baseURL + "/api/generate"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return "", fmt.Errorf("creating ollama request: %w", err)
+		return generation{}, fmt.Errorf("creating ollama request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
@@ -339,31 +357,41 @@ func (p *Provider) generateWith(ctx context.Context, prompt string, options gene
 	// timeout only counts the inference, never the wait (HU-IA.10).
 	release, err := p.limiter.Acquire(ctx)
 	if err != nil {
-		return "", fmt.Errorf("ollama request not sent: %w", err)
+		return generation{}, fmt.Errorf("ollama request not sent: %w", err)
 	}
 	defer release()
 
+	// The record runs inside the turn and before any return, errors included; its
+	// clock starts after the wait.
+	trace := newCallTrace(kind, p.model, options.Temperature)
+	defer func() { out.call = trace.emit(p.onCall) }()
+
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("ollama request failed: %w", err)
+		trace.failed(0, llm.CallErrorTransport)
+		return generation{}, fmt.Errorf("ollama request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("reading ollama response: %w", err)
+		trace.failed(resp.StatusCode, llm.CallErrorTransport)
+		return generation{}, fmt.Errorf("reading ollama response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		text := strings.TrimSpace(string(body))
+		trace.failed(resp.StatusCode, statusErrorKind(resp.StatusCode, text))
 		if resp.StatusCode == http.StatusInternalServerError && strings.Contains(text, repeatLimitBody) {
-			return "", fmt.Errorf("%w: ollama returned status %d: %s", ErrRepeatLimit, resp.StatusCode, text)
+			return generation{}, fmt.Errorf("%w: ollama returned status %d: %s", ErrRepeatLimit, resp.StatusCode, text)
 		}
-		return "", fmt.Errorf("ollama returned status %d: %s", resp.StatusCode, text)
+		return generation{}, fmt.Errorf("ollama returned status %d: %s", resp.StatusCode, text)
 	}
 
 	var gr generateResponse
 	if err := json.Unmarshal(body, &gr); err != nil {
-		return "", fmt.Errorf("parsing ollama response: %w", err)
+		trace.failed(resp.StatusCode, llm.CallErrorDecode)
+		return generation{}, fmt.Errorf("parsing ollama response: %w", err)
 	}
-	return gr.Response, nil
+	trace.answered(resp.StatusCode, gr)
+	return generation{text: gr.Response}, nil
 }

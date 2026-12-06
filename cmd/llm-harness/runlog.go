@@ -45,6 +45,9 @@ type runInfo struct {
 	Temperature      float64 `json:"temperature"`
 	WorkerCommit     string  `json:"worker_commit"`
 	WorkerDirty      bool    `json:"worker_dirty"`
+	// OllamaPS es lo que /api/ps dice del modelo cargado al terminar (AR-MINT.2,
+	// decisión 9): solo en bank y material con el proveedor local, si respondió.
+	OllamaPS []ollamaPSModel `json:"ollama_ps,omitempty"`
 }
 
 // modelInfo es lo que la comprobación previa sabe del modelo local.

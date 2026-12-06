@@ -386,6 +386,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Timeout:     llmCfg.Local.Timeout,
 		Temperature: llmCfg.Local.Temperature,
 		Limiter:     localTurns,
+		OnCall:      observeModelCall(b.logger),
 	})
 	b.llmProvider = localProvider
 
@@ -410,6 +411,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Model:   llmCfg.Embed.Model,
 		Timeout: llmCfg.Embed.Timeout,
 		Limiter: localTurns,
+		OnCall:  observeModelCall(b.logger),
 	})
 
 	b.logger.Info("✅ tope de inferencias simultáneas",

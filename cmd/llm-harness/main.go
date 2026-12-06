@@ -136,7 +136,18 @@ func main() {
 		content = string(raw)
 	}
 
+	// La telemetría por llamada (AR-MINT.2, decisión 8): solo en bank y material.
+	var calls *callRecorder
+	if *mode == "bank" || *mode == "material" {
+		psURL := ""
+		if *provider == "local" || *provider == "ollama" {
+			psURL = *ollamaURL
+		}
+		calls = newCallRecorder(psURL)
+	}
+
 	p, err := buildProvider(*provider, providerFlags{
+		onCall:      calls.observer(),
 		ollamaURL:   *ollamaURL,
 		ollamaModel: *ollamaModel,
 		timeout:     *timeout,
@@ -171,7 +182,7 @@ func main() {
 	info := newRunInfo(*mode, *provider, modelName, mi)
 	var deps railDeps
 	if *mode == "material" || *mode == "material-pairs" {
-		deps = mat.connect(p, &info, *ollamaURL)
+		deps = mat.connect(p, &info, *ollamaURL, calls)
 	}
 
 	switch *mode {
@@ -186,7 +197,7 @@ func main() {
 	case "review-prep":
 		runReviewPrep(p, info, *runsDir, *timeout)
 	case "bank":
-		runBank(p, info, *bankPath, *deterministicPath, *runsDir, *timeout)
+		runBank(p, info, *bankPath, *deterministicPath, *runsDir, *timeout, calls)
 	case "material":
 		runMaterial(deps, info, *runsDir, mat.cases, mat.casesSum, mat.params)
 	case "material-pairs":
@@ -258,7 +269,7 @@ func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath, embedM
 
 // connect comprueba el modelo de embeddings (el generador ya se comprobó), lo deja
 // en la cabecera de la corrida y arma las dependencias del riel.
-func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL string) railDeps {
+func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL string, calls *callRecorder) railDeps {
 	model, ok := p.(railModel)
 	if !ok {
 		fatalf("el proveedor %s no implementa las llamadas del riel de material", p.Name())
@@ -270,10 +281,13 @@ func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL strin
 	info.EmbedModel = m.embedModel
 	info.EmbedModelDigest = emi.Digest
 	return railDeps{
-		model:    model,
-		embedder: ollama.NewEmbedder(ollama.EmbedConfig{BaseURL: ollamaURL, Model: m.embedModel, Timeout: m.embedTimeout}),
-		cfg:      m.cfg,
-		log:      m.log,
+		model: model,
+		embedder: ollama.NewEmbedder(ollama.EmbedConfig{
+			BaseURL: ollamaURL, Model: m.embedModel, Timeout: m.embedTimeout, OnCall: calls.observer(),
+		}),
+		cfg:   m.cfg,
+		log:   m.log,
+		calls: calls,
 	}
 }
 
@@ -343,6 +357,9 @@ func runGenerate(p llm.LLMProvider, info runInfo, runsDir string, material llm.M
 }
 
 type providerFlags struct {
+	// onCall es el registrador de la telemetría (nil fuera de bank y material); el
+	// proveedor de pago no lo usa (AR-MINT.2).
+	onCall      llm.ModelCallObserver
 	ollamaURL   string
 	ollamaModel string
 	timeout     time.Duration
@@ -362,6 +379,7 @@ func buildProvider(kind string, f providerFlags) (llm.LLMProvider, error) {
 			BaseURL: f.ollamaURL,
 			Model:   f.ollamaModel,
 			Timeout: f.timeout,
+			OnCall:  f.onCall,
 		}), nil
 	case "api":
 		return llmapi.New(llmapi.Config{
