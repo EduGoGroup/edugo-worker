@@ -148,3 +148,41 @@ func TestEmbed_SharesLocalTurn(t *testing.T) {
 		t.Fatalf("el servidor vio %d a la vez en %d peticiones", g.peak.Load(), g.hits.Load())
 	}
 }
+
+// TestEmbed_ReportsTimings: one /api/embed request leaves one "embed" record with its
+// tokens, load and total (AR-MINT.2).
+func TestEmbed_ReportsTimings(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"model":"e","embeddings":[[0.1],[0.2]],"total_duration":80000000,` +
+			`"load_duration":50000000,"prompt_eval_count":9}`))
+	}))
+	defer srv.Close()
+
+	var (
+		mu    sync.Mutex
+		calls []llm.ModelCall
+	)
+	p := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "test-embed", OnCall: func(mc llm.ModelCall) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, mc)
+	}})
+	if _, err := p.Embed(context.Background(), []string{"uno", "dos"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(calls))
+	}
+	c := calls[0]
+	if c.Kind != llm.CallEmbed || c.Model != "test-embed" || c.Status != http.StatusOK || c.ErrorKind != "" {
+		t.Errorf("record: %+v", c)
+	}
+	if c.PromptEvalCount != 9 || c.LoadDuration != 50*time.Millisecond || c.TotalDuration != 80*time.Millisecond || c.Wall <= 0 {
+		t.Errorf("timings: %+v", c)
+	}
+	if c.Output != "" || c.DoneReason != "" {
+		t.Errorf("an embedding carries no text nor done_reason: %+v", c)
+	}
+}

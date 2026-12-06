@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
 )
 
@@ -27,6 +28,9 @@ type EmbedConfig struct {
 	// Limiter is the local inference cap, shared with the generation provider: an
 	// embedding batch takes one turn (HU-IA.10). nil is "no cap".
 	Limiter *inferencecap.Limiter
+	// OnCall receives one "embed" record per request opened (AR-MINT.2): tokens, load
+	// and total. It runs inside the turn and must not block; nil records nothing.
+	OnCall llm.ModelCallObserver
 }
 
 // EmbedProvider es la implementación Ollama de llm.Embedder. Pega a POST
@@ -36,6 +40,7 @@ type EmbedProvider struct {
 	model      string
 	httpClient *http.Client
 	limiter    *inferencecap.Limiter
+	onCall     llm.ModelCallObserver
 }
 
 // NewEmbedder construye el cliente de embeddings Ollama a partir de su config.
@@ -49,6 +54,7 @@ func NewEmbedder(cfg EmbedConfig) *EmbedProvider {
 		model:      cfg.Model,
 		httpClient: &http.Client{Timeout: timeout},
 		limiter:    cfg.Limiter,
+		onCall:     cfg.OnCall,
 	}
 }
 
@@ -64,6 +70,7 @@ type embedRequest struct {
 // embedResponse es la respuesta: un vector por texto de entrada, mismo orden.
 type embedResponse struct {
 	Embeddings [][]float32 `json:"embeddings"`
+	embedMetrics
 }
 
 // Embed vectoriza un lote de textos contra POST /api/embed. Devuelve un vector por
@@ -94,24 +101,33 @@ func (p *EmbedProvider) Embed(ctx context.Context, texts []string) ([][]float32,
 	}
 	defer release()
 
+	// One record per opened request, inside the turn and before any return.
+	trace := newCallTrace(llm.CallEmbed, p.model, 0)
+	defer trace.emit(p.onCall)
+
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
+		trace.failed(0, llm.CallErrorTransport)
 		return nil, fmt.Errorf("ollama embed request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		trace.failed(resp.StatusCode, llm.CallErrorTransport)
 		return nil, fmt.Errorf("reading ollama embed response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		trace.failed(resp.StatusCode, llm.CallErrorHTTPStatus)
 		return nil, fmt.Errorf("ollama embed returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var er embedResponse
 	if err := json.Unmarshal(body, &er); err != nil {
+		trace.failed(resp.StatusCode, llm.CallErrorDecode)
 		return nil, fmt.Errorf("parsing ollama embed response: %w", err)
 	}
+	trace.embedded(resp.StatusCode, er.embedMetrics)
 	if len(er.Embeddings) != len(texts) {
 		return nil, fmt.Errorf("ollama embed returned %d vectors for %d texts", len(er.Embeddings), len(texts))
 	}
