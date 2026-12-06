@@ -1,0 +1,717 @@
+{
+  "run": {
+    "mode": "material",
+    "started_at": "2026-12-06T04:01:07Z",
+    "finished_at": "2026-12-06T04:04:16Z",
+    "provider": "local",
+    "model": "gemma4:e4b",
+    "model_digest": "dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+    "ollama_version": "0.40.21",
+    "embed_model": "embeddinggemma",
+    "embed_model_digest": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+    "temperature": 0,
+    "worker_commit": "7bc50e9c493911496ce2afe1ce9021725f30e81a",
+    "worker_dirty": false,
+    "ollama_ps": [
+      {
+        "name": "gemma4:e4b",
+        "model": "gemma4:e4b",
+        "size": 1974321805,
+        "size_vram": 0,
+        "context_length": 4096,
+        "expires_at": "2026-12-06T01:34:16.82084314-03:00"
+      }
+    ]
+  },
+  "data": {
+    "params": {
+      "chunk_target_words": 300,
+      "chunk_max_words": 400,
+      "chunk_min_words": 200,
+      "chunk_merge_threshold_words": 80,
+      "dedupe_high": 0.93,
+      "dedupe_low": 0.5,
+      "relevance_min": 0.4,
+      "relevance_mode": "local",
+      "target_questions": 20,
+      "call_timeout_s": 120,
+      "embed_timeout_s": 60,
+      "max_redeliveries": 3
+    },
+    "elapsed_ms": 189353,
+    "cases": [
+      {
+        "id": "ciclo_del_agua-0",
+        "pdf": "ciclo_del_agua.pdf",
+        "pdf_sha256": "9b20ca866ae0c01016a583563a1c9f8977df77e7f6266a70dde49c68f92f5266",
+        "outcome": "complete",
+        "attempts": [
+          {
+            "elapsed_ms": 189352
+          }
+        ],
+        "job_status": "done",
+        "job_phase": 2,
+        "metrics": {
+          "generation": {
+            "chunks": 1,
+            "chunks_failed": 0,
+            "proposed_per_chunk": {
+              "values": [
+                4
+              ],
+              "min": 4,
+              "median": 4,
+              "max": 4,
+              "histogram": {
+                "4": 1
+              }
+            },
+            "proposed_total": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            },
+            "chunks_without_open_ended": 0,
+            "discarded_by_contract": [],
+            "deictic_statements": 0
+          },
+          "support": {
+            "answer_in_chunk_by_type": {
+              "multiple_choice": {
+                "full": 1
+              },
+              "multiple_select": {
+                "full": 2
+              },
+              "open_ended": {
+                "not_applicable": 1
+              },
+              "true_false": {
+                "not_applicable": 1
+              }
+            },
+            "source_ideas": 5,
+            "source_ideas_given": 5,
+            "candidates_all_source_ideas_given": 4,
+            "candidates": 4
+          },
+          "reduction": {
+            "dedupe_ran": true,
+            "pairs_text": 0,
+            "pairs_embed": 2,
+            "pairs_llm": 4,
+            "clusters": 0,
+            "dropped_dup": 0,
+            "relevance_ran": true,
+            "scored": 4,
+            "dropped_irrelevant": 1,
+            "unscored": 0,
+            "quality_ran": true,
+            "dropped_invalid": 0,
+            "final_status": {
+              "dropped_irrelevant": 1,
+              "selected": 3
+            }
+          },
+          "draft": {
+            "selected": 3,
+            "target": 20,
+            "selected_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1
+            },
+            "selection_ran": true,
+            "ideas_covered": 0,
+            "ideas_uncovered": 3,
+            "sections": 0,
+            "sections_with_selected": 0,
+            "selected_questions": [
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué proceso implica la transformación de agua líquida en vapor debido al calentamiento solar, ascendiendo a la atmósfera?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "multiple_select",
+                "question_text": "¿Cuáles son los procesos que contribuyen a aportar vapor de agua a la atmósfera?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "open_ended",
+                "question_text": "Describe el proceso por el cual el vapor de agua se convierte en nubes y niebla dentro del ciclo hidrológico."
+              }
+            ]
+          },
+          "cost": {
+            "digest": {
+              "calls": 1,
+              "elapsed_ms": 55195,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "propose": {
+              "calls": 1,
+              "elapsed_ms": 53684,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "judge": {
+              "calls": 4,
+              "elapsed_ms": 49424,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "relevance": {
+              "calls": 4,
+              "elapsed_ms": 29331,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "embed": {
+              "calls": 1,
+              "texts": 4,
+              "elapsed_ms": 1710,
+              "errors": 0
+            },
+            "phase0_ms": 0,
+            "phase1_ms": 108880,
+            "dedupe_ms": 51137,
+            "relevance_ms": 29333,
+            "quality_ms": 0,
+            "selection_ms": 1,
+            "total_ms": 189352,
+            "redeliveries": 0
+          }
+        },
+        "passes": {
+          "dedupe": [
+            {
+              "report": {
+                "Candidates": 4,
+                "Processed": 4,
+                "Clusters": 0,
+                "DroppedDup": 0,
+                "EmbeddingsComputed": 4,
+                "LLMCalls": 4,
+                "PairsText": 0,
+                "PairsEmbed": 2,
+                "PairsLLM": 4,
+                "PairsUndecided": 0
+              },
+              "elapsed_ms": 51137
+            }
+          ],
+          "relevance": [
+            {
+              "report": {
+                "Candidates": 4,
+                "Processed": 4,
+                "SkippedScored": 0,
+                "Scored": 4,
+                "DroppedIrrelevant": 1,
+                "Unscored": 0,
+                "LLMCalls": 4,
+                "LocalForced": 0,
+                "IdeasFromSource": true
+              },
+              "elapsed_ms": 29333
+            }
+          ],
+          "quality": [
+            {
+              "report": {
+                "Candidates": 4,
+                "Processed": 3,
+                "Valid": 3,
+                "DroppedInvalid": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "selection": [
+            {
+              "report": {
+                "Selected": 3,
+                "PorTipo": {
+                  "multiple_choice": 1,
+                  "multiple_select": 1,
+                  "open_ended": 1
+                },
+                "IdeasCubiertas": 0,
+                "IdeasSinCubrir": [
+                  "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+                  "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+                  "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+                ],
+                "TargetQuestions": 20,
+                "CandidatasVivas": 3,
+                "AlreadySelected": false,
+                "IdeasFromSource": false
+              },
+              "elapsed_ms": 1
+            }
+          ]
+        },
+        "chunks": [
+          {
+            "seq": 0,
+            "words": 354,
+            "section": -1,
+            "status": "done",
+            "summary_words": 74,
+            "chunk_topic": "Ciclo del Agua (Ciclo Hidrológico)",
+            "main_ideas": [
+              "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+              "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+              "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+            ],
+            "secondary_ideas": [
+              "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera.",
+              "La transpiración es el aporte de vapor de agua a la atmósfera por las hojas de las plantas.",
+              "La evapotranspiración es la suma de la evaporación del suelo y agua con la transpiración de la vegetación.",
+              "La condensación ocurre cuando el vapor de agua se enfría en capas de aire más frías, volviéndose gotas o cristales que forman nubes y niebla.",
+              "La precipitación es la caída de agua desde las nubes (lluvia, nieve, granizo o aguanieve) cuando las gotas son demasiado pesadas.",
+              "Una parte del agua se infiltra en el suelo alimentando acuíferos, y el resto escurre por la superficie en un proceso llamado escorrentía, regresando a cuerpos de agua."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          }
+        ],
+        "candidates": [
+          {
+            "id": "cand-0001",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué proceso implica la transformación de agua líquida en vapor debido al calentamiento solar, ascendiendo a la atmósfera?",
+              "options": [
+                "Condensación",
+                "Precipitación",
+                "Evaporación",
+                "Transpiración"
+              ],
+              "correct_answer": "Evaporación",
+              "explanation": "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera.",
+              "source_ideas": [
+                "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0002",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Cuáles son los procesos que contribuyen a aportar vapor de agua a la atmósfera?",
+              "options": [
+                "Condensación",
+                "Evaporación",
+                "Transpiración",
+                "Escorrentía"
+              ],
+              "correct_answer": [
+                "Evaporación",
+                "Transpiración"
+              ],
+              "explanation": "La evaporación y la transpiración son procesos que introducen vapor de agua en la atmósfera.",
+              "source_ideas": [
+                "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera.",
+                "La transpiración es el aporte de vapor de agua a la atmósfera por las hojas de las plantas."
+              ]
+            },
+            "answer_in_chunk": [
+              "full",
+              "full"
+            ],
+            "source_ideas": 2,
+            "source_ideas_given": 2
+          },
+          {
+            "id": "cand-0003",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "Describe el proceso por el cual el vapor de agua se convierte en nubes y niebla dentro del ciclo hidrológico.",
+              "explanation": "Debe mencionar: el enfriamiento del vapor de agua en capas de aire más frías, lo que provoca que se convierta en gotas o cristales.",
+              "source_ideas": [
+                "La condensación ocurre cuando el vapor de agua se enfría en capas de aire más frías, volviéndose gotas o cristales que forman nubes y niebla."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0004",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "dropped_irrelevant",
+            "score": 0,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "El ciclo del agua es un ciclo abierto, lo que significa que la cantidad total de agua del planeta no se mantiene constante.",
+              "correct_answer": "false",
+              "explanation": "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante.",
+              "source_ideas": [
+                "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          }
+        ],
+        "model_calls": [
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 914,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 149,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9884,
+            "eval_duration_ms": 12125,
+            "total_duration_ms": 22016,
+            "wall_ms": 22021,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 873,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 294,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9705,
+            "eval_duration_ms": 23441,
+            "total_duration_ms": 33169,
+            "wall_ms": 33173,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1511,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 514,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 16903,
+            "eval_duration_ms": 36745,
+            "total_duration_ms": 53676,
+            "wall_ms": 53684,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "embed",
+            "model": "embeddinggemma",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 99,
+            "eval_count": 0,
+            "load_duration_ms": 1567,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 1708,
+            "wall_ms": 1710
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 556,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 47,
+            "load_duration_ms": 8245,
+            "prompt_eval_duration_ms": 5725,
+            "eval_duration_ms": 4453,
+            "total_duration_ms": 18435,
+            "wall_ms": 18439,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 564,
+            "prompt_eval_cached_count": 43,
+            "eval_count": 34,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 5656,
+            "eval_duration_ms": 3377,
+            "total_duration_ms": 9040,
+            "wall_ms": 9044,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 550,
+            "prompt_eval_cached_count": 51,
+            "eval_count": 46,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 5542,
+            "eval_duration_ms": 4919,
+            "total_duration_ms": 10466,
+            "wall_ms": 10469,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 566,
+            "prompt_eval_cached_count": 50,
+            "eval_count": 53,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 5636,
+            "eval_duration_ms": 5826,
+            "total_duration_ms": 11468,
+            "wall_ms": 11472,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 646,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 30,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7147,
+            "eval_duration_ms": 2705,
+            "total_duration_ms": 9870,
+            "wall_ms": 9874,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 639,
+            "prompt_eval_cached_count": 591,
+            "eval_count": 32,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 786,
+            "eval_duration_ms": 2835,
+            "total_duration_ms": 3629,
+            "wall_ms": 3632,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 647,
+            "prompt_eval_cached_count": 133,
+            "eval_count": 33,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 5746,
+            "eval_duration_ms": 2363,
+            "total_duration_ms": 8115,
+            "wall_ms": 8119,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 647,
+            "prompt_eval_cached_count": 134,
+            "eval_count": 33,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 5728,
+            "eval_duration_ms": 1967,
+            "total_duration_ms": 7701,
+            "wall_ms": 7705,
+            "done_reason": "stop"
+          }
+        ]
+      }
+    ],
+    "call_summary": [
+      {
+        "kind": "judge_pair",
+        "calls": 4,
+        "answered": 4,
+        "prompt_eval_median": 560,
+        "prompt_eval_max": 566,
+        "prompt_eval_cached_median": 46.5,
+        "eval_median": 46.5,
+        "eval_p95": 53,
+        "eval_max": 53,
+        "eval_stop_p95": 53,
+        "eval_stop_max": 53,
+        "eval_tokens_per_s_median": 9.7,
+        "load_max_ms": 8245,
+        "wall_p95_ms": 18439,
+        "wall_max_ms": 18439,
+        "done_reasons": {
+          "stop": 4
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "score_relevance",
+        "calls": 4,
+        "answered": 4,
+        "prompt_eval_median": 646.5,
+        "prompt_eval_max": 647,
+        "prompt_eval_cached_median": 133.5,
+        "eval_median": 32.5,
+        "eval_p95": 33,
+        "eval_max": 33,
+        "eval_stop_p95": 33,
+        "eval_stop_max": 33,
+        "eval_tokens_per_s_median": 12.6,
+        "load_max_ms": 0,
+        "wall_p95_ms": 9874,
+        "wall_max_ms": 9874,
+        "done_reasons": {
+          "stop": 4
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "digest_summary",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 914,
+        "prompt_eval_max": 914,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 149,
+        "eval_p95": 149,
+        "eval_max": 149,
+        "eval_stop_p95": 149,
+        "eval_stop_max": 149,
+        "eval_tokens_per_s_median": 12.3,
+        "load_max_ms": 0,
+        "wall_p95_ms": 22021,
+        "wall_max_ms": 22021,
+        "done_reasons": {
+          "stop": 1
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "digest_ideas",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 873,
+        "prompt_eval_max": 873,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 294,
+        "eval_p95": 294,
+        "eval_max": 294,
+        "eval_stop_p95": 294,
+        "eval_stop_max": 294,
+        "eval_tokens_per_s_median": 12.5,
+        "load_max_ms": 0,
+        "wall_p95_ms": 33173,
+        "wall_max_ms": 33173,
+        "done_reasons": {
+          "stop": 1
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "propose_candidates",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 1511,
+        "prompt_eval_max": 1511,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 514,
+        "eval_p95": 514,
+        "eval_max": 514,
+        "eval_stop_p95": 514,
+        "eval_stop_max": 514,
+        "eval_tokens_per_s_median": 14,
+        "load_max_ms": 0,
+        "wall_p95_ms": 53684,
+        "wall_max_ms": 53684,
+        "done_reasons": {
+          "stop": 1
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "embed",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 99,
+        "prompt_eval_max": 99,
+        "eval_median": 0,
+        "eval_p95": 0,
+        "eval_max": 0,
+        "eval_stop_p95": 0,
+        "eval_stop_max": 0,
+        "eval_tokens_per_s_median": 0,
+        "load_max_ms": 1567,
+        "wall_p95_ms": 1710,
+        "wall_max_ms": 1710,
+        "repeat_limit": 0,
+        "other_failures": 0
+      }
+    ],
+    "call_markdown": "Llamadas a Ollama por tipo (tokens y velocidad sobre las respondidas; reloj sobre todas; p95 por rango más cercano).\n\n| Tipo | Llamadas | Respondidas | Entrada (mediana / máx) | Caché (mediana) | Salida (mediana / p95 / máx) | Salida con stop (p95 / máx) | Salida tok/s (mediana) | Carga máx (ms) | Reloj p95 / máx (ms) | done_reason | repeat_limit | Otros fallos |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| judge_pair | 4 | 4 | 560 / 566 | 46 | 46 / 53 / 53 | 53 / 53 | 9.7 | 8245 | 18439 / 18439 | stop:4 | 0 | 0 |\n| score_relevance | 4 | 4 | 646 / 647 | 134 | 32 / 33 / 33 | 33 / 33 | 12.6 | 0 | 9874 / 9874 | stop:4 | 0 | 0 |\n| digest_summary | 1 | 1 | 914 / 914 | 0 | 149 / 149 / 149 | 149 / 149 | 12.3 | 0 | 22021 / 22021 | stop:1 | 0 | 0 |\n| digest_ideas | 1 | 1 | 873 / 873 | 0 | 294 / 294 / 294 | 294 / 294 | 12.5 | 0 | 33173 / 33173 | stop:1 | 0 | 0 |\n| propose_candidates | 1 | 1 | 1511 / 1511 | 0 | 514 / 514 / 514 | 514 / 514 | 14.0 | 0 | 53684 / 53684 | stop:1 | 0 | 0 |\n| embed | 1 | 1 | 99 / 99 | — | 0 / 0 / 0 | 0 / 0 | 0.0 | 1567 | 1710 / 1710 | - | 0 | 0 |\n"
+  }
+}
