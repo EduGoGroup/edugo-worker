@@ -94,6 +94,8 @@ type bankCaseRun struct {
 	IdeasEmpty   bool     `json:"ideas_empty,omitempty"`   // la extracción de ideas dio una lista vacía
 	ModelScore   *float64 `json:"model_score,omitempty"`   // el score del juicio global del modelo, si lo hubo
 	ScoreDiffers bool     `json:"score_differs,omitempty"` // el score del modelo, escalado, no es los puntos de Go
+	// ModelCalls es una entrada por petición a Ollama del caso (AR-MINT.2).
+	ModelCalls []modelCallRun `json:"model_calls"`
 }
 
 // bankRunData es lo que se guarda en el historial.
@@ -106,9 +108,12 @@ type bankRunData struct {
 	Cases               []bankCaseRun `json:"cases"`
 	Table               []bankRunRow  `json:"table"`
 	Markdown            string        `json:"markdown"`
+	// CallSummary y CallMarkdown: la tabla por tipo de llamada (AR-MINT.2).
+	CallSummary  []callSummaryRow `json:"call_summary"`
+	CallMarkdown string           `json:"call_markdown"`
 }
 
-func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string, timeout time.Duration) {
+func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string, timeout time.Duration, calls *callRecorder) {
 	if strings.TrimSpace(bankPath) == "" || strings.TrimSpace(detPath) == "" {
 		fatalf("el modo bank pide -bank (el banco de learning) y -deterministic (su informe)")
 	}
@@ -159,7 +164,7 @@ func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string,
 	log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	runs := make([]bankCaseRun, 0, len(toModel))
 	for i, c := range toModel {
-		r := runBankCase(p, c, log, timeout)
+		r := runBankCase(p, c, log, timeout, calls)
 		runs = append(runs, r)
 		fmt.Printf("[%3d/%3d] %-26s %-15s etiqueta=%-9s veredicto=%-9s %-14s %6dms\n",
 			i+1, len(toModel), c.ID, c.Category, c.Label, orDash(r.Verdict), r.Outcome, r.ElapsedMS)
@@ -168,6 +173,9 @@ func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string,
 	table := bankTable(runs)
 	md := bankRunMarkdown(info, bankSum, len(bank.Cases), table)
 	fmt.Printf("\n%s", md)
+	summary, callMD := summarizeBankCalls(runs)
+	fmt.Printf("\n%s", callMD)
+	info.OllamaPS = calls.ollamaPS()
 
 	saveRun(runsDir, info, bankRunData{
 		BankFile:            "edugo-api-learning/internal/core/domain/testdata/answer_bank.json",
@@ -178,11 +186,22 @@ func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string,
 		Cases:               runs,
 		Table:               table,
 		Markdown:            md,
+		CallSummary:         summary,
+		CallMarkdown:        callMD,
 	})
 }
 
+// summarizeBankCalls es la tabla por tipo de llamada de todos los casos del banco.
+func summarizeBankCalls(runs []bankCaseRun) ([]callSummaryRow, string) {
+	perCase := make([][]modelCallRun, 0, len(runs))
+	for _, r := range runs {
+		perCase = append(perCase, r.ModelCalls)
+	}
+	return summarizeCalls(perCase...)
+}
+
 // runBankCase pasa UN caso por el carril real, una sola vez.
-func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout time.Duration) bankCaseRun {
+func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout time.Duration, calls *callRecorder) bankCaseRun {
 	questionType := llm.QuestionTypeShortAnswer
 	if c.Kind == "long" {
 		questionType = llm.QuestionTypeOpenEnded
@@ -213,6 +232,7 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 		Calls:       audit.calls, IdeasError: audit.ideasError, IdeasEmpty: audit.ideasEmpty,
 		ModelScore: audit.modelScore, Retries: audit.retries,
 		EmptyByRule: res.BlankByRule,
+		ModelCalls:  calls.take(),
 	}
 	if err == nil && audit.calls == 0 {
 		r.NoCalls = true

@@ -170,6 +170,9 @@ type railDeps struct {
 	embedder llm.Embedder
 	cfg      config.MaterialPipelineConfig
 	log      logger.Logger
+	// calls recibe la telemetría de cada llamada a Ollama (AR-MINT.2); nil fuera del
+	// modo material.
+	calls *callRecorder
 }
 
 // processAttempt es una llamada a Process (la primera entrega o una reentrega).

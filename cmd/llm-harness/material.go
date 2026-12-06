@@ -177,6 +177,8 @@ type materialCaseRun struct {
 	Passes       passRuns         `json:"passes"`
 	Chunks       []chunkRun       `json:"chunks"`
 	Candidates   []candidateRun   `json:"candidates"`
+	// ModelCalls es una entrada por petición a Ollama del caso (AR-MINT.2).
+	ModelCalls []modelCallRun `json:"model_calls"`
 }
 
 // materialRunData es lo que el modo guarda en el historial.
@@ -185,6 +187,9 @@ type materialRunData struct {
 	Params      materialParams    `json:"params"`
 	ElapsedMS   int64             `json:"elapsed_ms"`
 	Cases       []materialCaseRun `json:"cases"`
+	// CallSummary y CallMarkdown: la tabla por tipo de llamada (AR-MINT.2).
+	CallSummary  []callSummaryRow `json:"call_summary"`
+	CallMarkdown string           `json:"call_markdown"`
 }
 
 // runMaterialCase pasa un caso por el riel y lo cuenta.
@@ -197,6 +202,7 @@ func runMaterialCase(ctx context.Context, deps railDeps, c preparedCase) materia
 		JobStatus: res.store.job.Status, JobPhase: res.store.job.Phase,
 		Metrics: metrics, Passes: collectPassRuns(res),
 		Chunks: detail.Chunks, Candidates: detail.Candidates,
+		ModelCalls: deps.calls.take(),
 	}
 	if res.store.job.LastError != nil {
 		run.JobLastError = *res.store.job.LastError
@@ -222,6 +228,9 @@ func runMaterial(deps railDeps, info runInfo, runsDir string, cases []preparedCa
 	data.ElapsedMS = time.Since(start).Milliseconds()
 
 	printMaterialTables(data.Cases)
+	data.CallSummary, data.CallMarkdown = summarizeMaterialCalls(data.Cases)
+	fmt.Printf("\n%s", data.CallMarkdown)
+	info.OllamaPS = deps.calls.ollamaPS()
 	saveRun(runsDir, info, data)
 }
 
@@ -247,6 +256,15 @@ func runMaterialPairs(deps railDeps, info runInfo, runsDir string, f pairsFile, 
 	}
 	printPairsTable(data.Table)
 	saveRun(runsDir, info, data)
+}
+
+// summarizeMaterialCalls es la tabla por tipo de llamada de todos los casos.
+func summarizeMaterialCalls(runs []materialCaseRun) ([]callSummaryRow, string) {
+	perCase := make([][]modelCallRun, 0, len(runs))
+	for _, r := range runs {
+		perCase = append(perCase, r.ModelCalls)
+	}
+	return summarizeCalls(perCase...)
 }
 
 func errSuffix(m pairMeasure) string {
