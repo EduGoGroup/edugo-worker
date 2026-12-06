@@ -125,15 +125,20 @@ func keepOutput(calls []llm.ModelCall, i int) bool {
 // callSummaryRow es la fila de un tipo de llamada. Los tokens y la velocidad salen de
 // las respondidas (2xx decodificadas); el reloj, de todas; los repeat_limit van aparte.
 type callSummaryRow struct {
-	Kind                string         `json:"kind"`
-	Calls               int            `json:"calls"`
-	Answered            int            `json:"answered"`
-	PromptEvalMedian    float64        `json:"prompt_eval_median"`
-	PromptEvalMax       int            `json:"prompt_eval_max"`
-	CachedMedian        *float64       `json:"prompt_eval_cached_median,omitempty"`
-	EvalMedian          float64        `json:"eval_median"`
-	EvalP95             int            `json:"eval_p95"`
-	EvalMax             int            `json:"eval_max"`
+	Kind             string   `json:"kind"`
+	Calls            int      `json:"calls"`
+	Answered         int      `json:"answered"`
+	PromptEvalMedian float64  `json:"prompt_eval_median"`
+	PromptEvalMax    int      `json:"prompt_eval_max"`
+	CachedMedian     *float64 `json:"prompt_eval_cached_median,omitempty"`
+	EvalMedian       float64  `json:"eval_median"`
+	EvalP95          int      `json:"eval_p95"`
+	EvalMax          int      `json:"eval_max"`
+	// EvalStopP95 y EvalStopMax: la salida de las que pararon solas (done_reason
+	// «stop»), la base del tope por tipo de la HU-MINT.1; una cortada por longitud
+	// mide el tope, no lo que el modelo quería escribir.
+	EvalStopP95         int            `json:"eval_stop_p95"`
+	EvalStopMax         int            `json:"eval_stop_max"`
 	EvalTokensPerSecMed float64        `json:"eval_tokens_per_s_median"`
 	LoadMaxMS           int64          `json:"load_max_ms"`
 	WallP95MS           int64          `json:"wall_p95_ms"`
@@ -185,7 +190,7 @@ func isKnownKind(k string) bool {
 
 func summarizeKind(kind string, calls []modelCallRun) callSummaryRow {
 	row := callSummaryRow{Kind: kind, Calls: len(calls)}
-	var prompt, cached, eval, speed []float64
+	var prompt, cached, eval, evalStop, speed []float64
 	var wall []float64
 	for _, c := range calls {
 		wall = append(wall, float64(c.WallMS))
@@ -203,6 +208,9 @@ func summarizeKind(kind string, calls []modelCallRun) callSummaryRow {
 		row.Answered++
 		prompt = append(prompt, float64(c.PromptEvalCount))
 		eval = append(eval, float64(c.EvalCount))
+		if c.DoneReason == "stop" {
+			evalStop = append(evalStop, float64(c.EvalCount))
+		}
 		if c.PromptEvalCachedCount != nil {
 			cached = append(cached, float64(*c.PromptEvalCachedCount))
 		}
@@ -225,6 +233,8 @@ func summarizeKind(kind string, calls []modelCallRun) callSummaryRow {
 	row.EvalMedian = median(eval)
 	row.EvalP95 = int(p95(eval))
 	row.EvalMax = int(maxOf(eval))
+	row.EvalStopP95 = int(p95(evalStop))
+	row.EvalStopMax = int(maxOf(evalStop))
 	row.EvalTokensPerSecMed = math.Round(median(speed)*10) / 10
 	row.WallP95MS = int64(p95(wall))
 	row.WallMaxMS = int64(maxOf(wall))
@@ -273,16 +283,16 @@ func sortedCopy(v []float64) []float64 {
 func callSummaryMarkdown(rows []callSummaryRow) string {
 	var b strings.Builder
 	b.WriteString("Llamadas a Ollama por tipo (tokens y velocidad sobre las respondidas; reloj sobre todas; p95 por rango más cercano).\n\n")
-	b.WriteString("| Tipo | Llamadas | Respondidas | Entrada (mediana / máx) | Caché (mediana) | Salida (mediana / p95 / máx) | Salida tok/s (mediana) | Carga máx (ms) | Reloj p95 / máx (ms) | done_reason | repeat_limit | Otros fallos |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Tipo | Llamadas | Respondidas | Entrada (mediana / máx) | Caché (mediana) | Salida (mediana / p95 / máx) | Salida con stop (p95 / máx) | Salida tok/s (mediana) | Carga máx (ms) | Reloj p95 / máx (ms) | done_reason | repeat_limit | Otros fallos |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range rows {
 		cached := "—"
 		if r.CachedMedian != nil {
 			cached = fmt.Sprintf("%.0f", *r.CachedMedian)
 		}
-		fmt.Fprintf(&b, "| %s | %d | %d | %.0f / %d | %s | %.0f / %d / %d | %.1f | %d | %d / %d | %s | %d | %d |\n",
+		fmt.Fprintf(&b, "| %s | %d | %d | %.0f / %d | %s | %.0f / %d / %d | %d / %d | %.1f | %d | %d / %d | %s | %d | %d |\n",
 			r.Kind, r.Calls, r.Answered, r.PromptEvalMedian, r.PromptEvalMax, cached,
-			r.EvalMedian, r.EvalP95, r.EvalMax, r.EvalTokensPerSecMed, r.LoadMaxMS,
+			r.EvalMedian, r.EvalP95, r.EvalMax, r.EvalStopP95, r.EvalStopMax, r.EvalTokensPerSecMed, r.LoadMaxMS,
 			r.WallP95MS, r.WallMaxMS, orDash(typeCounts(r.DoneReasons)), r.RepeatLimit, r.OtherFailures)
 	}
 	return b.String()

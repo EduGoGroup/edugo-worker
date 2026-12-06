@@ -105,6 +105,10 @@ func TestCallSummary_ByKind(t *testing.T) {
 	if r.EvalMedian != 20 || r.EvalP95 != 30 || r.EvalMax != 30 {
 		t.Errorf("eval: median=%v p95=%d max=%d", r.EvalMedian, r.EvalP95, r.EvalMax)
 	}
+	// Only the ones that stopped on their own: 10 and 20 (the 30 was cut by length).
+	if r.EvalStopP95 != 20 || r.EvalStopMax != 20 {
+		t.Errorf("eval with stop: p95=%d max=%d", r.EvalStopP95, r.EvalStopMax)
+	}
 	// Speeds 10, 15, 20 tok/s.
 	if r.EvalTokensPerSecMed != 15 {
 		t.Errorf("tokens/s median: %v", r.EvalTokensPerSecMed)
@@ -119,7 +123,7 @@ func TestCallSummary_ByKind(t *testing.T) {
 	if rows[1].OtherFailures != 1 || rows[1].Answered != 0 {
 		t.Errorf("failures: %+v", rows[1])
 	}
-	if !strings.Contains(md, "| review_answer | 4 | 3 | 200 / 300 | 50 | 20 / 30 / 30 | 15.0 | 1500 | 9000 / 9000 | length:1 stop:2 | 1 | 0 |") {
+	if !strings.Contains(md, "| review_answer | 4 | 3 | 200 / 300 | 50 | 20 / 30 / 30 | 20 / 20 | 15.0 | 1500 | 9000 / 9000 | length:1 stop:2 | 1 | 0 |") {
 		t.Errorf("markdown row:\n%s", md)
 	}
 	if strings.Index(md, "| review_answer") > strings.Index(md, "| embed") {
@@ -216,6 +220,17 @@ func TestBankRun_JSONCarriesCallTimings(t *testing.T) {
 	if len(shortKinds) == 0 || shortKinds[len(shortKinds)-1] != "review_answer" {
 		t.Errorf("short case kinds: %v", shortKinds)
 	}
+	// CA-MINT.2: tokens in and out, timings and the end reason, per call, with values.
+	first := got[0].(map[string]any)["model_calls"].([]any)[0].(map[string]any)
+	for field, want := range map[string]any{
+		"prompt_eval_count": float64(700), "prompt_eval_cached_count": float64(512), "eval_count": float64(24),
+		"load_duration_ms": float64(20), "prompt_eval_duration_ms": float64(200), "eval_duration_ms": float64(1200),
+		"total_duration_ms": float64(1500), "done_reason": "stop", "status": float64(200),
+	} {
+		if first[field] != want {
+			t.Errorf("model_calls[0].%s = %v, want %v", field, first[field], want)
+		}
+	}
 	criteria := 0
 	for _, k := range longKinds {
 		if k == "check_criterion" {
@@ -295,8 +310,13 @@ func TestMaterialRun_JSONCarriesCallTimings(t *testing.T) {
 	if len(rec.take()) != 0 {
 		t.Error("the case handed over all its calls")
 	}
-	if !strings.Contains(data.CallMarkdown, "| digest_summary |") || !strings.Contains(data.CallMarkdown, "| propose_candidates |") {
-		t.Errorf("call markdown:\n%s", data.CallMarkdown)
+	written := doc["data"].(map[string]any)
+	callMD, _ := written["call_markdown"].(string)
+	if !strings.Contains(callMD, "| digest_summary |") || !strings.Contains(callMD, "| propose_candidates |") {
+		t.Errorf("call markdown in the file:\n%s", callMD)
+	}
+	if rows, ok := written["call_summary"].([]any); !ok || len(rows) == 0 {
+		t.Errorf("call_summary missing in the file: %v", written["call_summary"])
 	}
 }
 

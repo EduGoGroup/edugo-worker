@@ -95,6 +95,7 @@ func TestObserveModelCall_LogsOneLine(t *testing.T) {
 	repeat := llm.ModelCall{Kind: llm.CallDigestSummary, Model: "m", Status: 500, ErrorKind: llm.CallErrorRepeatLimit}
 	transport := llm.ModelCall{Kind: llm.CallEmbed, Model: "e", ErrorKind: llm.CallErrorTransport}
 	embedOK := llm.ModelCall{Kind: llm.CallEmbed, Model: "e", Status: 200, PromptEvalCount: 9}
+	unavailable := llm.ModelCall{Kind: llm.CallExtractIdeas, Model: "m", Status: 503}
 	for _, tc := range []struct {
 		name  string
 		call  llm.ModelCall
@@ -104,6 +105,7 @@ func TestObserveModelCall_LogsOneLine(t *testing.T) {
 		{"length", lengthCut, "info"},
 		{"repeat limit 500", repeat, "info"},
 		{"transport", transport, "info"},
+		{"non-2xx status", unavailable, "info"},
 		{"embed without done_reason", embedOK, "debug"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -75,12 +75,21 @@ func (b *bytesRecorder) handler(t *testing.T) http.Handler {
 // the ten generation kinds, the temperature (and seed) retries, and embed. Telemetry must
 // not change a single byte (AR-MINT.2).
 func TestRequestBytes_MatchGolden(t *testing.T) {
+	// Without an observer (today's behaviour) and with one: the bytes are the same.
+	t.Run("without observer", func(t *testing.T) { checkRequestBytes(t, nil) })
+	t.Run("with observer", func(t *testing.T) {
+		checkRequestBytes(t, func(llm.ModelCall) {})
+	})
+}
+
+func checkRequestBytes(t *testing.T, onCall llm.ModelCallObserver) {
+	t.Helper()
 	rec := &bytesRecorder{}
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0})
-	emb := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "golden-embed"})
+	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0, OnCall: onCall})
+	emb := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "golden-embed", OnCall: onCall})
 	ctx := context.Background()
 	retry := 0.3
 	prev := "resumen previo"
@@ -175,7 +184,7 @@ func TestRequestBytes_MatchGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotBytes = append(gotBytes, '\n')
-	if *updateRequestBytes {
+	if *updateRequestBytes && onCall == nil {
 		if err := os.MkdirAll(filepath.Dir(requestBytesGolden), 0o755); err != nil {
 			t.Fatal(err)
 		}
