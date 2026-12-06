@@ -1,0 +1,3778 @@
+{
+  "run": {
+    "mode": "material",
+    "started_at": "2026-12-06T04:19:09Z",
+    "finished_at": "2026-12-06T05:22:36Z",
+    "provider": "local",
+    "model": "gemma4:e4b",
+    "model_digest": "dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+    "ollama_version": "0.40.21",
+    "embed_model": "embeddinggemma",
+    "embed_model_digest": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+    "temperature": 0,
+    "worker_commit": "7bc50e9c493911496ce2afe1ce9021725f30e81a",
+    "worker_dirty": false,
+    "ollama_ps": [
+      {
+        "name": "gemma4:e4b",
+        "model": "gemma4:e4b",
+        "size": 211099319,
+        "size_vram": 211099319,
+        "context_length": 4096,
+        "expires_at": "2026-12-06T02:52:36.546264965-03:00"
+      }
+    ]
+  },
+  "data": {
+    "cases_sha256": "ef732fd2de72ecfed418008b6148ec524449b956990915a2688379c4f3b8c5db",
+    "params": {
+      "chunk_target_words": 300,
+      "chunk_max_words": 400,
+      "chunk_min_words": 200,
+      "chunk_merge_threshold_words": 80,
+      "dedupe_high": 0.93,
+      "dedupe_low": 0.5,
+      "relevance_min": 0.4,
+      "relevance_mode": "local",
+      "target_questions": 20,
+      "call_timeout_s": 300,
+      "embed_timeout_s": 60,
+      "max_redeliveries": 3
+    },
+    "elapsed_ms": 3807315,
+    "cases": [
+      {
+        "id": "independencia",
+        "title": "La independencia de Hispanoamérica",
+        "pdf": "independencia_hispanoamerica.pdf",
+        "pdf_sha256": "39369a21a3447b959a4e7ad521063edd668d04e7094bb915d6c41a68400dff24",
+        "sections": [
+          "1. El mundo colonial a finales del siglo XVIII",
+          "2. Las causas internas del descontento",
+          "3. Las causas externas y la crisis de 1808",
+          "4. Las primeras juntas de gobierno",
+          "5. La guerra en el norte: Bolívar y la Gran Colombia",
+          "6. La guerra en el sur: San Martín y el cruce de los Andes",
+          "7. México y Centroamérica: de Hidalgo a Iturbide",
+          "8. Las consecuencias de la independencia"
+        ],
+        "outcome": "complete",
+        "attempts": [
+          {
+            "elapsed_ms": 2792487
+          }
+        ],
+        "job_status": "done",
+        "job_phase": 2,
+        "metrics": {
+          "generation": {
+            "chunks": 9,
+            "chunks_failed": 0,
+            "proposed_per_chunk": {
+              "values": [
+                4,
+                0,
+                4,
+                4,
+                4,
+                0,
+                0,
+                4,
+                4
+              ],
+              "min": 0,
+              "median": 4,
+              "max": 4,
+              "histogram": {
+                "0": 3,
+                "4": 6
+              }
+            },
+            "proposed_total": 24,
+            "proposed_types": {
+              "multiple_choice": 6,
+              "multiple_select": 6,
+              "open_ended": 6,
+              "short_answer": 3,
+              "true_false": 3
+            },
+            "chunks_without_open_ended": 3,
+            "discarded_by_contract": [
+              {
+                "chunk_seq": 2,
+                "question_type": "short_answer",
+                "issues": [
+                  "[correct_answer] obligatorio para este tipo de pregunta"
+                ]
+              },
+              {
+                "chunk_seq": 3,
+                "question_type": "multiple_select",
+                "issues": [
+                  "[correct_answer] \"La Paz\" no coincide con ninguna opción",
+                  "[correct_answer] \"Quito\" no coincide con ninguna opción"
+                ]
+              },
+              {
+                "chunk_seq": 3,
+                "question_type": "short_answer",
+                "issues": [
+                  "[correct_answer] obligatorio para este tipo de pregunta"
+                ]
+              },
+              {
+                "chunk_seq": 7,
+                "question_type": "multiple_select",
+                "issues": [
+                  "[correct_answer] \"religión católica\" no coincide con ninguna opción",
+                  "[correct_answer] \"independencia\" no coincide con ninguna opción",
+                  "[correct_answer] \"unión entre americanos y europeos\" no coincide con ninguna opción"
+                ]
+              }
+            ],
+            "deictic_statements": 0
+          },
+          "support": {
+            "answer_in_chunk_by_type": {
+              "multiple_choice": {
+                "full": 4,
+                "partial": 2
+              },
+              "multiple_select": {
+                "full": 10
+              },
+              "open_ended": {
+                "not_applicable": 6
+              },
+              "short_answer": {
+                "full": 1
+              },
+              "true_false": {
+                "not_applicable": 3
+              }
+            },
+            "source_ideas": 27,
+            "source_ideas_given": 27,
+            "candidates_all_source_ideas_given": 20,
+            "candidates": 20
+          },
+          "reduction": {
+            "dedupe_ran": true,
+            "pairs_text": 0,
+            "pairs_embed": 183,
+            "pairs_llm": 7,
+            "clusters": 0,
+            "dropped_dup": 0,
+            "relevance_ran": true,
+            "scored": 20,
+            "dropped_irrelevant": 0,
+            "unscored": 0,
+            "quality_ran": true,
+            "dropped_invalid": 0,
+            "final_status": {
+              "selected": 20
+            }
+          },
+          "draft": {
+            "selected": 20,
+            "target": 20,
+            "selected_types": {
+              "multiple_choice": 6,
+              "multiple_select": 4,
+              "open_ended": 6,
+              "short_answer": 1,
+              "true_false": 3
+            },
+            "selection_ran": true,
+            "ideas_covered": 18,
+            "ideas_uncovered": 29,
+            "sections": 8,
+            "sections_with_selected": 5,
+            "selected_questions": [
+              {
+                "chunk_seq": 0,
+                "section": 0,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué grupo social ocupaba los cargos más altos en la sociedad colonial hispanoamericana a fines del siglo XVIII?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": 0,
+                "question_type": "multiple_select",
+                "question_text": "¿Cuáles de las siguientes entidades administrativas formaban parte de la organización territorial de España en América a fines del siglo XVIII?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": 0,
+                "question_type": "open_ended",
+                "question_text": "¿Qué dos actividades económicas principales sustentaban la economía colonial y cómo se regulaba el comercio en relación con España?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": 0,
+                "question_type": "true_false",
+                "question_text": "Las reformas borbónicas, impulsadas por reyes como Carlos III, tuvieron como objetivo principal reducir los impuestos y disminuir el control sobre las colonias."
+              },
+              {
+                "chunk_seq": 2,
+                "section": 2,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué conceptos de la Ilustración influyeron en América a través de libros y estudios en Europa?"
+              },
+              {
+                "chunk_seq": 2,
+                "section": 2,
+                "question_type": "open_ended",
+                "question_text": "¿Qué principio aplicaron los criollos en respuesta a la crisis de la monarquía española de 1808?"
+              },
+              {
+                "chunk_seq": 2,
+                "section": 2,
+                "question_type": "multiple_select",
+                "question_text": "¿Qué eventos o figuras sirvieron de inspiración o contexto para los movimientos independentistas en América?"
+              },
+              {
+                "chunk_seq": 3,
+                "section": 2,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué actitud adoptaron inicialmente las juntas de gobierno formadas en América del Sur tras la invasión napoleónica?"
+              },
+              {
+                "chunk_seq": 3,
+                "section": 2,
+                "question_type": "open_ended",
+                "question_text": "¿Qué eventos o sucesos catalizaron la intensificación del movimiento independentista en 1810?"
+              },
+              {
+                "chunk_seq": 4,
+                "section": 3,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué acción tomó Fernando VII al regresar al trono en 1814?"
+              },
+              {
+                "chunk_seq": 4,
+                "section": 3,
+                "question_type": "short_answer",
+                "question_text": "¿En qué año escribió Simón Bolívar la Carta de Jamaica?"
+              },
+              {
+                "chunk_seq": 4,
+                "section": 3,
+                "question_type": "multiple_select",
+                "question_text": "¿Qué elementos conformaron la República de Colombia (Gran Colombia) creada en 1819?"
+              },
+              {
+                "chunk_seq": 4,
+                "section": 3,
+                "question_type": "open_ended",
+                "question_text": "Describe la estrategia militar que utilizó Simón Bolívar en 1819 para sorprender a los realistas y menciona la batalla decisiva que resultó de esta maniobra."
+              },
+              {
+                "chunk_seq": 7,
+                "section": 6,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué evento en España en 1820 impulsó a los criollos conservadores de México a buscar la separación de España?"
+              },
+              {
+                "chunk_seq": 7,
+                "section": 6,
+                "question_type": "open_ended",
+                "question_text": "¿Qué factores contribuyeron al fracaso de los intentos de unión de las nuevas naciones latinoamericanas, como el Congreso de Panamá en 1826?"
+              },
+              {
+                "chunk_seq": 7,
+                "section": 6,
+                "question_type": "true_false",
+                "question_text": "La Gran Colombia se disolvió en 1830, lo que resultó en la separación de las Provincias Unidas del Centro de América en ese mismo año."
+              },
+              {
+                "chunk_seq": 8,
+                "section": 7,
+                "question_type": "multiple_choice",
+                "question_text": "¿Cuál fue la principal causa de la inestabilidad política en las nuevas repúblicas latinoamericanas?"
+              },
+              {
+                "chunk_seq": 8,
+                "section": 7,
+                "question_type": "multiple_select",
+                "question_text": "¿Qué facciones políticas estaban en conflicto respecto a la estructura de gobierno en las nuevas repúblicas?"
+              },
+              {
+                "chunk_seq": 8,
+                "section": 7,
+                "question_type": "open_ended",
+                "question_text": "Describe dos consecuencias económicas y sociales que experimentaron las nuevas repúblicas latinoamericanas tras su independencia."
+              },
+              {
+                "chunk_seq": 8,
+                "section": 7,
+                "question_type": "true_false",
+                "question_text": "La abolición del tributo indígena fue uno de los cambios sociales positivos implementados en las nuevas repúblicas, pero la esclavitud fue erradicada inmediatamente."
+              }
+            ]
+          },
+          "cost": {
+            "digest": {
+              "calls": 10,
+              "elapsed_ms": 803930,
+              "invalid_outputs": 0,
+              "provider_errors": 0,
+              "quality_retries": 1
+            },
+            "propose": {
+              "calls": 14,
+              "elapsed_ms": 1407959,
+              "invalid_outputs": 8,
+              "provider_errors": 0,
+              "quality_retries": 5
+            },
+            "judge": {
+              "calls": 7,
+              "elapsed_ms": 107958,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "relevance": {
+              "calls": 20,
+              "elapsed_ms": 465167,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "embed": {
+              "calls": 1,
+              "texts": 20,
+              "elapsed_ms": 7250,
+              "errors": 0
+            },
+            "phase0_ms": 14,
+            "phase1_ms": 2211901,
+            "dedupe_ms": 115230,
+            "relevance_ms": 465183,
+            "quality_ms": 0,
+            "selection_ms": 156,
+            "total_ms": 2792487,
+            "redeliveries": 0
+          }
+        },
+        "passes": {
+          "dedupe": [
+            {
+              "report": {
+                "Candidates": 20,
+                "Processed": 20,
+                "Clusters": 0,
+                "DroppedDup": 0,
+                "EmbeddingsComputed": 20,
+                "LLMCalls": 7,
+                "PairsText": 0,
+                "PairsEmbed": 183,
+                "PairsLLM": 7,
+                "PairsUndecided": 0
+              },
+              "elapsed_ms": 115230
+            }
+          ],
+          "relevance": [
+            {
+              "report": {
+                "Candidates": 20,
+                "Processed": 20,
+                "SkippedScored": 0,
+                "Scored": 20,
+                "DroppedIrrelevant": 0,
+                "Unscored": 0,
+                "LLMCalls": 20,
+                "LocalForced": 0,
+                "IdeasFromSource": true
+              },
+              "elapsed_ms": 465183
+            }
+          ],
+          "quality": [
+            {
+              "report": {
+                "Candidates": 20,
+                "Processed": 20,
+                "Valid": 20,
+                "DroppedInvalid": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "selection": [
+            {
+              "report": {
+                "Selected": 20,
+                "PorTipo": {
+                  "multiple_choice": 6,
+                  "multiple_select": 4,
+                  "open_ended": 6,
+                  "short_answer": 1,
+                  "true_false": 3
+                },
+                "IdeasCubiertas": 18,
+                "IdeasSinCubrir": [
+                  "Las reformas borbónicas generaron malestar debido a la percepción de pérdida de poder por parte de los criollos, quienes eran mayoría económica pero estaban excluidos políticamente.",
+                  "El aumento de impuestos desencadenó rebeliones previas a 1810, como la de Túpac Amaru II en Perú y la de los comuneros del Socorro en Nueva Granada.",
+                  "El deseo de libre comercio de los comerciantes criollos, que buscaban vender productos a Inglaterra y Estados Unidos, chocaba con el monopolio español.",
+                  "La crisis de la monarquía española en 1808, con la ocupación de España por Napoleón y el encarcelamiento de Fernando VII, generó la pregunta sobre quién debía gobernar en ausencia del rey.",
+                  "La invasión napoleónica no generó el descontento, sino que abrió una oportunidad esperada por los criollos.",
+                  "Se formaron juntas de gobierno en varias ciudades de América del Sur entre 1809 y 1811.",
+                  "Pronto surgieron dos facciones: patriotas que buscaban autonomía o independencia total, y realistas que defendían la unión con España.",
+                  "Venezuela fue la primera en declarar su independencia el 5 de julio de 1811, estableciendo una república, aunque esta fue brevemente interrumpida por desastres y avances realistas.",
+                  "Simón Bolívar, nacido en Caracas en 1783, inició la Campaña Admirable en 1813 desde Nueva Granada, reconquistando Caracas y siendo nombrado Libertador.",
+                  "Bolívar regresó con apoyo de Alexandre Pétion, quien le proporcionó recursos a cambio de la promesa de liberar esclavos.",
+                  "La victoria de Carabobo el 24 de junio de 1821 aseguró la independencia de Venezuela.",
+                  "Antonio José de Sucre liberó el actual Ecuador con la batalla de Pichincha el 24 de mayo de 1822.",
+                  "José de San Martín propuso el plan continental para liberar Chile y luego Lima, evitando el Alto Perú.",
+                  "El Ejército de los Andes fue preparado en Mendoza con apoyo de la población de Cuyo.",
+                  "La independencia de Chile se proclamó en febrero de 1818 y se aseguró con la victoria de Maipú el 5 de abril de ese año.",
+                  "La etapa siguiente a la independencia de naciones sudamericanas fue naval, con la llegada de una escuadra británica en 1820.",
+                  "San Martín proclamó la independencia del Perú el 28 de julio de 1821, siendo nombrado Protector, aunque los realistas mantuvieron el control de la sierra.",
+                  "En julio de 1822, San Martín se reunió con Bolívar en Guayaquil, tras lo cual San Martín renunció y se retiró a Europa.",
+                  "Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), poniendo fin al dominio español en Sudamérica.",
+                  "En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.",
+                  "El Grito de Dolores, dado por Miguel Hidalgo el 16 de septiembre de 1810, inició la lucha contra el mal gobierno.",
+                  "Hidalgo decretó la abolición de la esclavitud y del tributo indígena, pero fue derrotado y ejecutado en 1811.",
+                  "José María Morelos, un mejor organizador militar, convocó el Congreso de Chilpancingo, que declaró la independencia en 1813 y presentó los Sentimientos de la Nación.",
+                  "Morelos fue capturado y fusilado en 1815, y la insurgencia continuó como guerrilla bajo Vicente Guerrero.",
+                  "El Plan de Iguala, proclamado el 24 de febrero de 1821, estableció tres garantías para la independencia de México: religión católica, independencia y unión entre americanos y europeos.",
+                  "México se convirtió en república tras la abdicación de Agustín I en 1823, después de que Iturbide se coronara emperador en 1822.",
+                  "Centroamérica declaró su independencia el 15 de septiembre de 1821 y formó las Provincias Unidas del Centro de América en 1823.",
+                  "Hacia 1825, España había perdido todos sus territorios americanos excepto Cuba y Puerto Rico.",
+                  "En lugar de los cuatro virreinatos nacieron más de quince países, la mayoría con forma de república y constituciones que proclamaban soberanía popular y división de poderes."
+                ],
+                "TargetQuestions": 20,
+                "CandidatasVivas": 20,
+                "AlreadySelected": false,
+                "IdeasFromSource": false
+              },
+              "elapsed_ms": 156
+            }
+          ]
+        },
+        "chunks": [
+          {
+            "seq": 0,
+            "words": 321,
+            "section": 0,
+            "status": "done",
+            "summary_words": 71,
+            "chunk_topic": "Estructura y sociedad del mundo colonial hispanoamericano a fines del siglo XVIII",
+            "main_ideas": [
+              "España gobernaba un vasto territorio en América a finales del siglo XVIII, organizado en cuatro virreinatos y capitanías generales",
+              "La sociedad colonial estaba estratificada por origen, con peninsulares en la cima, seguidos por criollos, mestizos, indígenas y esclavizados",
+              "La economía colonial se basaba en la minería de plata y la agricultura de haciendas, bajo un estricto monopolio comercial con España",
+              "Las reformas borbónicas, impulsadas por reyes como Carlos III, buscaron aumentar impuestos y controlar mejor las colonias"
+            ],
+            "secondary_ideas": [
+              "Los virreinatos eran Nueva España (capital en México), Nueva Granada (capital en Bogotá), Perú (capital en Lima) y Río de la Plata (capital en Buenos Aires)",
+              "Las capitanías generales incluían Venezuela, Chile, Guatemala y Cuba, con gobierno militar",
+              "Los peninsulares eran españoles nacidos en Europa y ocupaban los cargos más altos",
+              "Los criollos eran hijos de españoles nacidos en América, a menudo ricos, pero con acceso limitado a altos cargos",
+              "Los mestizos e indígenas pagaban un tributo especial, y los esclavizados trabajaban en plantaciones y minas",
+              "El comercio estaba controlado por un monopolio que obligaba a las colonias a comerciar solo con España a través de puertos autorizados",
+              "Las reformas borbónicas incluyeron la creación de intendencias, el aumento de la alcabala y la expulsión de los jesuitas en 1767"
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          },
+          {
+            "seq": 1,
+            "words": 305,
+            "section": 1,
+            "status": "done",
+            "summary_words": 95,
+            "chunk_topic": "Causas internas del descontento y levantamientos previos a la independencia",
+            "main_ideas": [
+              "Las reformas borbónicas generaron malestar debido a la percepción de pérdida de poder por parte de los criollos, quienes eran mayoría económica pero estaban excluidos políticamente.",
+              "El aumento de impuestos desencadenó rebeliones previas a 1810, como la de Túpac Amaru II en Perú y la de los comuneros del Socorro en Nueva Granada.",
+              "El deseo de libre comercio de los comerciantes criollos, que buscaban vender productos a Inglaterra y Estados Unidos, chocaba con el monopolio español."
+            ],
+            "secondary_ideas": [
+              "Los cargos de intendente fueron entregados mayormente a peninsulares recién llegados.",
+              "La rebelión de Túpac Amaru II en 1780 fue contra los abusos de los corregidores y el trabajo forzado (mita) en las minas.",
+              "Las rebeliones tempranas no buscaban la independencia, sino el fin del mal gobierno, con lemas como «viva el rey y muera el mal gobierno».",
+              "Las autoridades españolas respondieron a las rebeliones con mayor vigilancia y tropas.",
+              "Muchos criollos prefirieron pedir reformas antes que la ruptura por temor a la revolución popular.",
+              "Los comerciantes criollos querían vender cuero, cacao y azúcar directamente a Inglaterra y Estados Unidos para obtener mejores precios."
+            ],
+            "proposed": 0,
+            "proposed_types": {},
+            "propose_error_kind": "invalid_output"
+          },
+          {
+            "seq": 2,
+            "words": 308,
+            "section": 2,
+            "status": "done",
+            "summary_words": 94,
+            "chunk_topic": "Causas externas y crisis de 1808: Ilustración y crisis de la monarquía española",
+            "main_ideas": [
+              "Las ideas de la Ilustración, como la división de poderes y la soberanía popular, influyeron en América a través de libros y estudios en Europa.",
+              "La crisis de la monarquía española en 1808, con la ocupación de España por Napoleón y el encarcelamiento de Fernando VII, generó la pregunta sobre quién debía gobernar en ausencia del rey.",
+              "Los criollos aplicaron el principio de que en ausencia del rey, la soberanía regresa al pueblo, reclamando el derecho a formar juntas de gobierno."
+            ],
+            "secondary_ideas": [
+              "Montesquieu y Rousseau defendían la división de poderes y la soberanía popular.",
+              "Francisco de Miranda buscó apoyo en Estados Unidos, Francia e Inglaterra para liberar América.",
+              "La independencia de Estados Unidos (1776) sirvió de ejemplo de separación colonial.",
+              "La Revolución francesa (1789) difundió la Declaración de los Derechos del Hombre y del Ciudadano, traducida por Antonio Nariño.",
+              "La revolución de Haití (1804) causó temor entre los criollos.",
+              "Tras la ocupación de España, los españoles formaron juntas de gobierno para resistir en nombre de Fernando VII."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "short_answer": 1
+            }
+          },
+          {
+            "seq": 3,
+            "words": 302,
+            "section": 2,
+            "status": "done",
+            "summary_words": 61,
+            "chunk_topic": "Formación de Juntas de Gobierno y Primeros Movimientos Independentistas",
+            "main_ideas": [
+              "La invasión napoleónica no generó el descontento, sino que abrió una oportunidad esperada por los criollos.",
+              "Se formaron juntas de gobierno en varias ciudades de América del Sur entre 1809 y 1811.",
+              "Al inicio, la mayoría de las juntas juraron lealtad a Fernando VII, una actitud denominada 'la máscara de Fernando'.",
+              "Pronto surgieron dos facciones: patriotas que buscaban autonomía o independencia total, y realistas que defendían la unión con España.",
+              "Venezuela fue la primera en declarar su independencia el 5 de julio de 1811, estableciendo una república, aunque esta fue brevemente interrumpida por desastres y avances realistas."
+            ],
+            "secondary_ideas": [
+              "Las primeras juntas aparecieron en 1809 en Chuquisaca, La Paz y Quito, pero fueron disueltas por las tropas virreinales.",
+              "El movimiento se intensificó en 1810 tras la noticia de la ocupación de España por franceses y la disolución de la Junta Central española.",
+              "En Caracas, el cabildo destituyó a Vicente Emparan y formó una junta el 19 de abril de 1810.",
+              "En Buenos Aires, el cabildo abierto del 25 de mayo reemplazó al virrey Cisneros por la Primera Junta, marcando la Revolución de Mayo.",
+              "En Bogotá se formó una junta el 20 de julio, y en Santiago de Chile se instaló la Primera Junta Nacional de Gobierno el 18 de septiembre.",
+              "La Primera República de Venezuela duró poco debido a un terremoto en 1812 y la capitulación de Miranda ante las tropas realistas."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "short_answer": 1
+            }
+          },
+          {
+            "seq": 4,
+            "words": 303,
+            "section": 3,
+            "status": "done",
+            "summary_words": 106,
+            "chunk_topic": "Reacción de Fernando VII y ascenso de Simón Bolívar",
+            "main_ideas": [
+              "Fernando VII regresó al trono en 1814 y anuló la Constitución liberal de Cádiz de 1812, enviando un ejército a América bajo Pablo Morillo.",
+              "Simón Bolívar, nacido en Caracas en 1783, inició la Campaña Admirable en 1813 desde Nueva Granada, reconquistando Caracas y siendo nombrado Libertador.",
+              "Bolívar escribió la Carta de Jamaica en 1815, exponiendo las causas de la revolución y proponiendo la unión de los pueblos americanos.",
+              "Bolívar regresó con apoyo de Alexandre Pétion, quien le proporcionó recursos a cambio de la promesa de liberar esclavos.",
+              "En 1819, Bolívar reunió el Congreso de Angostura, creando la República de Colombia (Gran Colombia), formada por Venezuela, Nueva Granada y Quito.",
+              "Bolívar cruzó los llanos inundados y subió la cordillera de los Andes por el páramo de Pisba en 1819 para sorprender a los realistas, venciendo en la batalla de Boyacá el 7 de agosto de 1819."
+            ],
+            "secondary_ideas": [
+              "Hacia 1816, casi todas las juntas habían sido derrotadas, excepto el Río de la Plata.",
+              "Bolívar se exilió en Jamaica tras una derrota.",
+              "En la región del Orinoco, Bolívar se unió a los llaneros de José Antonio Páez.",
+              "El Congreso de Angostura dio un gobierno legal a la revolución."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "short_answer": 1
+            }
+          },
+          {
+            "seq": 5,
+            "words": 308,
+            "section": 4,
+            "status": "done",
+            "summary_words": 67,
+            "chunk_topic": "Consolidación de la independencia en Venezuela, Ecuador, Chile y el plan de San Martín",
+            "main_ideas": [
+              "La victoria de Carabobo el 24 de junio de 1821 aseguró la independencia de Venezuela.",
+              "Antonio José de Sucre liberó el actual Ecuador con la batalla de Pichincha el 24 de mayo de 1822.",
+              "José de San Martín propuso el plan continental para liberar Chile y luego Lima, evitando el Alto Perú.",
+              "El Ejército de los Andes fue preparado en Mendoza con apoyo de la población de Cuyo.",
+              "La independencia de Chile se proclamó en febrero de 1818 y se aseguró con la victoria de Maipú el 5 de abril de ese año."
+            ],
+            "secondary_ideas": [
+              "Bolívar enfocó su atención en el Perú, el último bastión realista, tras asegurar el norte de América del Sur.",
+              "José de San Martín nació en Yapeyú en 1778 y se formó militar en España.",
+              "Las Provincias Unidas del Río de la Plata declararon su independencia el 9 de julio de 1816 en Tucumán, pero estaban amenazadas desde el Alto Perú.",
+              "Fray Luis Beltrán dirigió el taller de fabricación de cañones y herraduras para el Ejército de los Andes.",
+              "En enero de 1817, unos cinco mil soldados cruzaron los Andes.",
+              "En la batalla de Chacabuco, el 12 de febrero, vencieron y entraron en Santiago, nombrando a Bernardo O'Higgins como Director Supremo."
+            ],
+            "proposed": 0,
+            "proposed_types": {},
+            "propose_error_kind": "invalid_output"
+          },
+          {
+            "seq": 6,
+            "words": 317,
+            "section": 5,
+            "status": "done",
+            "summary_words": 115,
+            "chunk_topic": "Consolidación de la Independencia en Perú y inicio del proceso en México",
+            "main_ideas": [
+              "La etapa siguiente a la independencia de naciones sudamericanas fue naval, con la llegada de una escuadra británica en 1820.",
+              "San Martín proclamó la independencia del Perú el 28 de julio de 1821, siendo nombrado Protector, aunque los realistas mantuvieron el control de la sierra.",
+              "En julio de 1822, San Martín se reunió con Bolívar en Guayaquil, tras lo cual San Martín renunció y se retiró a Europa.",
+              "Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), poniendo fin al dominio español en Sudamérica.",
+              "En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.",
+              "El Grito de Dolores, dado por Miguel Hidalgo el 16 de septiembre de 1810, inició la lucha contra el mal gobierno.",
+              "Hidalgo decretó la abolición de la esclavitud y del tributo indígena, pero fue derrotado y ejecutado en 1811.",
+              "José María Morelos, un mejor organizador militar, convocó el Congreso de Chilpancingo, que declaró la independencia en 1813 y presentó los Sentimientos de la Nación.",
+              "Morelos fue capturado y fusilado en 1815, y la insurgencia continuó como guerrilla bajo Vicente Guerrero."
+            ],
+            "secondary_ideas": [
+              "Los realistas conservaban la sierra peruana tras la proclamación de independencia.",
+              "El ejército de Hidalgo era numeroso pero poco disciplinado.",
+              "Morelos pedía igualdad ante la ley y el fin de las castas en el documento Sentimientos de la Nación."
+            ],
+            "proposed": 0,
+            "proposed_types": {},
+            "propose_error_kind": "invalid_output"
+          },
+          {
+            "seq": 7,
+            "words": 311,
+            "section": 6,
+            "status": "done",
+            "summary_words": 113,
+            "chunk_topic": "Independencia de México y consecuencias continentales",
+            "main_ideas": [
+              "La revolución liberal en España en 1820 forzó a Fernando VII a aceptar la Constitución de Cádiz, lo que motivó a los criollos conservadores de México a separarse de España.",
+              "El Plan de Iguala, proclamado el 24 de febrero de 1821, estableció tres garantías para la independencia de México: religión católica, independencia y unión entre americanos y europeos.",
+              "México se convirtió en república tras la abdicación de Agustín I en 1823, después de que Iturbide se coronara emperador en 1822.",
+              "Centroamérica declaró su independencia el 15 de septiembre de 1821 y formó las Provincias Unidas del Centro de América en 1823.",
+              "Hacia 1825, España había perdido todos sus territorios americanos excepto Cuba y Puerto Rico.",
+              "En lugar de los cuatro virreinatos nacieron más de quince países, la mayoría con forma de república y constituciones que proclamaban soberanía popular y división de poderes.",
+              "Los intentos de unión, como el Congreso de Panamá en 1826, fracasaron debido a las grandes distancias, malas comunicaciones e intereses regionales.",
+              "La Gran Colombia se disolvió en 1830, dando origen a Venezuela, Colombia y Ecuador, y las Provincias Unidas del Centro de América se separaron en cinco países a partir de 1838."
+            ],
+            "secondary_ideas": [
+              "El militar realista Agustín de Iturbide pactó con Vicente Guerrero.",
+              "El Ejército Trigarante entró en la ciudad de México el 27 de septiembre de 1821.",
+              "Bolívar no logró la unidad que soñaba.",
+              "La muerte del Libertador ocurrió en 1830, coincidiendo con la disolución de la Gran Colombia."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          },
+          {
+            "seq": 8,
+            "words": 166,
+            "section": 7,
+            "status": "done",
+            "summary_words": 70,
+            "chunk_topic": "Inestabilidad política y económica de las nuevas repúblicas latinoamericanas",
+            "main_ideas": [
+              "La vida política de las nuevas repúblicas fue inestable debido a la disputa de poder por la fuerza entre caudillos, jefes militares con prestigio y tropas propias.",
+              "Existió un conflicto político entre federalistas, que buscaban autonomía provincial, y centralistas, que preferían un gobierno fuerte en la capital.",
+              "La economía sufrió daños por quince años de guerra, y los gobiernos incurrieron en deudas con bancos de Londres.",
+              "En la sociedad, aunque se eliminaron títulos de nobleza y se abolió el tributo indígena, la esclavitud persistió hasta mediados del siglo XIX y los criollos ricos ascendieron al poder."
+            ],
+            "secondary_ideas": [
+              "Las guerras civiles fueron frecuentes durante décadas.",
+              "Los nuevos países pasaron a depender del comercio con Gran Bretaña, vendiendo materias primas y comprando productos de fábrica tras el fin del monopolio español."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          }
+        ],
+        "candidates": [
+          {
+            "id": "cand-0001",
+            "chunk_seq": 0,
+            "section": 0,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué grupo social ocupaba los cargos más altos en la sociedad colonial hispanoamericana a fines del siglo XVIII?",
+              "options": [
+                "Criollos",
+                "Mestizos",
+                "Peninsulares",
+                "Indígenas"
+              ],
+              "correct_answer": "Peninsulares",
+              "explanation": "Los peninsulares eran españoles nacidos en Europa y ocupaban los cargos más altos en la estructura social colonial.",
+              "source_ideas": [
+                "Los peninsulares eran españoles nacidos en Europa y ocupaban los cargos más altos",
+                "La sociedad colonial estaba estratificada por origen, con peninsulares en la cima, seguidos por criollos, mestizos, indígenas y esclavizados"
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 2,
+            "source_ideas_given": 2
+          },
+          {
+            "id": "cand-0002",
+            "chunk_seq": 0,
+            "section": 0,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Cuáles de las siguientes entidades administrativas formaban parte de la organización territorial de España en América a fines del siglo XVIII?",
+              "options": [
+                "Capitanías Generales",
+                "Virreinatos",
+                "Provincias Autónomas",
+                "Audiencias"
+              ],
+              "correct_answer": [
+                "Virreinatos",
+                "Capitanías Generales"
+              ],
+              "explanation": "El territorio estaba organizado en cuatro virreinatos y capitanías generales.",
+              "source_ideas": [
+                "España gobernaba un vasto territorio en América a finales del siglo XVIII, organizado en cuatro virreinatos y capitanías generales",
+                "Los virreinatos eran Nueva España (capital en México), Nueva Granada (capital en Bogotá), Perú (capital en Lima) y Río de la Plata (capital en Buenos Aires)",
+                "Las capitanías generales incluían Venezuela, Chile, Guatemala y Cuba, con gobierno militar"
+              ]
+            },
+            "answer_in_chunk": [
+              "full",
+              "full"
+            ],
+            "source_ideas": 3,
+            "source_ideas_given": 3
+          },
+          {
+            "id": "cand-0003",
+            "chunk_seq": 0,
+            "section": 0,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "¿Qué dos actividades económicas principales sustentaban la economía colonial y cómo se regulaba el comercio en relación con España?",
+              "explanation": "Debe mencionar: la minería de plata y la agricultura de haciendas; y que existía un estricto monopolio comercial que obligaba a comerciar solo con España.",
+              "source_ideas": [
+                "La economía colonial se basaba en la minería de plata y la agricultura de haciendas, bajo un estricto monopolio comercial con España",
+                "El comercio estaba controlado por un monopolio que obligaba a las colonias a comerciar solo con España a través de puertos autorizados"
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 2,
+            "source_ideas_given": 2
+          },
+          {
+            "id": "cand-0004",
+            "chunk_seq": 0,
+            "section": 0,
+            "status": "selected",
+            "score": 0.5,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "Las reformas borbónicas, impulsadas por reyes como Carlos III, tuvieron como objetivo principal reducir los impuestos y disminuir el control sobre las colonias.",
+              "correct_answer": "false",
+              "explanation": "Las reformas borbónicas buscaron aumentar impuestos y controlar mejor las colonias.",
+              "source_ideas": [
+                "Las reformas borbónicas, impulsadas por reyes como Carlos III, buscaron aumentar impuestos y controlar mejor las colonias"
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0005",
+            "chunk_seq": 2,
+            "section": 2,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué conceptos de la Ilustración influyeron en América a través de libros y estudios en Europa?",
+              "options": [
+                "El mercantilismo y el absolutismo",
+                "La división de poderes y la soberanía popular",
+                "El feudalismo y la teocracia",
+                "El colonialismo y el monopolio"
+              ],
+              "correct_answer": "La división de poderes y la soberanía popular",
+              "explanation": "Las ideas de la Ilustración, como la división de poderes y la soberanía popular, influyeron en América a través de libros y estudios en Europa.",
+              "source_ideas": [
+                "Las ideas de la Ilustración, como la división de poderes y la soberanía popular, influyeron en América a través de libros y estudios en Europa."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0006",
+            "chunk_seq": 2,
+            "section": 2,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "¿Qué principio aplicaron los criollos en respuesta a la crisis de la monarquía española de 1808?",
+              "explanation": "Debe mencionar: que en ausencia del rey, la soberanía regresa al pueblo, lo que les permitió reclamar el derecho a formar juntas de gobierno.",
+              "source_ideas": [
+                "Los criollos aplicaron el principio de que en ausencia del rey, la soberanía regresa al pueblo, reclamando el derecho a formar juntas de gobierno."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0007",
+            "chunk_seq": 2,
+            "section": 2,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Qué eventos o figuras sirvieron de inspiración o contexto para los movimientos independentistas en América?",
+              "options": [
+                "La independencia de Estados Unidos (1776)",
+                "La Revolución francesa (1789)",
+                "La revolución de Haití (1804)",
+                "El absolutismo de la monarquía española"
+              ],
+              "correct_answer": [
+                "La independencia de Estados Unidos (1776)",
+                "La Revolución francesa (1789)",
+                "La revolución de Haití (1804)"
+              ],
+              "explanation": "La independencia de Estados Unidos (1776) sirvió de ejemplo de separación colonial, la Revolución francesa (1789) difundió la Declaración de los Derechos del Hombre y del Ciudadano, y la revolución de Haití (1804) causó temor entre los criollos.",
+              "source_ideas": [
+                "La independencia de Estados Unidos (1776) sirvió de ejemplo de separación colonial.",
+                "La Revolución francesa (1789) difundió la Declaración de los Derechos del Hombre y del Ciudadano, traducida por Antonio Nariño.",
+                "La revolución de Haití (1804) causó temor entre los criollos."
+              ]
+            },
+            "answer_in_chunk": [
+              "full",
+              "full",
+              "full"
+            ],
+            "source_ideas": 3,
+            "source_ideas_given": 3
+          },
+          {
+            "id": "cand-0008",
+            "chunk_seq": 3,
+            "section": 2,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué actitud adoptaron inicialmente las juntas de gobierno formadas en América del Sur tras la invasión napoleónica?",
+              "options": [
+                "Buscar la independencia total de inmediato",
+                "Defender la unión con España sin condiciones",
+                "Jurar lealtad a Fernando VII",
+                "Reemplazar al virrey sin reconocimiento previo"
+              ],
+              "correct_answer": "Jurar lealtad a Fernando VII",
+              "explanation": "Esta actitud inicial fue denominada 'la máscara de Fernando'.",
+              "source_ideas": [
+                "Al inicio, la mayoría de las juntas juraron lealtad a Fernando VII, una actitud denominada 'la máscara de Fernando'."
+              ]
+            },
+            "answer_in_chunk": [
+              "partial"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0009",
+            "chunk_seq": 3,
+            "section": 2,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "¿Qué eventos o sucesos catalizaron la intensificación del movimiento independentista en 1810?",
+              "explanation": "Debe mencionar: la noticia de la ocupación de España por franceses y la disolución de la Junta Central española.",
+              "source_ideas": [
+                "El movimiento se intensificó en 1810 tras la noticia de la ocupación de España por franceses y la disolución de la Junta Central española."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0010",
+            "chunk_seq": 4,
+            "section": 3,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué acción tomó Fernando VII al regresar al trono en 1814?",
+              "options": [
+                "Anuló la Constitución liberal de Cádiz de 1812",
+                "Apoyó la independencia de América",
+                "Reconoció a Simón Bolívar como Libertador",
+                "Permitió la unión de los pueblos americanos"
+              ],
+              "correct_answer": "Anuló la Constitución liberal de Cádiz de 1812",
+              "explanation": "Fernando VII anuló la Constitución liberal de Cádiz de 1812 al regresar al trono en 1814.",
+              "source_ideas": [
+                "Fernando VII regresó al trono en 1814 y anuló la Constitución liberal de Cádiz de 1812, enviando un ejército a América bajo Pablo Morillo."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0011",
+            "chunk_seq": 4,
+            "section": 3,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "short_answer",
+              "question_text": "¿En qué año escribió Simón Bolívar la Carta de Jamaica?",
+              "correct_answer": "1815",
+              "explanation": "La Carta de Jamaica fue escrita por Bolívar en 1815.",
+              "source_ideas": [
+                "Bolívar escribió la Carta de Jamaica en 1815, exponiendo las causas de la revolución y proponiendo la unión de los pueblos americanos."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0012",
+            "chunk_seq": 4,
+            "section": 3,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Qué elementos conformaron la República de Colombia (Gran Colombia) creada en 1819?",
+              "options": [
+                "Venezuela",
+                "Nueva Granada",
+                "Quito",
+                "Río de la Plata"
+              ],
+              "correct_answer": [
+                "Venezuela",
+                "Nueva Granada",
+                "Quito"
+              ],
+              "explanation": "La República de Colombia, formada en 1819, incluyó a Venezuela, Nueva Granada y Quito.",
+              "source_ideas": [
+                "En 1819, Bolívar reunió el Congreso de Angostura, creando la República de Colombia (Gran Colombia), formada por Venezuela, Nueva Granada y Quito."
+              ]
+            },
+            "answer_in_chunk": [
+              "full",
+              "full",
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0013",
+            "chunk_seq": 4,
+            "section": 3,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "Describe la estrategia militar que utilizó Simón Bolívar en 1819 para sorprender a los realistas y menciona la batalla decisiva que resultó de esta maniobra.",
+              "explanation": "Debe mencionar: el cruce de los llanos inundados y la subida de la cordillera de los Andes por el páramo de Pisba en 1819, y la victoria en la batalla de Boyacá el 7 de agosto de 1819.",
+              "source_ideas": [
+                "Bolívar cruzó los llanos inundados y subió la cordillera de los Andes por el páramo de Pisba en 1819 para sorprender a los realistas, venciendo en la batalla de Boyacá el 7 de agosto de 1819."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0014",
+            "chunk_seq": 7,
+            "section": 6,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué evento en España en 1820 impulsó a los criollos conservadores de México a buscar la separación de España?",
+              "options": [
+                "La coronación de Agustín I",
+                "La proclamación del Plan de Iguala",
+                "La revolución liberal en España",
+                "La formación de las Provincias Unidas del Centro de América"
+              ],
+              "correct_answer": "La revolución liberal en España",
+              "explanation": "La revolución liberal en España forzó a Fernando VII a aceptar la Constitución de Cádiz, motivando la separación mexicana.",
+              "source_ideas": [
+                "La revolución liberal en España en 1820 forzó a Fernando VII a aceptar la Constitución de Cádiz, lo que motivó a los criollos conservadores de México a separarse de España."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0015",
+            "chunk_seq": 7,
+            "section": 6,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "¿Qué factores contribuyeron al fracaso de los intentos de unión de las nuevas naciones latinoamericanas, como el Congreso de Panamá en 1826?",
+              "explanation": "Debe mencionar: las grandes distancias, las malas comunicaciones y los intereses regionales.",
+              "source_ideas": [
+                "Los intentos de unión, como el Congreso de Panamá en 1826, fracasaron debido a las grandes distancias, malas comunicaciones e intereses regionales."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0016",
+            "chunk_seq": 7,
+            "section": 6,
+            "status": "selected",
+            "score": 0.5,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "La Gran Colombia se disolvió en 1830, lo que resultó en la separación de las Provincias Unidas del Centro de América en ese mismo año.",
+              "correct_answer": "false",
+              "explanation": "La Gran Colombia se disolvió en 1830, pero las Provincias Unidas del Centro de América se separaron en cinco países a partir de 1838.",
+              "source_ideas": [
+                "La Gran Colombia se disolvió en 1830, dando origen a Venezuela, Colombia y Ecuador, y las Provincias Unidas del Centro de América se separaron en cinco países a partir de 1838."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0017",
+            "chunk_seq": 8,
+            "section": 7,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Cuál fue la principal causa de la inestabilidad política en las nuevas repúblicas latinoamericanas?",
+              "options": [
+                "La dependencia excesiva del comercio con Gran Bretaña",
+                "La disputa de poder por la fuerza entre caudillos y jefes militares",
+                "La persistencia de la esclavitud hasta mediados del siglo XIX",
+                "La falta de autonomía provincial en las nuevas naciones"
+              ],
+              "correct_answer": "La disputa de poder por la fuerza entre caudillos y jefes militares",
+              "explanation": "La inestabilidad política se debió a la lucha de poder armada entre caudillos y jefes militares con sus propias tropas.",
+              "source_ideas": [
+                "La vida política de las nuevas repúblicas fue inestable debido a la disputa de poder por la fuerza entre caudillos, jefes militares con prestigio y tropas propias."
+              ]
+            },
+            "answer_in_chunk": [
+              "partial"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0018",
+            "chunk_seq": 8,
+            "section": 7,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Qué facciones políticas estaban en conflicto respecto a la estructura de gobierno en las nuevas repúblicas?",
+              "options": [
+                "Federalistas",
+                "Centralistas",
+                "Caudillos",
+                "Criollos ricos"
+              ],
+              "correct_answer": [
+                "Federalistas",
+                "Centralistas"
+              ],
+              "explanation": "El conflicto político se dio entre los federalistas, que querían autonomía provincial, y los centralistas, que preferían un gobierno fuerte en la capital.",
+              "source_ideas": [
+                "Existió un conflicto político entre federalistas, que buscaban autonomía provincial, y centralistas, que preferían un gobierno fuerte en la capital."
+              ]
+            },
+            "answer_in_chunk": [
+              "full",
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0019",
+            "chunk_seq": 8,
+            "section": 7,
+            "status": "selected",
+            "score": 0.5,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "Describe dos consecuencias económicas y sociales que experimentaron las nuevas repúblicas latinoamericanas tras su independencia.",
+              "explanation": "Debe mencionar: el daño económico causado por la guerra y la deuda con bancos de Londres, Y la persistencia de la esclavitud o el ascenso de los criollos ricos.",
+              "source_ideas": [
+                "La economía sufrió daños por quince años de guerra, y los gobiernos incurrieron en deudas con bancos de Londres.",
+                "En la sociedad, aunque se eliminaron títulos de nobleza y se abolió el tributo indígena, la esclavitud persistió hasta mediados del siglo XIX y los criollos ricos ascendieron al poder."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 2,
+            "source_ideas_given": 2
+          },
+          {
+            "id": "cand-0020",
+            "chunk_seq": 8,
+            "section": 7,
+            "status": "selected",
+            "score": 0.5,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "La abolición del tributo indígena fue uno de los cambios sociales positivos implementados en las nuevas repúblicas, pero la esclavitud fue erradicada inmediatamente.",
+              "correct_answer": "false",
+              "explanation": "Aunque se abolió el tributo indígena, la esclavitud continuó hasta mediados del siglo XIX.",
+              "source_ideas": [
+                "En la sociedad, aunque se eliminaron títulos de nobleza y se abolió el tributo indígena, la esclavitud persistió hasta mediados del siglo XIX y los criollos ricos ascendieron al poder."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          }
+        ],
+        "model_calls": [
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 857,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 158,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6560,
+            "eval_duration_ms": 19911,
+            "total_duration_ms": 26479,
+            "wall_ms": 26484,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 816,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 316,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 6389,
+            "eval_duration_ms": 37880,
+            "total_duration_ms": 44294,
+            "wall_ms": 44301,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1541,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 578,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 11712,
+            "eval_duration_ms": 67314,
+            "total_duration_ms": 79061,
+            "wall_ms": 79071,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1005,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 185,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6050,
+            "eval_duration_ms": 25520,
+            "total_duration_ms": 31617,
+            "wall_ms": 31623,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 964,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 284,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6028,
+            "eval_duration_ms": 37292,
+            "total_duration_ms": 43354,
+            "wall_ms": 43360,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 94187
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 88942
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1029,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 181,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9489,
+            "eval_duration_ms": 23319,
+            "total_duration_ms": 33235,
+            "wall_ms": 33241,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 988,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 262,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9307,
+            "eval_duration_ms": 30878,
+            "total_duration_ms": 40220,
+            "wall_ms": 40225,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 96665
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 200,
+            "prompt_eval_count": 1490,
+            "prompt_eval_cached_count": 1485,
+            "eval_count": 673,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 270,
+            "eval_duration_ms": 78133,
+            "total_duration_ms": 79095,
+            "wall_ms": 79103,
+            "done_reason": "stop",
+            "output": "{\"candidates\":[{\"version\":1,\"question_type\":\"multiple_choice\",\"question_text\":\"¿Qué conceptos de la Ilustración influyeron en América a través de libros y estudios en Europa?\",\"options\":[\"El mercantilismo y el absolutismo\",\"La división de poderes y la soberanía popular\",\"El feudalismo y la teocracia\",\"El colonialismo y el monopolio\"],\"correct_answer\":\"La división de poderes y la soberanía popular\",\"explanation\":\"Las ideas de la Ilustración, como la división de poderes y la soberanía popular, influyeron en América a través de libros y estudios en Europa.\",\"source_ideas\":[\"Las ideas de la Ilustración, como la división de poderes y la soberanía popular, influyeron en América a través de libros y estudios en Europa.\"]},{\"version\":1,\"question_type\":\"open_ended\",\"question_text\":\"¿Qué principio aplicaron los criollos en respuesta a la crisis de la monarquía española de 1808?\",\"explanation\":\"Debe mencionar: que en ausencia del rey, la soberanía regresa al pueblo, lo que les permitió reclamar el derecho a formar juntas de gobierno.\",\"source_ideas\":[\"Los criollos aplicaron el principio de que en ausencia del rey, la soberanía regresa al pueblo, reclamando el derecho a formar juntas de gobierno.\"]},{\"version\":1,\"question_type\":\"multiple_select\",\"question_text\":\"¿Qué eventos o figuras sirvieron de inspiración o contexto para los movimientos independentistas en América?\",\"options\":[\"La independencia de Estados Unidos (1776)\",\"La Revolución francesa (1789)\",\"La revolución de Haití (1804)\",\"El absolutismo de la monarquía española\"],\"correct_answer\":[\"La independencia de Estados Unidos (1776)\",\"La Revolución francesa (1789)\",\"La revolución de Haití (1804)\"],\"explanation\":\"La independencia de Estados Unidos (1776) sirvió de ejemplo de separación colonial, la Revolución francesa (1789) difundió la Declaración de los Derechos del Hombre y del Ciudadano, y la revolución de Haití (1804) causó temor entre los criollos.\",\"source_ideas\":[\"La independencia de Estados Unidos (1776) sirvió de ejemplo de separación colonial.\",\"La Revolución francesa (1789) difundió la Declaración de los Derechos del Hombre y del Ciudadano, traducida por Antonio Nariño.\",\"La revolución de Haití (1804) causó temor entre los criollos.\"]},{\"version\":1,\"question_type\":\"short_answer\",\"question_text\":\"¿Qué evento específico en 1808 desencadenó la crisis de la monarquía española que llevó a cuestionar quién debía gobernar?\",\"explanation\":\"La ocupación de España por Napoleón y el encarcelamiento de Fernando VII.\",\"source_ideas\":[\"La crisis de la monarquía española en 1808, con la ocupación de España por Napoleón y el encarcelamiento de Fernando VII, generó la pregunta sobre quién debía gobernar en ausencia del rey.\"]}],\"}]}\u003ctool_call|\u003e\":-1\n}"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1023,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 154,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9487,
+            "eval_duration_ms": 20689,
+            "total_duration_ms": 30213,
+            "wall_ms": 30218,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 982,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 372,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9615,
+            "eval_duration_ms": 46196,
+            "total_duration_ms": 55842,
+            "wall_ms": 55848,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1594,
+            "prompt_eval_cached_count": 1026,
+            "eval_count": 486,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 8232,
+            "eval_duration_ms": 59148,
+            "total_duration_ms": 67420,
+            "wall_ms": 67428,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 982,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 194,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 8765,
+            "eval_duration_ms": 23759,
+            "total_duration_ms": 32560,
+            "wall_ms": 32565,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 941,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 329,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 8749,
+            "eval_duration_ms": 38925,
+            "total_duration_ms": 47705,
+            "wall_ms": 47710,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 88623
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 200,
+            "prompt_eval_count": 1542,
+            "prompt_eval_cached_count": 1537,
+            "eval_count": 880,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 269,
+            "eval_duration_ms": 127351,
+            "total_duration_ms": 128407,
+            "wall_ms": 128415,
+            "done_reason": "stop",
+            "output": "{\"candidates\":[{\"version\":1,\"question_type\":\"multiple_choice\",\"question_text\":\"¿Qué acción tomó Fernando VII al regresar al trono en 1814?\", \"options\":[\"Anuló la Constitución liberal de Cádiz de 1812\",\"Apoyó la independencia de América\",\"Reconoció a Simón Bolívar como Libertador\",\"Permitió la unión de los pueblos americanos\"],\"correct_answer\":\"Anuló la Constitución liberal de Cádiz de 1812\",\"explanation\":\"Fernando VII anuló la Constitución liberal de Cádiz de 1812 al regresar al trono en 1814.\",\"source_ideas\":[\"Fernando VII regresó al trono en 1814 y anuló la Constitución liberal de Cádiz de 1812, enviando un ejército a América bajo Pablo Morillo.\"]},{\"version\":1,\"question_type\":\"short_answer\",\"question_text\":\"¿En qué año escribió Simón Bolívar la Carta de Jamaica?\", \"options\":[],\"correct_answer\":\"1815\",\"explanation\":\"La Carta de Jamaica fue escrita por Bolívar en 1815.\",\"source_ideas\":[\"Bolívar escribió la Carta de Jamaica en 1815, exponiendo las causas de la revolución y proponiendo la unión de los pueblos americanos.\"]},{\"version\":1,\"question_type\":\"multiple_select\",\"question_text\":\"¿Qué elementos conformaron la República de Colombia (Gran Colombia) creada en 1819?\", \"options\":[\"Venezuela\",\"Nueva Granada\",\"Quito\",\"Río de la Plata\"],\"correct_answer\":[\"Venezuela\",\"Nueva Granada\",\"Quito\"],\"explanation\":\"La República de Colombia, formada en 1819, incluyó a Venezuela, Nueva Granada y Quito.\",\"source_ideas\":[\"En 1819, Bolívar reunió el Congreso de Angostura, creando la República de Colombia (Gran Colombia), formada por Venezuela, Nueva Granada y Quito.\"]},{\"version\":1,\"question_type\":\"open_ended\",\"question_text\":\"Describe la estrategia militar que utilizó Simón Bolívar en 1819 para sorprender a los realistas y menciona la batalla decisiva que resultó de esta maniobra.\", \"explanation\":\"Debe mencionar: el cruce de los llanos inundados y la subida de la cordillera de los Andes por el páramo de Pisba en 1819, y la victoria en la batalla de Boyacá el 7 de agosto de 1819.\",\"source_ideas\":[\"Bolívar cruzó los llanos inundados y subió la cordillera de los Andes por el páramo de Pisba en 1819 para sorprender a los realistas, venciendo en la batalla de Boyacá el 7 de agosto de 1819.\"]}],\"}]}\u003ctool_call|\u003e**Nota:** He generado 4 candidatas, cubriendo diferentes tipos de preguntas y enfocándome en ideas distintas. He asegurado que el formato JSON sea el único contenido de la respuesta. La explicación en la candidata de tipo `open_ended` cumple con la rúbrica solicitada. Si se requiere un número específico de candidatas, se puede ajustar la generación. En este caso, se han generado 4. Si el límite es 2-4, se cumple. Si se prefiere un número exacto, se debe especificar. He priorizado la variedad de tipos. Si el sistema de filtrado requiere menos, se puede reducir. Para cumplir estrictamente con \":\" entre 2 y 4, se mantienen las 4. Si el sistema requiere exactamente 2, se deben eliminar dos. Dada la ambigüedad, se presentan 4. Si se requiere 2, se seleccionan las más distintas. Asumo que 2-4 es el rango. Si el sistema requiere exactamente 2, se seleccionan las candidatas 1 y 4. Mantengo las 4 por ser más completas. Si el sistema de filtrado es estricto, se puede reducir. Para ser más seguro, reduciré a 3. (Revisión: Mantengo las 4, ya que es un rango).** (Self-Correction: Dado que el prompt indica \"\n    }"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1043,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 166,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9643,
+            "eval_duration_ms": 22462,
+            "total_duration_ms": 32145,
+            "wall_ms": 32151,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1002,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 318,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9466,
+            "eval_duration_ms": 36764,
+            "total_duration_ms": 46266,
+            "wall_ms": 46273,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 86746
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 75054
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1031,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 243,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9575,
+            "eval_duration_ms": 32589,
+            "total_duration_ms": 42954,
+            "wall_ms": 42959,
+            "done_reason": "stop",
+            "output": "{\"version\":1,\"chunk_topic\":\"Consolidación de la Independencia en Sudamérica y Inicio de la Independencia Mexicana\",\"summary\":\"Tras la independencia de Chile (1818), la fase naval inició en 1820 con Cochrane. San Martín proclamó la independencia de Perú el 28 de julio de 1821, siendo Protector. Se reunió con Bolívar en Guayaquil (1822); tras la entrevista, San Martín renunció. Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto 1824) y Ayacucho (9 dic 1824), poniendo fin al dominio español en Sudamérica. En Nueva España, la independencia comenzó con el Grito de Dolores (16 sep 1810) por Miguel Hidalgo, quien decretó abolición de esclavitud, pero fue derrotado en 1811. José María Morelos continuó la lucha, declarando la independencia en 1813 y presentando los Sentimientos de la Nación, siendo fusilado en 1815. La insurgencia persistió con Vicente Guerrero.\"}"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 990,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 386,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9744,
+            "eval_duration_ms": 48751,
+            "total_duration_ms": 58528,
+            "wall_ms": 58535,
+            "done_reason": "stop",
+            "output": "{\"version\":1,\"main_ideas\":[\"La etapa siguiente a las independencias iniciales fue naval, con la llegada de una escuadra británica en 1820 a la costa peruana.\",\"San Martín proclamó la independencia del Perú el 28 de julio de 1821, asumiendo el título de Protector, aunque los realistas mantuvieron el control de la sierra.\",\"Tras la reunión de San Martín y Bolívar en Guayaquil en 1822, San Martín renunció y se retiró a Europa.\",\"Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), poniendo fin al dominio español en América del Sur.\",\"En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.\",\"El Grito de Dolores, dado por Miguel Hidalgo el 16 de septiembre de 1810, inició la rebelión popular en Nueva España.\",\"Hidalgo decretó la abolición de la esclavitud y del tributo indígena, pero fue derrotado y fusilado en 1811.\",\"José María Morelos continuó la lucha, convocó el Congreso de Chilpancingo (que declaró la independencia en 1813) y presentó los Sentimientos de la Nación.\",\"Morelos fue capturado y fusilado en 1815, y la insurgencia sobrevivió como guerrilla bajo Vicente Guerrero.\"],\"secondary_ideas\":[\"Los realistas conservaron la sierra peruana tras la proclamación de la independencia.\",\"El ejército de Hidalgo era numeroso pero poco disciplinado.\",\"Morelos pedía igualdad ante la ley y el fin de las castas en los Sentimientos de la Nación.\"]}"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 200,
+            "prompt_eval_count": 1031,
+            "prompt_eval_cached_count": 1026,
+            "eval_count": 222,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 306,
+            "eval_duration_ms": 28519,
+            "total_duration_ms": 28865,
+            "wall_ms": 28871,
+            "done_reason": "stop",
+            "output": "{\"version\":1,\"chunk_topic\":\"Consolidación de la Independencia en Perú y inicio del proceso en México\",\"summary\":\"Tras la independencia de Chile, la campaña peruana fue naval, con Cochrane. San Martín proclamó la independencia de Perú en 1821, pero se reunió con Bolívar en Guayaquil en 1822; tras la entrevista, San Martín renunció. Bolívar y Sucre finalizaron la guerra con las victorias en Junín (1824) y Ayacucho (1824), poniendo fin al dominio español en Sudamérica. En Nueva España, la independencia inició con el Grito de Dolores (16 de septiembre de 1810) por Miguel Hidalgo, quien decretó abolición de esclavitud, pero fue derrotado en 1811. José María Morelos continuó la lucha, declarando la independencia en 1813 y presentando los Sentimientos de la Nación, siendo fusilado en 1815. Vicente Guerrero lideró la guerrilla posterior.\"}"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 200,
+            "prompt_eval_count": 990,
+            "prompt_eval_cached_count": 985,
+            "eval_count": 382,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 272,
+            "eval_duration_ms": 48089,
+            "total_duration_ms": 48393,
+            "wall_ms": 48399,
+            "done_reason": "stop",
+            "output": "{\"version\":1,\"main_ideas\":[\"La etapa siguiente a la independencia de naciones sudamericanas fue naval, con la llegada de una escuadra británica en 1820.\",\"San Martín proclamó la independencia del Perú el 28 de julio de 1821, siendo nombrado Protector, aunque los realistas mantuvieron el control de la sierra.\",\"En julio de 1822, San Martín se reunió con Bolívar en Guayaquil, tras lo cual San Martín renunció y se retiró a Europa.\",\"Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), poniendo fin al dominio español en Sudamérica.\",\"En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.\",\"El Grito de Dolores, dado por Miguel Hidalgo el 16 de septiembre de 1810, inició la lucha contra el mal gobierno.\",\"Hidalgo decretó la abolición de la esclavitud y del tributo indígena, pero fue derrotado y ejecutado en 1811.\",\"José María Morelos, un mejor organizador militar, convocó el Congreso de Chilpancingo, que declaró la independencia en 1813 y presentó los Sentimientos de la Nación.\",\"Morelos fue capturado y fusilado en 1815, y la insurgencia continuó como guerrilla bajo Vicente Guerrero.\"],\"secondary_ideas\":[\"Los realistas conservaban la sierra peruana tras la proclamación de independencia.\",\"El ejército de Hidalgo era numeroso pero poco disciplinado.\",\"Morelos pedía igualdad ante la ley y el fin de las castas en el documento Sentimientos de la Nación.\"]}"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 96388
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 200,
+            "prompt_eval_count": 1605,
+            "prompt_eval_cached_count": 1600,
+            "eval_count": 2489,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 275,
+            "eval_duration_ms": 263858,
+            "total_duration_ms": 264839,
+            "wall_ms": 264852,
+            "done_reason": "length",
+            "output": "{\"candidates\":[{\"version\":1,\"question_type\":\"multiple_choice\",\"question_text\":\"¿En qué año proclamó San Martín la independencia del Perú y qué cargo asumió inmediatamente después de este acto?\", \"options\":[\"1820, Protector\",\"1821, Protector\",\"1822, Gobernador\",\"1810, Libertador\"],\"correct_answer\":\"1821, Protector\",\"explanation\":\"San Martín proclamó la independencia del Perú el 28 de julio de 1821 y fue nombrado Protector.\",\"source_ideas\":[\"San Martín proclamó la independencia del Perú el 28 de julio de 1821, siendo nombrado Protector, aunque los realistas mantuvieron el control de la sierra.\"]},{\"version\":1,\"question_type\":\"multiple_select\",\"question_text\":\"¿Qué acciones o documentos fueron impulsados por José María Morelos en el contexto de la insurgencia en Nueva España?\", \"options\":[\"Declaración de independencia en 1813\",\"Abolición de la esclavitud\",\"Presentación de los Sentimientos de la Nación\",\"Ejecución de Miguel Hidalgo\"],\"correct_answer\":[\"Declaración de independencia en 1813\",\"Presentación de los Sentimientos de la Nación\"],\"explanation\":\"Morelos convocó el Congreso de Chilpancingo, que declaró la independencia en 1813 y presentó los Sentimientos de la Nación.\",\"source_ideas\":[\"José María Morelos, un mejor organizador militar, convocó el Congreso de Chilpancingo, que declaró la independencia en 1813 y presentó los Sentimientos de la Nación.\"]},{\"version\":1,\"question_type\":\"open_ended\",\"question_text\":\"Describe el proceso de consolidación de la independencia en Sudamérica, mencionando las figuras clave y las batallas decisivas que pusieron fin al dominio español.\", \"explanation\":\"Debe mencionar: la reunión de San Martín y Bolívar en Guayaquil, las victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), y que esto puso fin al dominio español.\",\"source_ideas\":[\"En julio de 1822, San Martín se reunió con Bolívar en Guayaquil, tras lo cual San Martín renunció y se retiró a Europa.\",\"Bolívar y Sucre finalizaron la guerra con victorias en Junín (agosto de 1824) y Ayacucho (9 de diciembre de 1824), poniendo fin al dominio español en Sudamérica.\"]},{\"version\":1,\"question_type\":\"true_false\",\"question_text\":\"La independencia en Nueva España se inició formalmente a través de un movimiento organizado por cabildos locales.\", \"options\":[],\"correct_answer\":\"false\",\"explanation\":\"En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.\",\"source_ideas\":[\"En Nueva España, la independencia comenzó como una rebelión popular, no como un movimiento de cabildos.\"]}],\"}]}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}\u003ctool_call|\u003e) 1821, Protector}"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1083,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 213,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 10625,
+            "eval_duration_ms": 28748,
+            "total_duration_ms": 39430,
+            "wall_ms": 39435,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1042,
+            "prompt_eval_cached_count": 303,
+            "eval_count": 393,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 10528,
+            "eval_duration_ms": 46983,
+            "total_duration_ms": 57546,
+            "wall_ms": 57553,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1611,
+            "prompt_eval_cached_count": 1092,
+            "eval_count": 600,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7481,
+            "eval_duration_ms": 72102,
+            "total_duration_ms": 79629,
+            "wall_ms": 79638,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 846,
+            "prompt_eval_cached_count": 344,
+            "eval_count": 147,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7117,
+            "eval_duration_ms": 21158,
+            "total_duration_ms": 28313,
+            "wall_ms": 28317,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 805,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 191,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 11451,
+            "eval_duration_ms": 24386,
+            "total_duration_ms": 35849,
+            "wall_ms": 35854,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1410,
+            "prompt_eval_cached_count": 1098,
+            "eval_count": 609,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 4985,
+            "eval_duration_ms": 77813,
+            "total_duration_ms": 82838,
+            "wall_ms": 82847,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "embed",
+            "model": "embeddinggemma",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 532,
+            "eval_count": 0,
+            "load_duration_ms": 5255,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 7245,
+            "wall_ms": 7250
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 561,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 37,
+            "load_duration_ms": 6618,
+            "prompt_eval_duration_ms": 7807,
+            "eval_duration_ms": 5924,
+            "total_duration_ms": 20355,
+            "wall_ms": 20359,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 554,
+            "prompt_eval_cached_count": 48,
+            "eval_count": 50,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6739,
+            "eval_duration_ms": 8957,
+            "total_duration_ms": 15702,
+            "wall_ms": 15705,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 566,
+            "prompt_eval_cached_count": 47,
+            "eval_count": 64,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7084,
+            "eval_duration_ms": 8661,
+            "total_duration_ms": 15751,
+            "wall_ms": 15754,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 568,
+            "prompt_eval_cached_count": 53,
+            "eval_count": 57,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6924,
+            "eval_duration_ms": 6687,
+            "total_duration_ms": 13617,
+            "wall_ms": 13621,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 579,
+            "prompt_eval_cached_count": 55,
+            "eval_count": 52,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7087,
+            "eval_duration_ms": 7019,
+            "total_duration_ms": 14113,
+            "wall_ms": 14116,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 556,
+            "prompt_eval_cached_count": 66,
+            "eval_count": 48,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6604,
+            "eval_duration_ms": 8736,
+            "total_duration_ms": 15346,
+            "wall_ms": 15349,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 556,
+            "prompt_eval_cached_count": 65,
+            "eval_count": 43,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6769,
+            "eval_duration_ms": 6275,
+            "total_duration_ms": 13050,
+            "wall_ms": 13053,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1391,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 36,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 18366,
+            "eval_duration_ms": 6056,
+            "total_duration_ms": 24456,
+            "wall_ms": 24463,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1392,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 39,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17902,
+            "eval_duration_ms": 4203,
+            "total_duration_ms": 22142,
+            "wall_ms": 22148,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1391,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 38,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17861,
+            "eval_duration_ms": 5699,
+            "total_duration_ms": 23593,
+            "wall_ms": 23599,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1398,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 36,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17912,
+            "eval_duration_ms": 4400,
+            "total_duration_ms": 22344,
+            "wall_ms": 22350,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1388,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 40,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17799,
+            "eval_duration_ms": 5178,
+            "total_duration_ms": 23007,
+            "wall_ms": 23013,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1394,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 42,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17727,
+            "eval_duration_ms": 4798,
+            "total_duration_ms": 22561,
+            "wall_ms": 22568,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1388,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 50,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17697,
+            "eval_duration_ms": 7486,
+            "total_duration_ms": 25224,
+            "wall_ms": 25230,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1392,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 48,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17921,
+            "eval_duration_ms": 5850,
+            "total_duration_ms": 23803,
+            "wall_ms": 23809,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1391,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 41,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17921,
+            "eval_duration_ms": 6154,
+            "total_duration_ms": 24105,
+            "wall_ms": 24111,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1385,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 40,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17928,
+            "eval_duration_ms": 5453,
+            "total_duration_ms": 23414,
+            "wall_ms": 23420,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1380,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 30,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17760,
+            "eval_duration_ms": 3638,
+            "total_duration_ms": 21431,
+            "wall_ms": 21438,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1389,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 34,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17882,
+            "eval_duration_ms": 4887,
+            "total_duration_ms": 22805,
+            "wall_ms": 22811,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1402,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 47,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 17991,
+            "eval_duration_ms": 5290,
+            "total_duration_ms": 23319,
+            "wall_ms": 23325,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1397,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 37,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17961,
+            "eval_duration_ms": 4737,
+            "total_duration_ms": 22735,
+            "wall_ms": 22741,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1401,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 50,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17983,
+            "eval_duration_ms": 5843,
+            "total_duration_ms": 23862,
+            "wall_ms": 23868,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1403,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 53,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 17970,
+            "eval_duration_ms": 5974,
+            "total_duration_ms": 23984,
+            "wall_ms": 23991,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1390,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 35,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 18007,
+            "eval_duration_ms": 3858,
+            "total_duration_ms": 21901,
+            "wall_ms": 21907,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1389,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 43,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17901,
+            "eval_duration_ms": 5316,
+            "total_duration_ms": 23248,
+            "wall_ms": 23254,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1389,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 45,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17935,
+            "eval_duration_ms": 6389,
+            "total_duration_ms": 24363,
+            "wall_ms": 24372,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1402,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 38,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 17979,
+            "eval_duration_ms": 4720,
+            "total_duration_ms": 22741,
+            "wall_ms": 22747,
+            "done_reason": "stop"
+          }
+        ]
+      },
+      {
+        "id": "fotosintesis",
+        "title": "La fotosíntesis",
+        "pdf": "fotosintesis.pdf",
+        "pdf_sha256": "6dd2ced1fe6f5de6da87d23d4399f637f96971b4b88c7064b6a6d3acffa7b39b",
+        "outcome": "complete",
+        "attempts": [
+          {
+            "elapsed_ms": 767266
+          }
+        ],
+        "job_status": "done",
+        "job_phase": 2,
+        "metrics": {
+          "generation": {
+            "chunks": 3,
+            "chunks_failed": 0,
+            "proposed_per_chunk": {
+              "values": [
+                4,
+                4,
+                4
+              ],
+              "min": 4,
+              "median": 4,
+              "max": 4,
+              "histogram": {
+                "4": 3
+              }
+            },
+            "proposed_total": 12,
+            "proposed_types": {
+              "multiple_choice": 3,
+              "multiple_select": 3,
+              "open_ended": 3,
+              "short_answer": 1,
+              "true_false": 2
+            },
+            "chunks_without_open_ended": 0,
+            "discarded_by_contract": [
+              {
+                "chunk_seq": 2,
+                "question_type": "multiple_select",
+                "issues": [
+                  "[correct_answer] \"fabrica alimento\" no coincide con ninguna opción",
+                  "[correct_answer] \"retira dióxido de carbono de la atmósfera\" no coincide con ninguna opción",
+                  "[correct_answer] \"produce oxígeno\" no coincide con ninguna opción"
+                ]
+              }
+            ],
+            "deictic_statements": 0
+          },
+          "support": {
+            "answer_in_chunk_by_type": {
+              "multiple_choice": {
+                "full": 2,
+                "partial": 1
+              },
+              "multiple_select": {
+                "full": 2,
+                "none": 1,
+                "partial": 2
+              },
+              "open_ended": {
+                "not_applicable": 3
+              },
+              "short_answer": {
+                "full": 1
+              },
+              "true_false": {
+                "not_applicable": 2
+              }
+            },
+            "source_ideas": 15,
+            "source_ideas_given": 15,
+            "candidates_all_source_ideas_given": 11,
+            "candidates": 11
+          },
+          "reduction": {
+            "dedupe_ran": true,
+            "pairs_text": 0,
+            "pairs_embed": 41,
+            "pairs_llm": 14,
+            "clusters": 0,
+            "dropped_dup": 0,
+            "relevance_ran": true,
+            "scored": 11,
+            "dropped_irrelevant": 0,
+            "unscored": 0,
+            "quality_ran": true,
+            "dropped_invalid": 0,
+            "final_status": {
+              "selected": 11
+            }
+          },
+          "draft": {
+            "selected": 11,
+            "target": 20,
+            "selected_types": {
+              "multiple_choice": 3,
+              "multiple_select": 2,
+              "open_ended": 3,
+              "short_answer": 1,
+              "true_false": 2
+            },
+            "selection_ran": true,
+            "ideas_covered": 9,
+            "ideas_uncovered": 4,
+            "sections": 0,
+            "sections_with_selected": 0,
+            "selected_questions": [
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué significa el término 'fotosíntesis' en términos de sus raíces griegas?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "multiple_select",
+                "question_text": "¿Cuáles son los tres ingredientes esenciales requeridos para que ocurra la fotosíntesis?"
+              },
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "open_ended",
+                "question_text": "Describe el resultado principal de la transformación de materia inorgánica a materia orgánica durante la fotosíntesis."
+              },
+              {
+                "chunk_seq": 0,
+                "section": -1,
+                "question_type": "true_false",
+                "question_text": "Los organismos que realizan la fotosíntesis son clasificados como consumidores primarios en las cadenas alimentarias."
+              },
+              {
+                "chunk_seq": 1,
+                "section": -1,
+                "question_type": "multiple_choice",
+                "question_text": "¿En qué estructuras del cloroplasto tiene lugar la fase luminosa de la fotosíntesis?"
+              },
+              {
+                "chunk_seq": 1,
+                "section": -1,
+                "question_type": "true_false",
+                "question_text": "El oxígeno liberado durante la fase luminosa es considerado un producto de desecho para la planta, pero es esencial para la vida animal."
+              },
+              {
+                "chunk_seq": 1,
+                "section": -1,
+                "question_type": "open_ended",
+                "question_text": "¿Qué sucede con la fotólisis cuando hay ausencia de luz, y cuál es la consecuencia para la planta?"
+              },
+              {
+                "chunk_seq": 1,
+                "section": -1,
+                "question_type": "multiple_select",
+                "question_text": "¿Qué procesos o etapas están relacionados con la fase luminosa y la fase oscura de la fotosíntesis?"
+              },
+              {
+                "chunk_seq": 2,
+                "section": -1,
+                "question_type": "multiple_choice",
+                "question_text": "¿Qué tipo de energía utiliza la fase oscura para llevar a cabo sus procesos, en lugar de depender de la oscuridad?"
+              },
+              {
+                "chunk_seq": 2,
+                "section": -1,
+                "question_type": "short_answer",
+                "question_text": "¿Cómo se denomina el proceso por el cual la planta incorpora el dióxido de carbono del aire a una molécula orgánica?"
+              },
+              {
+                "chunk_seq": 2,
+                "section": -1,
+                "question_type": "open_ended",
+                "question_text": "Describe el resultado global de la fotosíntesis en términos de sustancias que se transforman y los productos finales obtenidos."
+              }
+            ]
+          },
+          "cost": {
+            "digest": {
+              "calls": 3,
+              "elapsed_ms": 184437,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "propose": {
+              "calls": 3,
+              "elapsed_ms": 228738,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "judge": {
+              "calls": 14,
+              "elapsed_ms": 214064,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "relevance": {
+              "calls": 11,
+              "elapsed_ms": 134176,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "embed": {
+              "calls": 1,
+              "texts": 11,
+              "elapsed_ms": 5813,
+              "errors": 0
+            },
+            "phase0_ms": 1,
+            "phase1_ms": 413179,
+            "dedupe_ms": 219889,
+            "relevance_ms": 134183,
+            "quality_ms": 0,
+            "selection_ms": 13,
+            "total_ms": 767266,
+            "redeliveries": 0
+          }
+        },
+        "passes": {
+          "dedupe": [
+            {
+              "report": {
+                "Candidates": 11,
+                "Processed": 11,
+                "Clusters": 0,
+                "DroppedDup": 0,
+                "EmbeddingsComputed": 11,
+                "LLMCalls": 14,
+                "PairsText": 0,
+                "PairsEmbed": 41,
+                "PairsLLM": 14,
+                "PairsUndecided": 0
+              },
+              "elapsed_ms": 219889
+            }
+          ],
+          "relevance": [
+            {
+              "report": {
+                "Candidates": 11,
+                "Processed": 11,
+                "SkippedScored": 0,
+                "Scored": 11,
+                "DroppedIrrelevant": 0,
+                "Unscored": 0,
+                "LLMCalls": 11,
+                "LocalForced": 0,
+                "IdeasFromSource": true
+              },
+              "elapsed_ms": 134183
+            }
+          ],
+          "quality": [
+            {
+              "report": {
+                "Candidates": 11,
+                "Processed": 11,
+                "Valid": 11,
+                "DroppedInvalid": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "selection": [
+            {
+              "report": {
+                "Selected": 11,
+                "PorTipo": {
+                  "multiple_choice": 3,
+                  "multiple_select": 2,
+                  "open_ended": 3,
+                  "short_answer": 1,
+                  "true_false": 2
+                },
+                "IdeasCubiertas": 9,
+                "IdeasSinCubrir": [
+                  "La fotosíntesis es el proceso por el cual plantas, algas y algunas bacterias fabrican su alimento usando energía lumínica.",
+                  "El proceso ocurre principalmente en las hojas y se lleva a cabo dentro de los cloroplastos, que contienen clorofila.",
+                  "En la fase oscura, la planta toma dióxido de carbono del aire y lo combina con energía guardada para formar glucosa.",
+                  "La fotosíntesis es vital porque produce oxígeno, retira dióxido de carbono de la atmósfera y fabrica alimento."
+                ],
+                "TargetQuestions": 20,
+                "CandidatasVivas": 11,
+                "AlreadySelected": false,
+                "IdeasFromSource": false
+              },
+              "elapsed_ms": 13
+            }
+          ]
+        },
+        "chunks": [
+          {
+            "seq": 0,
+            "words": 302,
+            "section": -1,
+            "status": "done",
+            "summary_words": 70,
+            "chunk_topic": "Definición y componentes de la fotosíntesis",
+            "main_ideas": [
+              "La fotosíntesis es el proceso por el cual plantas, algas y algunas bacterias fabrican su alimento usando energía lumínica.",
+              "La fotosíntesis transforma materia inorgánica (agua y dióxido de carbono) en materia orgánica energética (glucosa) y libera oxígeno.",
+              "Los organismos que realizan la fotosíntesis son llamados productores o autótrofos y son la base de las cadenas alimentarias.",
+              "El proceso ocurre principalmente en las hojas y se lleva a cabo dentro de los cloroplastos, que contienen clorofila."
+            ],
+            "secondary_ideas": [
+              "El nombre fotosíntesis deriva de 'foto' (luz) y 'síntesis' (composición).",
+              "La clorofila absorbe luz roja y azul, y refleja la luz verde, dando el color a las hojas.",
+              "Los tres ingredientes necesarios son la luz (del Sol), el agua (absorbida por las raíces) y el dióxido de carbono (que entra por estomas).",
+              "La fotosíntesis se divide en dos etapas, siendo la primera la fase luminosa."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          },
+          {
+            "seq": 1,
+            "words": 312,
+            "section": -1,
+            "status": "done",
+            "summary_words": 66,
+            "chunk_topic": "Fase Luminosa de la Fotosíntesis",
+            "main_ideas": [
+              "La fase luminosa depende de la luz y ocurre en los tilacoides del cloroplasto.",
+              "Durante la fase luminosa, la energía lumínica rompe moléculas de agua (fotólisis), liberando oxígeno.",
+              "La energía luminosa se almacena temporalmente en moléculas que alimentarán la etapa siguiente.",
+              "La fase oscura, o ciclo de Calvin, es la segunda etapa del proceso."
+            ],
+            "secondary_ideas": [
+              "El oxígeno liberado es un producto de desecho para la planta, pero vital para animales y personas.",
+              "Una gran parte del oxígeno atmosférico proviene de la fotosíntesis de plantas terrestres y algas microscópicas.",
+              "A los bosques y al fitoplancton marino se les denomina a veces los pulmones del planeta.",
+              "La falta de luz detiene la fotólisis, impide la fabricación de combustible interno y debilita la planta.",
+              "La fase oscura es conocida también como ciclo de Calvin."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "true_false": 1
+            }
+          },
+          {
+            "seq": 2,
+            "words": 186,
+            "section": -1,
+            "status": "done",
+            "summary_words": 67,
+            "chunk_topic": "Ciclo de Calvin (Fase Oscura) y Fijación de Carbono",
+            "main_ideas": [
+              "La fase oscura no requiere oscuridad, sino que utiliza energía almacenada de la fase luminosa.",
+              "En la fase oscura, la planta toma dióxido de carbono del aire y lo combina con energía guardada para formar glucosa.",
+              "El proceso de incorporar carbono del aire a una molécula orgánica se denomina fijación del carbono.",
+              "El resultado global de la fotosíntesis es transformar dióxido de carbono y agua en glucosa y oxígeno.",
+              "La fotosíntesis es vital porque produce oxígeno, retira dióxido de carbono de la atmósfera y fabrica alimento."
+            ],
+            "secondary_ideas": [
+              "La fase oscura ocurre en el estroma del cloroplasto.",
+              "La glucosa producida puede usarse como energía inmediata o almacenarse como almidón.",
+              "La glucosa es un azúcar que constituye el alimento de la planta."
+            ],
+            "proposed": 4,
+            "proposed_types": {
+              "multiple_choice": 1,
+              "multiple_select": 1,
+              "open_ended": 1,
+              "short_answer": 1
+            }
+          }
+        ],
+        "candidates": [
+          {
+            "id": "cand-0001",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué significa el término 'fotosíntesis' en términos de sus raíces griegas?",
+              "options": [
+                "Luz y descomposición",
+                "Luz y composición",
+                "Agua y energía",
+                "Alimento y luz"
+              ],
+              "correct_answer": "Luz y composición",
+              "explanation": "El nombre deriva de 'foto' (luz) y 'síntesis' (composición).",
+              "source_ideas": [
+                "El nombre fotosíntesis deriva de 'foto' (luz) y 'síntesis' (composición)."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0002",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Cuáles son los tres ingredientes esenciales requeridos para que ocurra la fotosíntesis?",
+              "options": [
+                "Oxígeno, glucosa, agua",
+                "Luz del Sol, dióxido de carbono, agua",
+                "Clorofila, hojas, cloroplastos",
+                "Energía, dióxido de carbono, oxígeno"
+              ],
+              "correct_answer": [
+                "Luz del Sol, dióxido de carbono, agua"
+              ],
+              "explanation": "Los tres ingredientes necesarios son la luz (del Sol), el agua (absorbida por las raíces) y el dióxido de carbono (que entra por estomas).",
+              "source_ideas": [
+                "Los tres ingredientes necesarios son la luz (del Sol), el agua (absorbida por las raíces) y el dióxido de carbono (que entra por estomas)."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0003",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "Describe el resultado principal de la transformación de materia inorgánica a materia orgánica durante la fotosíntesis.",
+              "explanation": "Debe mencionar: la transformación de materia inorgánica (agua y dióxido de carbono) en materia orgánica energética (glucosa) y la liberación de oxígeno.",
+              "source_ideas": [
+                "La fotosíntesis transforma materia inorgánica (agua y dióxido de carbono) en materia orgánica energética (glucosa) y libera oxígeno."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0004",
+            "chunk_seq": 0,
+            "section": -1,
+            "status": "selected",
+            "score": 0.5,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "Los organismos que realizan la fotosíntesis son clasificados como consumidores primarios en las cadenas alimentarias.",
+              "correct_answer": "false",
+              "explanation": "Los organismos que realizan la fotosíntesis son llamados productores o autótrofos y son la base de las cadenas alimentarias.",
+              "source_ideas": [
+                "Los organismos que realizan la fotosíntesis son llamados productores o autótrofos y son la base de las cadenas alimentarias."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0005",
+            "chunk_seq": 1,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿En qué estructuras del cloroplasto tiene lugar la fase luminosa de la fotosíntesis?",
+              "options": [
+                "Estroma",
+                "Citoplasma",
+                "Tilacoides",
+                "Membrana externa"
+              ],
+              "correct_answer": "Tilacoides",
+              "explanation": "La fase luminosa ocurre específicamente en los tilacoides del cloroplasto.",
+              "source_ideas": [
+                "La fase luminosa depende de la luz y ocurre en los tilacoides del cloroplasto."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0006",
+            "chunk_seq": 1,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "true_false",
+              "question_text": "El oxígeno liberado durante la fase luminosa es considerado un producto de desecho para la planta, pero es esencial para la vida animal.",
+              "correct_answer": "true",
+              "explanation": "El oxígeno liberado es un subproducto de la fotólisis, pero es vital para la respiración de otros seres vivos.",
+              "source_ideas": [
+                "Durante la fase luminosa, la energía lumínica rompe moléculas de agua (fotólisis), liberando oxígeno.",
+                "El oxígeno liberado es un producto de desecho para la planta, pero vital para animales y personas."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 2,
+            "source_ideas_given": 2
+          },
+          {
+            "id": "cand-0007",
+            "chunk_seq": 1,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "¿Qué sucede con la fotólisis cuando hay ausencia de luz, y cuál es la consecuencia para la planta?",
+              "explanation": "Debe mencionar: La falta de luz detiene la fotólisis, lo que impide la fabricación de combustible interno y debilita la planta.",
+              "source_ideas": [
+                "La falta de luz detiene la fotólisis, impide la fabricación de combustible interno y debilita la planta."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0008",
+            "chunk_seq": 1,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_select",
+              "question_text": "¿Qué procesos o etapas están relacionados con la fase luminosa y la fase oscura de la fotosíntesis?",
+              "options": [
+                "Almacenamiento de energía temporal",
+                "Ciclo de Calvin",
+                "Liberación de oxígeno",
+                "Dependencia de la luz"
+              ],
+              "correct_answer": [
+                "Almacenamiento de energía temporal",
+                "Ciclo de Calvin",
+                "Liberación de oxígeno",
+                "Dependencia de la luz"
+              ],
+              "explanation": "La fase luminosa almacena energía y libera oxígeno, mientras que la fase oscura es el ciclo de Calvin.",
+              "source_ideas": [
+                "La fase luminosa depende de la luz y ocurre en los tilacoides del cloroplasto.",
+                "Durante la fase luminosa, la energía lumínica rompe moléculas de agua (fotólisis), liberando oxígeno.",
+                "La energía luminosa se almacena temporalmente en moléculas que alimentarán la etapa siguiente.",
+                "La fase oscura, o ciclo de Calvin, es la segunda etapa del proceso."
+              ]
+            },
+            "answer_in_chunk": [
+              "none",
+              "full",
+              "partial",
+              "partial"
+            ],
+            "source_ideas": 4,
+            "source_ideas_given": 4
+          },
+          {
+            "id": "cand-0009",
+            "chunk_seq": 2,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "multiple_choice",
+              "question_text": "¿Qué tipo de energía utiliza la fase oscura para llevar a cabo sus procesos, en lugar de depender de la oscuridad?",
+              "options": [
+                "Energía lumínica directa",
+                "Energía química almacenada",
+                "Energía térmica",
+                "Energía cinética"
+              ],
+              "correct_answer": "Energía química almacenada",
+              "explanation": "La fase oscura utiliza la energía que fue almacenada durante la fase luminosa.",
+              "source_ideas": [
+                "La fase oscura no requiere oscuridad, sino que utiliza energía almacenada de la fase luminosa."
+              ]
+            },
+            "answer_in_chunk": [
+              "partial"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0010",
+            "chunk_seq": 2,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "short_answer",
+              "question_text": "¿Cómo se denomina el proceso por el cual la planta incorpora el dióxido de carbono del aire a una molécula orgánica?",
+              "correct_answer": "fijación del carbono",
+              "explanation": "La fijación del carbono es el término específico para incorporar carbono atmosférico en compuestos orgánicos.",
+              "source_ideas": [
+                "El proceso de incorporar carbono del aire a una molécula orgánica se denomina fijación del carbono."
+              ]
+            },
+            "answer_in_chunk": [
+              "full"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          },
+          {
+            "id": "cand-0011",
+            "chunk_seq": 2,
+            "section": -1,
+            "status": "selected",
+            "score": 1,
+            "dedupe_group": null,
+            "payload": {
+              "version": 1,
+              "question_type": "open_ended",
+              "question_text": "Describe el resultado global de la fotosíntesis en términos de sustancias que se transforman y los productos finales obtenidos.",
+              "explanation": "Debe mencionar: dióxido de carbono y agua como reactivos, y glucosa y oxígeno como productos finales.",
+              "source_ideas": [
+                "El resultado global de la fotosíntesis es transformar dióxido de carbono y agua en glucosa y oxígeno."
+              ]
+            },
+            "answer_in_chunk": [
+              "not_applicable"
+            ],
+            "source_ideas": 1,
+            "source_ideas_given": 1
+          }
+        ],
+        "model_calls": [
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 806,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 139,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 10951,
+            "eval_duration_ms": 18803,
+            "total_duration_ms": 29778,
+            "wall_ms": 29783,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 765,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 228,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9923,
+            "eval_duration_ms": 27717,
+            "total_duration_ms": 37669,
+            "wall_ms": 37674,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1444,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 519,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 18955,
+            "eval_duration_ms": 63832,
+            "total_duration_ms": 82826,
+            "wall_ms": 82836,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 941,
+            "prompt_eval_cached_count": 293,
+            "eval_count": 122,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9314,
+            "eval_duration_ms": 17238,
+            "total_duration_ms": 26596,
+            "wall_ms": 26602,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 900,
+            "prompt_eval_cached_count": 252,
+            "eval_count": 202,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 9165,
+            "eval_duration_ms": 26871,
+            "total_duration_ms": 36070,
+            "wall_ms": 36075,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1418,
+            "prompt_eval_cached_count": 931,
+            "eval_count": 563,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7036,
+            "eval_duration_ms": 70345,
+            "total_duration_ms": 77419,
+            "wall_ms": 77430,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 764,
+            "prompt_eval_cached_count": 293,
+            "eval_count": 127,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6849,
+            "eval_duration_ms": 18204,
+            "total_duration_ms": 25096,
+            "wall_ms": 25101,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 723,
+            "prompt_eval_cached_count": 252,
+            "eval_count": 177,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6924,
+            "eval_duration_ms": 22242,
+            "total_duration_ms": 29195,
+            "wall_ms": 29199,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 1399,
+            "prompt_eval_cached_count": 930,
+            "eval_count": 462,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7083,
+            "eval_duration_ms": 61346,
+            "total_duration_ms": 68465,
+            "wall_ms": 68472,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "embed",
+            "model": "embeddinggemma",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 265,
+            "eval_count": 0,
+            "load_duration_ms": 4977,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 5811,
+            "wall_ms": 5813
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 548,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 40,
+            "load_duration_ms": 6499,
+            "prompt_eval_duration_ms": 7636,
+            "eval_duration_ms": 6586,
+            "total_duration_ms": 20728,
+            "wall_ms": 20731,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 547,
+            "prompt_eval_cached_count": 35,
+            "eval_count": 54,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6715,
+            "eval_duration_ms": 8560,
+            "total_duration_ms": 15280,
+            "wall_ms": 15283,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 550,
+            "prompt_eval_cached_count": 34,
+            "eval_count": 46,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7009,
+            "eval_duration_ms": 6967,
+            "total_duration_ms": 13981,
+            "wall_ms": 13985,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 549,
+            "prompt_eval_cached_count": 37,
+            "eval_count": 49,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6831,
+            "eval_duration_ms": 7986,
+            "total_duration_ms": 14823,
+            "wall_ms": 14827,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 550,
+            "prompt_eval_cached_count": 36,
+            "eval_count": 44,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6972,
+            "eval_duration_ms": 8005,
+            "total_duration_ms": 14984,
+            "wall_ms": 14988,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 554,
+            "prompt_eval_cached_count": 37,
+            "eval_count": 50,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7054,
+            "eval_duration_ms": 7340,
+            "total_duration_ms": 14401,
+            "wall_ms": 14405,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 558,
+            "prompt_eval_cached_count": 41,
+            "eval_count": 52,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7027,
+            "eval_duration_ms": 8982,
+            "total_duration_ms": 16015,
+            "wall_ms": 16018,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 556,
+            "prompt_eval_cached_count": 45,
+            "eval_count": 49,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6895,
+            "eval_duration_ms": 7746,
+            "total_duration_ms": 14648,
+            "wall_ms": 14651,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 554,
+            "prompt_eval_cached_count": 44,
+            "eval_count": 62,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6926,
+            "eval_duration_ms": 7611,
+            "total_duration_ms": 14543,
+            "wall_ms": 14546,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 553,
+            "prompt_eval_cached_count": 43,
+            "eval_count": 48,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6895,
+            "eval_duration_ms": 8330,
+            "total_duration_ms": 15230,
+            "wall_ms": 15234,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 559,
+            "prompt_eval_cached_count": 42,
+            "eval_count": 50,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7086,
+            "eval_duration_ms": 8968,
+            "total_duration_ms": 16060,
+            "wall_ms": 16064,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 559,
+            "prompt_eval_cached_count": 46,
+            "eval_count": 55,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6965,
+            "eval_duration_ms": 7349,
+            "total_duration_ms": 14321,
+            "wall_ms": 14325,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 560,
+            "prompt_eval_cached_count": 46,
+            "eval_count": 45,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7046,
+            "eval_duration_ms": 7993,
+            "total_duration_ms": 15046,
+            "wall_ms": 15050,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "judge_pair",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 558,
+            "prompt_eval_cached_count": 47,
+            "eval_count": 47,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6891,
+            "eval_duration_ms": 7055,
+            "total_duration_ms": 13953,
+            "wall_ms": 13956,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 837,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 36,
+            "load_duration_ms": 1,
+            "prompt_eval_duration_ms": 11555,
+            "eval_duration_ms": 4930,
+            "total_duration_ms": 16507,
+            "wall_ms": 16511,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 837,
+            "prompt_eval_cached_count": 324,
+            "eval_count": 41,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6974,
+            "eval_duration_ms": 4806,
+            "total_duration_ms": 11788,
+            "wall_ms": 11793,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 840,
+            "prompt_eval_cached_count": 324,
+            "eval_count": 39,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7143,
+            "eval_duration_ms": 4036,
+            "total_duration_ms": 11187,
+            "wall_ms": 11191,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 840,
+            "prompt_eval_cached_count": 327,
+            "eval_count": 38,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6953,
+            "eval_duration_ms": 4991,
+            "total_duration_ms": 11951,
+            "wall_ms": 11956,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 839,
+            "prompt_eval_cached_count": 327,
+            "eval_count": 33,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7004,
+            "eval_duration_ms": 4131,
+            "total_duration_ms": 11144,
+            "wall_ms": 11148,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 847,
+            "prompt_eval_cached_count": 326,
+            "eval_count": 32,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7156,
+            "eval_duration_ms": 4139,
+            "total_duration_ms": 11302,
+            "wall_ms": 11307,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 842,
+            "prompt_eval_cached_count": 334,
+            "eval_count": 44,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6910,
+            "eval_duration_ms": 5573,
+            "total_duration_ms": 12492,
+            "wall_ms": 12496,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 841,
+            "prompt_eval_cached_count": 333,
+            "eval_count": 38,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6824,
+            "eval_duration_ms": 5265,
+            "total_duration_ms": 12096,
+            "wall_ms": 12101,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 843,
+            "prompt_eval_cached_count": 332,
+            "eval_count": 45,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6957,
+            "eval_duration_ms": 5268,
+            "total_duration_ms": 12234,
+            "wall_ms": 12239,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 844,
+            "prompt_eval_cached_count": 331,
+            "eval_count": 35,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7041,
+            "eval_duration_ms": 4177,
+            "total_duration_ms": 11226,
+            "wall_ms": 11231,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "score_relevance",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 842,
+            "prompt_eval_cached_count": 331,
+            "eval_count": 38,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 7167,
+            "eval_duration_ms": 5023,
+            "total_duration_ms": 12199,
+            "wall_ms": 12203,
+            "done_reason": "stop"
+          }
+        ]
+      },
+      {
+        "id": "ciclo_del_agua",
+        "title": "El ciclo del agua",
+        "pdf": "ciclo_del_agua.pdf",
+        "pdf_sha256": "9b20ca866ae0c01016a583563a1c9f8977df77e7f6266a70dde49c68f92f5266",
+        "outcome": "no_draft",
+        "attempts": [
+          {
+            "elapsed_ms": 247557,
+            "error": "reduce: entrega del job job-ciclo_del_agua: entrega del borrador: learning respondió error permanente (4xx): el job no tiene candidatas seleccionadas que entregar: job job-ciclo_del_agua (422)",
+            "error_kind": "provider_error",
+            "permanent": true
+          }
+        ],
+        "job_status": "failed",
+        "job_phase": 2,
+        "job_last_error": "Ninguna pregunta generada pasó los filtros: no hay borrador. · reduce: entrega del job job-ciclo_del_agua: entrega del borrador: learning respondió error permanente (4xx): el job no tiene candidatas seleccionadas que entregar: job job-ciclo_del_agua (422)",
+        "metrics": {
+          "generation": {
+            "chunks": 1,
+            "chunks_failed": 0,
+            "proposed_per_chunk": {
+              "values": [
+                0
+              ],
+              "min": 0,
+              "median": 0,
+              "max": 0,
+              "histogram": {
+                "0": 1
+              }
+            },
+            "proposed_total": 0,
+            "proposed_types": {},
+            "chunks_without_open_ended": 1,
+            "discarded_by_contract": [],
+            "deictic_statements": 0
+          },
+          "support": {
+            "answer_in_chunk_by_type": {},
+            "source_ideas": 0,
+            "source_ideas_given": 0,
+            "candidates_all_source_ideas_given": 0,
+            "candidates": 0
+          },
+          "reduction": {
+            "dedupe_ran": true,
+            "pairs_text": 0,
+            "pairs_embed": 0,
+            "pairs_llm": 0,
+            "clusters": 0,
+            "dropped_dup": 0,
+            "relevance_ran": true,
+            "scored": 0,
+            "dropped_irrelevant": 0,
+            "unscored": 0,
+            "quality_ran": true,
+            "dropped_invalid": 0,
+            "final_status": {}
+          },
+          "draft": {
+            "selected": 0,
+            "target": 20,
+            "selected_types": {},
+            "selection_ran": true,
+            "ideas_covered": 0,
+            "ideas_uncovered": 3,
+            "sections": 0,
+            "sections_with_selected": 0,
+            "selected_questions": []
+          },
+          "cost": {
+            "digest": {
+              "calls": 1,
+              "elapsed_ms": 86065,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "propose": {
+              "calls": 2,
+              "elapsed_ms": 161490,
+              "invalid_outputs": 2,
+              "provider_errors": 0,
+              "quality_retries": 1
+            },
+            "judge": {
+              "calls": 0,
+              "elapsed_ms": 0,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "relevance": {
+              "calls": 0,
+              "elapsed_ms": 0,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "embed": {
+              "calls": 0,
+              "texts": 0,
+              "elapsed_ms": 0,
+              "errors": 0
+            },
+            "phase0_ms": 0,
+            "phase1_ms": 247556,
+            "dedupe_ms": 0,
+            "relevance_ms": 0,
+            "quality_ms": 0,
+            "selection_ms": 0,
+            "total_ms": 247557,
+            "redeliveries": 0
+          }
+        },
+        "passes": {
+          "dedupe": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "Clusters": 0,
+                "DroppedDup": 0,
+                "EmbeddingsComputed": 0,
+                "LLMCalls": 0,
+                "PairsText": 0,
+                "PairsEmbed": 0,
+                "PairsLLM": 0,
+                "PairsUndecided": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "relevance": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "SkippedScored": 0,
+                "Scored": 0,
+                "DroppedIrrelevant": 0,
+                "Unscored": 0,
+                "LLMCalls": 0,
+                "LocalForced": 0,
+                "IdeasFromSource": true
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "quality": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "Valid": 0,
+                "DroppedInvalid": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "selection": [
+            {
+              "report": {
+                "Selected": 0,
+                "PorTipo": {},
+                "IdeasCubiertas": 0,
+                "IdeasSinCubrir": [
+                  "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+                  "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+                  "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+                ],
+                "TargetQuestions": 20,
+                "CandidatasVivas": 0,
+                "AlreadySelected": false,
+                "IdeasFromSource": false
+              },
+              "elapsed_ms": 0
+            }
+          ]
+        },
+        "chunks": [
+          {
+            "seq": 0,
+            "words": 354,
+            "section": -1,
+            "status": "done",
+            "summary_words": 88,
+            "chunk_topic": "Ciclo del Agua (Ciclo Hidrológico)",
+            "main_ideas": [
+              "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+              "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+              "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+            ],
+            "secondary_ideas": [
+              "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera.",
+              "La transpiración es el aporte de vapor de agua a la atmósfera por las hojas de las plantas.",
+              "La evapotranspiración es la suma de la evaporación del suelo y agua con la transpiración de la vegetación.",
+              "La condensación ocurre cuando el vapor de agua se enfría en capas de aire más frías, volviéndose gotas o cristales que forman nubes y niebla.",
+              "La precipitación es la caída de agua desde las nubes (lluvia, nieve, granizo o aguanieve) cuando las gotas son demasiado pesadas.",
+              "El agua puede infiltrarse en el suelo alimentando acuíferos o escurrir por la superficie en un proceso llamado escorrentía, regresando a cuerpos de agua."
+            ],
+            "proposed": 0,
+            "proposed_types": {},
+            "propose_error_kind": "invalid_output"
+          }
+        ],
+        "candidates": null,
+        "model_calls": [
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 914,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 165,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 12857,
+            "eval_duration_ms": 22846,
+            "total_duration_ms": 35728,
+            "wall_ms": 35735,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 873,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 289,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 11977,
+            "eval_duration_ms": 38314,
+            "total_duration_ms": 50324,
+            "wall_ms": 50330,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 89831
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 71659
+          }
+        ]
+      }
+    ],
+    "call_summary": [
+      {
+        "kind": "judge_pair",
+        "calls": 21,
+        "answered": 21,
+        "prompt_eval_median": 556,
+        "prompt_eval_max": 579,
+        "prompt_eval_cached_median": 44,
+        "eval_median": 49,
+        "eval_p95": 62,
+        "eval_max": 64,
+        "eval_stop_p95": 62,
+        "eval_stop_max": 64,
+        "eval_tokens_per_s_median": 6.3,
+        "load_max_ms": 6618,
+        "wall_p95_ms": 20359,
+        "wall_max_ms": 20731,
+        "done_reasons": {
+          "stop": 21
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "score_relevance",
+        "calls": 31,
+        "answered": 31,
+        "prompt_eval_median": 1389,
+        "prompt_eval_max": 1403,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 39,
+        "eval_p95": 50,
+        "eval_max": 53,
+        "eval_stop_p95": 50,
+        "eval_stop_max": 53,
+        "eval_tokens_per_s_median": 8,
+        "load_max_ms": 1,
+        "wall_p95_ms": 24463,
+        "wall_max_ms": 25230,
+        "done_reasons": {
+          "stop": 31
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "digest_summary",
+        "calls": 14,
+        "answered": 14,
+        "prompt_eval_median": 993.5,
+        "prompt_eval_max": 1083,
+        "prompt_eval_cached_median": 344,
+        "eval_median": 165.5,
+        "eval_p95": 243,
+        "eval_max": 243,
+        "eval_stop_p95": 243,
+        "eval_stop_max": 243,
+        "eval_tokens_per_s_median": 7.4,
+        "load_max_ms": 0,
+        "wall_p95_ms": 42959,
+        "wall_max_ms": 42959,
+        "done_reasons": {
+          "stop": 14
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "digest_ideas",
+        "calls": 14,
+        "answered": 14,
+        "prompt_eval_median": 952.5,
+        "prompt_eval_max": 1042,
+        "prompt_eval_cached_median": 303,
+        "eval_median": 302.5,
+        "eval_p95": 393,
+        "eval_max": 393,
+        "eval_stop_p95": 393,
+        "eval_stop_max": 393,
+        "eval_tokens_per_s_median": 8,
+        "load_max_ms": 1,
+        "wall_p95_ms": 58535,
+        "wall_max_ms": 58535,
+        "done_reasons": {
+          "stop": 14
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "propose_candidates",
+        "calls": 19,
+        "answered": 10,
+        "prompt_eval_median": 1515.5,
+        "prompt_eval_max": 1611,
+        "prompt_eval_cached_median": 1059,
+        "eval_median": 589,
+        "eval_p95": 2489,
+        "eval_max": 2489,
+        "eval_stop_p95": 880,
+        "eval_stop_max": 880,
+        "eval_tokens_per_s_median": 8.2,
+        "load_max_ms": 1,
+        "wall_p95_ms": 264852,
+        "wall_max_ms": 264852,
+        "done_reasons": {
+          "length": 1,
+          "stop": 9
+        },
+        "repeat_limit": 9,
+        "other_failures": 0
+      },
+      {
+        "kind": "embed",
+        "calls": 2,
+        "answered": 2,
+        "prompt_eval_median": 398.5,
+        "prompt_eval_max": 532,
+        "eval_median": 0,
+        "eval_p95": 0,
+        "eval_max": 0,
+        "eval_stop_p95": 0,
+        "eval_stop_max": 0,
+        "eval_tokens_per_s_median": 0,
+        "load_max_ms": 5255,
+        "wall_p95_ms": 7250,
+        "wall_max_ms": 7250,
+        "repeat_limit": 0,
+        "other_failures": 0
+      }
+    ],
+    "call_markdown": "Llamadas a Ollama por tipo (tokens y velocidad sobre las respondidas; reloj sobre todas; p95 por rango más cercano).\n\n| Tipo | Llamadas | Respondidas | Entrada (mediana / máx) | Caché (mediana) | Salida (mediana / p95 / máx) | Salida con stop (p95 / máx) | Salida tok/s (mediana) | Carga máx (ms) | Reloj p95 / máx (ms) | done_reason | repeat_limit | Otros fallos |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| judge_pair | 21 | 21 | 556 / 579 | 44 | 49 / 62 / 64 | 62 / 64 | 6.3 | 6618 | 20359 / 20731 | stop:21 | 0 | 0 |\n| score_relevance | 31 | 31 | 1389 / 1403 | 0 | 39 / 50 / 53 | 50 / 53 | 8.0 | 1 | 24463 / 25230 | stop:31 | 0 | 0 |\n| digest_summary | 14 | 14 | 994 / 1083 | 344 | 166 / 243 / 243 | 243 / 243 | 7.4 | 0 | 42959 / 42959 | stop:14 | 0 | 0 |\n| digest_ideas | 14 | 14 | 952 / 1042 | 303 | 302 / 393 / 393 | 393 / 393 | 8.0 | 1 | 58535 / 58535 | stop:14 | 0 | 0 |\n| propose_candidates | 19 | 10 | 1516 / 1611 | 1059 | 589 / 2489 / 2489 | 880 / 880 | 8.2 | 1 | 264852 / 264852 | length:1 stop:9 | 9 | 0 |\n| embed | 2 | 2 | 398 / 532 | — | 0 / 0 / 0 | 0 / 0 | 0.0 | 5255 | 7250 / 7250 | - | 0 | 0 |\n"
+  }
+}

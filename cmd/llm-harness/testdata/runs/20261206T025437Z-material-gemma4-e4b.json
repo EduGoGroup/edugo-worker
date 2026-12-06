@@ -1,0 +1,375 @@
+{
+  "run": {
+    "mode": "material",
+    "started_at": "2026-12-06T02:51:26Z",
+    "finished_at": "2026-12-06T02:54:37Z",
+    "provider": "local",
+    "model": "gemma4:e4b",
+    "model_digest": "dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+    "ollama_version": "0.40.21",
+    "embed_model": "embeddinggemma",
+    "embed_model_digest": "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1",
+    "temperature": 0,
+    "worker_commit": "7bc50e9c493911496ce2afe1ce9021725f30e81a",
+    "worker_dirty": false,
+    "ollama_ps": [
+      {
+        "name": "gemma4:e4b",
+        "model": "gemma4:e4b",
+        "size": 218229636,
+        "size_vram": 218229636,
+        "context_length": 4096,
+        "expires_at": "2026-12-06T00:24:37.51570342-03:00"
+      }
+    ]
+  },
+  "data": {
+    "params": {
+      "chunk_target_words": 300,
+      "chunk_max_words": 400,
+      "chunk_min_words": 200,
+      "chunk_merge_threshold_words": 80,
+      "dedupe_high": 0.93,
+      "dedupe_low": 0.5,
+      "relevance_min": 0.4,
+      "relevance_mode": "local",
+      "target_questions": 20,
+      "call_timeout_s": 120,
+      "embed_timeout_s": 60,
+      "max_redeliveries": 3
+    },
+    "elapsed_ms": 191140,
+    "cases": [
+      {
+        "id": "ciclo_del_agua-0",
+        "pdf": "ciclo_del_agua.pdf",
+        "pdf_sha256": "9b20ca866ae0c01016a583563a1c9f8977df77e7f6266a70dde49c68f92f5266",
+        "outcome": "no_draft",
+        "attempts": [
+          {
+            "elapsed_ms": 191140,
+            "error": "reduce: entrega del job job-ciclo_del_agua-0: entrega del borrador: learning respondió error permanente (4xx): el job no tiene candidatas seleccionadas que entregar: job job-ciclo_del_agua-0 (422)",
+            "error_kind": "provider_error",
+            "permanent": true
+          }
+        ],
+        "job_status": "failed",
+        "job_phase": 2,
+        "job_last_error": "Ninguna pregunta generada pasó los filtros: no hay borrador. · reduce: entrega del job job-ciclo_del_agua-0: entrega del borrador: learning respondió error permanente (4xx): el job no tiene candidatas seleccionadas que entregar: job job-ciclo_del_agua-0 (422)",
+        "metrics": {
+          "generation": {
+            "chunks": 1,
+            "chunks_failed": 0,
+            "proposed_per_chunk": {
+              "values": [
+                0
+              ],
+              "min": 0,
+              "median": 0,
+              "max": 0,
+              "histogram": {
+                "0": 1
+              }
+            },
+            "proposed_total": 0,
+            "proposed_types": {},
+            "chunks_without_open_ended": 1,
+            "discarded_by_contract": [],
+            "deictic_statements": 0
+          },
+          "support": {
+            "answer_in_chunk_by_type": {},
+            "source_ideas": 0,
+            "source_ideas_given": 0,
+            "candidates_all_source_ideas_given": 0,
+            "candidates": 0
+          },
+          "reduction": {
+            "dedupe_ran": true,
+            "pairs_text": 0,
+            "pairs_embed": 0,
+            "pairs_llm": 0,
+            "clusters": 0,
+            "dropped_dup": 0,
+            "relevance_ran": true,
+            "scored": 0,
+            "dropped_irrelevant": 0,
+            "unscored": 0,
+            "quality_ran": true,
+            "dropped_invalid": 0,
+            "final_status": {}
+          },
+          "draft": {
+            "selected": 0,
+            "target": 20,
+            "selected_types": {},
+            "selection_ran": true,
+            "ideas_covered": 0,
+            "ideas_uncovered": 3,
+            "sections": 0,
+            "sections_with_selected": 0,
+            "selected_questions": []
+          },
+          "cost": {
+            "digest": {
+              "calls": 1,
+              "elapsed_ms": 60878,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "propose": {
+              "calls": 2,
+              "elapsed_ms": 130260,
+              "invalid_outputs": 2,
+              "provider_errors": 0,
+              "quality_retries": 1
+            },
+            "judge": {
+              "calls": 0,
+              "elapsed_ms": 0,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "relevance": {
+              "calls": 0,
+              "elapsed_ms": 0,
+              "invalid_outputs": 0,
+              "provider_errors": 0
+            },
+            "embed": {
+              "calls": 0,
+              "texts": 0,
+              "elapsed_ms": 0,
+              "errors": 0
+            },
+            "phase0_ms": 0,
+            "phase1_ms": 191139,
+            "dedupe_ms": 0,
+            "relevance_ms": 0,
+            "quality_ms": 0,
+            "selection_ms": 0,
+            "total_ms": 191140,
+            "redeliveries": 0
+          }
+        },
+        "passes": {
+          "dedupe": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "Clusters": 0,
+                "DroppedDup": 0,
+                "EmbeddingsComputed": 0,
+                "LLMCalls": 0,
+                "PairsText": 0,
+                "PairsEmbed": 0,
+                "PairsLLM": 0,
+                "PairsUndecided": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "relevance": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "SkippedScored": 0,
+                "Scored": 0,
+                "DroppedIrrelevant": 0,
+                "Unscored": 0,
+                "LLMCalls": 0,
+                "LocalForced": 0,
+                "IdeasFromSource": true
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "quality": [
+            {
+              "report": {
+                "Candidates": 0,
+                "Processed": 0,
+                "Valid": 0,
+                "DroppedInvalid": 0
+              },
+              "elapsed_ms": 0
+            }
+          ],
+          "selection": [
+            {
+              "report": {
+                "Selected": 0,
+                "PorTipo": {},
+                "IdeasCubiertas": 0,
+                "IdeasSinCubrir": [
+                  "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+                  "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+                  "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+                ],
+                "TargetQuestions": 20,
+                "CandidatasVivas": 0,
+                "AlreadySelected": false,
+                "IdeasFromSource": false
+              },
+              "elapsed_ms": 0
+            }
+          ]
+        },
+        "chunks": [
+          {
+            "seq": 0,
+            "words": 354,
+            "section": -1,
+            "status": "done",
+            "summary_words": 74,
+            "chunk_topic": "Ciclo del Agua (Ciclo Hidrológico)",
+            "main_ideas": [
+              "El ciclo del agua, o ciclo hidrológico, describe el movimiento continuo del agua sobre, dentro y por encima de la superficie terrestre.",
+              "El ciclo del agua es un ciclo cerrado donde la cantidad total de agua del planeta se mantiene constante, cambiando de estado y lugar impulsado por el Sol y la gravedad.",
+              "El ciclo es esencial para la vida porque distribuye agua dulce, regula el clima y provee agua a seres vivos."
+            ],
+            "secondary_ideas": [
+              "La evaporación es la transformación de agua líquida en vapor al ser calentada por el Sol, ascendiendo a la atmósfera.",
+              "La transpiración es el aporte de vapor de agua a la atmósfera por las hojas de las plantas.",
+              "La evapotranspiración es la suma de la evaporación del suelo y agua con la transpiración de la vegetación.",
+              "La condensación ocurre cuando el vapor de agua se enfría en capas de aire más frías, volviéndose gotas o cristales que forman nubes y niebla.",
+              "La precipitación es la caída de agua desde las nubes (lluvia, nieve, granizo o aguanieve) cuando las gotas son demasiado pesadas.",
+              "El agua puede infiltrarse en el suelo alimentando acuíferos o escurrir por la superficie en un proceso llamado escorrentía, regresando a cuerpos de agua."
+            ],
+            "proposed": 0,
+            "proposed_types": {},
+            "propose_error_kind": "invalid_output"
+          }
+        ],
+        "candidates": null,
+        "model_calls": [
+          {
+            "kind": "digest_summary",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 914,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 149,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6889,
+            "eval_duration_ms": 16201,
+            "total_duration_ms": 23097,
+            "wall_ms": 23101,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "digest_ideas",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 200,
+            "prompt_eval_count": 873,
+            "prompt_eval_cached_count": 0,
+            "eval_count": 289,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 6187,
+            "eval_duration_ms": 31572,
+            "total_duration_ms": 37772,
+            "wall_ms": 37776,
+            "done_reason": "stop"
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 67894
+          },
+          {
+            "kind": "propose_candidates",
+            "model": "gemma4:e4b",
+            "temperature": 0.3,
+            "status": 500,
+            "error_kind": "repeat_limit",
+            "prompt_eval_count": 0,
+            "eval_count": 0,
+            "load_duration_ms": 0,
+            "prompt_eval_duration_ms": 0,
+            "eval_duration_ms": 0,
+            "total_duration_ms": 0,
+            "wall_ms": 62366
+          }
+        ]
+      }
+    ],
+    "call_summary": [
+      {
+        "kind": "digest_summary",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 914,
+        "prompt_eval_max": 914,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 149,
+        "eval_p95": 149,
+        "eval_max": 149,
+        "eval_stop_p95": 149,
+        "eval_stop_max": 149,
+        "eval_tokens_per_s_median": 9.2,
+        "load_max_ms": 0,
+        "wall_p95_ms": 23101,
+        "wall_max_ms": 23101,
+        "done_reasons": {
+          "stop": 1
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "digest_ideas",
+        "calls": 1,
+        "answered": 1,
+        "prompt_eval_median": 873,
+        "prompt_eval_max": 873,
+        "prompt_eval_cached_median": 0,
+        "eval_median": 289,
+        "eval_p95": 289,
+        "eval_max": 289,
+        "eval_stop_p95": 289,
+        "eval_stop_max": 289,
+        "eval_tokens_per_s_median": 9.2,
+        "load_max_ms": 0,
+        "wall_p95_ms": 37776,
+        "wall_max_ms": 37776,
+        "done_reasons": {
+          "stop": 1
+        },
+        "repeat_limit": 0,
+        "other_failures": 0
+      },
+      {
+        "kind": "propose_candidates",
+        "calls": 2,
+        "answered": 0,
+        "prompt_eval_median": 0,
+        "prompt_eval_max": 0,
+        "eval_median": 0,
+        "eval_p95": 0,
+        "eval_max": 0,
+        "eval_stop_p95": 0,
+        "eval_stop_max": 0,
+        "eval_tokens_per_s_median": 0,
+        "load_max_ms": 0,
+        "wall_p95_ms": 67894,
+        "wall_max_ms": 67894,
+        "repeat_limit": 2,
+        "other_failures": 0
+      }
+    ],
+    "call_markdown": "Llamadas a Ollama por tipo (tokens y velocidad sobre las respondidas; reloj sobre todas; p95 por rango más cercano).\n\n| Tipo | Llamadas | Respondidas | Entrada (mediana / máx) | Caché (mediana) | Salida (mediana / p95 / máx) | Salida con stop (p95 / máx) | Salida tok/s (mediana) | Carga máx (ms) | Reloj p95 / máx (ms) | done_reason | repeat_limit | Otros fallos |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| digest_summary | 1 | 1 | 914 / 914 | 0 | 149 / 149 / 149 | 149 / 149 | 9.2 | 0 | 23101 / 23101 | stop:1 | 0 | 0 |\n| digest_ideas | 1 | 1 | 873 / 873 | 0 | 289 / 289 / 289 | 289 / 289 | 9.2 | 0 | 37776 / 37776 | stop:1 | 0 | 0 |\n| propose_candidates | 2 | 0 | 0 / 0 | — | 0 / 0 / 0 | 0 / 0 | 0.0 | 0 | 67894 / 67894 | - | 2 | 0 |\n"
+  }
+}
