@@ -199,7 +199,8 @@ func TestGenerate_StopReasonAsToday(t *testing.T) {
 
 func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 	var bodies []map[string]any
-	srv := capturingServer(t, universalModelOutput, &bodies)
+	response := `{"category":"central",` + strings.TrimPrefix(universalModelOutput, "{")
+	srv := capturingServer(t, response, &bodies)
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m"})
 	ctx := context.Background()
