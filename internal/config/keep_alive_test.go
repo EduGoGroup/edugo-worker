@@ -27,6 +27,14 @@ func TestLocalKeepAlive_DefaultsAndEnv(t *testing.T) {
 	t.Chdir("../..")
 	t.Setenv("APP_ENV", "local")
 	t.Setenv("RABBITMQ_URL", "amqp://test")
+	// The shell may export them (config/README.md suggests LLM_LOCAL_WARMUP=false on the
+	// Mac): start from absent; t.Setenv restores them after the test.
+	for _, name := range []string{"LLM_LOCAL_KEEP_ALIVE", "LLM_LOCAL_WARMUP"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	cfg, err := Load()
 	if err != nil {
