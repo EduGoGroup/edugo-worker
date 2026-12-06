@@ -48,6 +48,22 @@ type runInfo struct {
 	// OllamaPS es lo que /api/ps dice del modelo cargado al terminar (AR-MINT.2,
 	// decisión 9): solo en bank y material con el proveedor local, si respondió.
 	OllamaPS []ollamaPSModel `json:"ollama_ps,omitempty"`
+	// KeepAlive es el keep_alive de cada petición a Ollama (AR-MINT.3): solo con el
+	// proveedor local.
+	KeepAlive string `json:"keep_alive,omitempty"`
+	// Warmup es la carga pedida con -warmup antes del primer caso (AR-MINT.3).
+	Warmup *warmupRun `json:"warmup,omitempty"`
+}
+
+// warmupRun es la petición de carga de -warmup, en la cabecera: lo que Ollama dijo de
+// la carga y, si falló, por qué.
+type warmupRun struct {
+	Status          int    `json:"status"`
+	LoadDurationMS  int64  `json:"load_duration_ms"`
+	TotalDurationMS int64  `json:"total_duration_ms"`
+	WallMS          int64  `json:"wall_ms"`
+	DoneReason      string `json:"done_reason,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 // modelInfo es lo que la comprobación previa sabe del modelo local.

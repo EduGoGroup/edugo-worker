@@ -94,6 +94,8 @@ llm:
     timeout: "120s"
     temperature: 0 # greedy determinista: la corrección es JSON estructurado, no prosa creativa (045)
     max_in_flight: 1 # tope de inferencias simultáneas contra Ollama (HU-IA.10); LLM_LOCAL_MAX_IN_FLIGHT
+    keep_alive: "30m" # cuánto guarda Ollama el modelo tras cada petición; manda sobre OLLAMA_KEEP_ALIVE (AR-MINT.3); LLM_LOCAL_KEEP_ALIVE
+    warmup: true # carga el modelo generador al arrancar, en segundo plano (AR-MINT.3); LLM_LOCAL_WARMUP
   api: # provider por API (modo "api": Claude/Gemini)
     provider: "${LLM_API_PROVIDER}" # anthropic | gemini
     api_key: "${LLM_API_KEY}" # Secret Manager en cloud

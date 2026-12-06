@@ -286,6 +286,13 @@ type LLMLocalConfig struct {
 	// MaxInFlight caps the inferences in flight against the local model (HU-IA.10).
 	// Zero is the default (1). Env: LLM_LOCAL_MAX_IN_FLIGHT.
 	MaxInFlight int `mapstructure:"max_in_flight"`
+	// KeepAlive is how long Ollama keeps the models loaded after each request; it goes
+	// in every request and rules over OLLAMA_KEEP_ALIVE (AR-MINT.3). Zero or absent is
+	// DefaultLocalKeepAlive; negative is "forever". Env: LLM_LOCAL_KEEP_ALIVE.
+	KeepAlive time.Duration `mapstructure:"keep_alive"`
+	// Warmup loads the generation model at startup, in the background (AR-MINT.3).
+	// Env: LLM_LOCAL_WARMUP.
+	Warmup bool `mapstructure:"warmup"`
 }
 
 // LLMAPIConfig configura el provider por API (Claude/Gemini). Env:

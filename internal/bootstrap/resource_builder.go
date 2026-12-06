@@ -387,6 +387,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Temperature: llmCfg.Local.Temperature,
 		Limiter:     localTurns,
 		OnCall:      observeModelCall(b.logger),
+		KeepAlive:   llmCfg.Local.EffectiveKeepAlive(),
 	})
 	b.llmProvider = localProvider
 
@@ -407,11 +408,12 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	// el reduce (F1c) lo consumirá para medir significado antes de gastar LLM. Aquí solo
 	// se construye y se expone en Resources; el cableado a un processor es de F1c.
 	b.embedder = ollama.NewEmbedder(ollama.EmbedConfig{
-		BaseURL: llmCfg.Embed.BaseURL,
-		Model:   llmCfg.Embed.Model,
-		Timeout: llmCfg.Embed.Timeout,
-		Limiter: localTurns,
-		OnCall:  observeModelCall(b.logger),
+		BaseURL:   llmCfg.Embed.BaseURL,
+		Model:     llmCfg.Embed.Model,
+		Timeout:   llmCfg.Embed.Timeout,
+		Limiter:   localTurns,
+		OnCall:    observeModelCall(b.logger),
+		KeepAlive: llmCfg.Local.EffectiveKeepAlive(),
 	})
 
 	b.logger.Info("✅ tope de inferencias simultáneas",
@@ -424,7 +426,12 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		"api_available", b.llmProviders["api"] != nil,
 		"embed_model", llmCfg.Embed.Model,
 		"embed_base_url", llmCfg.Embed.BaseURL,
+		"local_keep_alive", keepAliveLabel(llmCfg.Local.EffectiveKeepAlive()),
+		"local_warmup", llmCfg.Local.Warmup,
 	)
+	if llmCfg.Local.Warmup {
+		b.startLocalWarmup(localProvider)
+	}
 	return b
 }
 

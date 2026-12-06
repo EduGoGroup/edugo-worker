@@ -54,6 +54,11 @@ type Config struct {
 	// before the method returns (also before an error), so it must not block. nil is
 	// today's behaviour: nothing is recorded and no request changes.
 	OnCall llm.ModelCallObserver
+	// KeepAlive is how long Ollama keeps the model loaded after each request
+	// (AR-MINT.3). It travels in every request as keep_alive and rules over the
+	// server's OLLAMA_KEEP_ALIVE; negative is "forever". Zero sends nothing: the
+	// server decides, and the body is the one of before AR-MINT.3.
+	KeepAlive time.Duration
 }
 
 // Provider es la implementación Ollama de llm.LLMProvider.
@@ -64,6 +69,7 @@ type Provider struct {
 	httpClient  *http.Client
 	limiter     *inferencecap.Limiter
 	onCall      llm.ModelCallObserver
+	keepAlive   time.Duration
 }
 
 // New construye el provider Ollama a partir de su config.
@@ -79,6 +85,7 @@ func New(cfg Config) *Provider {
 		httpClient:  &http.Client{Timeout: timeout},
 		limiter:     cfg.Limiter,
 		onCall:      cfg.OnCall,
+		keepAlive:   cfg.KeepAlive,
 	}
 }
 
@@ -104,6 +111,9 @@ type generateRequest struct {
 	// Options son las opciones de muestreo de Ollama (temperature, etc.). Se omite
 	// si es nil para no alterar el comportamiento cuando no se configura nada.
 	Options *generateOptions `json:"options,omitempty"`
+	// KeepAlive is the last field on purpose: with it, the body of before AR-MINT.3
+	// only gains a suffix (request_bytes_test.go). Empty is not sent.
+	KeepAlive string `json:"keep_alive,omitempty"`
 }
 
 // generateOptions son las opciones de muestreo de Ollama que el worker fija: la
@@ -334,12 +344,13 @@ func (p *Provider) generateFormat(ctx context.Context, kind llm.CallKind, prompt
 // Toda petición abierta deja su registro (kind dice para qué fue) antes de devolver nada.
 func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt string, options generateOptions, format json.RawMessage) (out generation, err error) {
 	reqBody := generateRequest{
-		Model:   p.model,
-		Prompt:  prompt,
-		Stream:  false,
-		Format:  format,
-		Think:   false,
-		Options: &options,
+		Model:     p.model,
+		Prompt:    prompt,
+		Stream:    false,
+		Format:    format,
+		Think:     false,
+		Options:   &options,
+		KeepAlive: keepAliveValue(p.keepAlive),
 	}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {

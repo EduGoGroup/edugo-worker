@@ -31,6 +31,9 @@ type EmbedConfig struct {
 	// OnCall receives one "embed" record per request opened (AR-MINT.2): tokens, load
 	// and total. It runs inside the turn and must not block; nil records nothing.
 	OnCall llm.ModelCallObserver
+	// KeepAlive travels in every request as keep_alive, like ollama.Config.KeepAlive
+	// (AR-MINT.3): the worker gives both the same value. Zero sends nothing.
+	KeepAlive time.Duration
 }
 
 // EmbedProvider es la implementación Ollama de llm.Embedder. Pega a POST
@@ -41,6 +44,7 @@ type EmbedProvider struct {
 	httpClient *http.Client
 	limiter    *inferencecap.Limiter
 	onCall     llm.ModelCallObserver
+	keepAlive  time.Duration
 }
 
 // NewEmbedder construye el cliente de embeddings Ollama a partir de su config.
@@ -55,6 +59,7 @@ func NewEmbedder(cfg EmbedConfig) *EmbedProvider {
 		httpClient: &http.Client{Timeout: timeout},
 		limiter:    cfg.Limiter,
 		onCall:     cfg.OnCall,
+		keepAlive:  cfg.KeepAlive,
 	}
 }
 
@@ -65,6 +70,8 @@ func (p *EmbedProvider) Name() string { return "ollama-embed:" + p.model }
 type embedRequest struct {
 	Model string   `json:"model"`
 	Input []string `json:"input"`
+	// KeepAlive goes last and only when set (AR-MINT.3).
+	KeepAlive string `json:"keep_alive,omitempty"`
 }
 
 // embedResponse es la respuesta: un vector por texto de entrada, mismo orden.
@@ -81,7 +88,7 @@ func (p *EmbedProvider) Embed(ctx context.Context, texts []string) ([][]float32,
 		return [][]float32{}, nil
 	}
 
-	reqBody := embedRequest{Model: p.model, Input: texts}
+	reqBody := embedRequest{Model: p.model, Input: texts, KeepAlive: keepAliveValue(p.keepAlive)}
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling ollama embed request: %w", err)

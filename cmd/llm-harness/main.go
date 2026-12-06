@@ -46,6 +46,10 @@
 //	go run ./cmd/llm-harness -mode generate -provider api -api-provider anthropic \
 //	    -api-key "$LLM_API_KEY" -api-model claude-sonnet-5 -material ./material.txt
 //
+// Con el proveedor local, toda petición lleva keep_alive (-keep-alive, por defecto el
+// del worker) y, solo con -warmup, el arnés pide a Ollama que cargue el modelo antes
+// del primer caso: esa carga va a la cabecera (warmup), no a un caso (AR-MINT.3).
+//
 // NO instala nada ni asume que hay un Ollama corriendo: antes de medir comprueba que
 // el servidor responde y que el modelo está instalado (nunca lo descarga); si no,
 // termina con código != 0.
@@ -89,6 +93,8 @@ func main() {
 
 	ollamaURL := flag.String("ollama-url", "http://localhost:11434", "base URL de Ollama")
 	ollamaModel := flag.String("model", os.Getenv("LLM_LOCAL_MODEL"), "modelo de Ollama (default env LLM_LOCAL_MODEL; sin modelo dicho, el arnés no arranca)")
+	keepAlive := flag.Duration("keep-alive", config.DefaultLocalKeepAlive, "keep_alive de cada petición a Ollama, como el del worker (AR-MINT.3; negativo = para siempre)")
+	warmup := flag.Bool("warmup", false, "carga el modelo generador antes del primer caso; la carga va a la cabecera (AR-MINT.3)")
 
 	apiProvider := flag.String("api-provider", "anthropic", "backend del provider api: anthropic|gemini")
 	apiKey := flag.String("api-key", os.Getenv("LLM_API_KEY"), "API key (default env LLM_API_KEY)")
@@ -148,6 +154,7 @@ func main() {
 
 	p, err := buildProvider(*provider, providerFlags{
 		onCall:      calls.observer(),
+		keepAlive:   *keepAlive,
 		ollamaURL:   *ollamaURL,
 		ollamaModel: *ollamaModel,
 		timeout:     *timeout,
@@ -180,9 +187,10 @@ func main() {
 		}
 	}
 	info := newRunInfo(*mode, *provider, modelName, mi)
+	warmupHeader(&info, p, calls, *keepAlive, *warmup, *timeout)
 	var deps railDeps
 	if *mode == "material" || *mode == "material-pairs" {
-		deps = mat.connect(p, &info, *ollamaURL, calls)
+		deps = mat.connect(p, &info, *ollamaURL, calls, *keepAlive)
 	}
 
 	switch *mode {
@@ -269,7 +277,7 @@ func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath, embedM
 
 // connect comprueba el modelo de embeddings (el generador ya se comprobó), lo deja
 // en la cabecera de la corrida y arma las dependencias del riel.
-func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL string, calls *callRecorder) railDeps {
+func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL string, calls *callRecorder, keepAlive time.Duration) railDeps {
 	model, ok := p.(railModel)
 	if !ok {
 		fatalf("el proveedor %s no implementa las llamadas del riel de material", p.Name())
@@ -284,6 +292,7 @@ func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL strin
 		model: model,
 		embedder: ollama.NewEmbedder(ollama.EmbedConfig{
 			BaseURL: ollamaURL, Model: m.embedModel, Timeout: m.embedTimeout, OnCall: calls.observer(),
+			KeepAlive: keepAlive,
 		}),
 		cfg:   m.cfg,
 		log:   m.log,
@@ -359,7 +368,9 @@ func runGenerate(p llm.LLMProvider, info runInfo, runsDir string, material llm.M
 type providerFlags struct {
 	// onCall es el registrador de la telemetría (nil fuera de bank y material); el
 	// proveedor de pago no lo usa (AR-MINT.2).
-	onCall      llm.ModelCallObserver
+	onCall llm.ModelCallObserver
+	// keepAlive es el keep_alive de cada petición a Ollama (AR-MINT.3).
+	keepAlive   time.Duration
 	ollamaURL   string
 	ollamaModel string
 	timeout     time.Duration
@@ -376,10 +387,11 @@ func buildProvider(kind string, f providerFlags) (llm.LLMProvider, error) {
 	// (no hay generación que medir sin provider).
 	case "local", "ollama":
 		return ollama.New(ollama.Config{
-			BaseURL: f.ollamaURL,
-			Model:   f.ollamaModel,
-			Timeout: f.timeout,
-			OnCall:  f.onCall,
+			BaseURL:   f.ollamaURL,
+			Model:     f.ollamaModel,
+			Timeout:   f.timeout,
+			OnCall:    f.onCall,
+			KeepAlive: f.keepAlive,
 		}), nil
 	case "api":
 		return llmapi.New(llmapi.Config{
@@ -392,6 +404,37 @@ func buildProvider(kind string, f providerFlags) (llm.LLMProvider, error) {
 	default:
 		return nil, fmt.Errorf("provider desconocido %q (usa local|ollama|api)", kind)
 	}
+}
+
+// warmupHeader deja keep_alive en la cabecera y, solo con -warmup, pide a Ollama que
+// cargue el modelo generador antes del primer caso (AR-MINT.3, decisión 6). La carga va
+// a la cabecera: su registro se saca del recorder para que no caiga en el primer caso.
+// Un calentamiento fallido es un dato de la corrida, no un código de salida (ADR 0048).
+// Con el proveedor de pago no hace nada.
+func warmupHeader(info *runInfo, p llm.LLMProvider, calls *callRecorder, keepAlive time.Duration, enabled bool, timeout time.Duration) {
+	op, ok := p.(*ollama.Provider)
+	if !ok {
+		return
+	}
+	info.KeepAlive = keepAlive.String()
+	if !enabled {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	call, err := op.Warmup(ctx)
+	_ = calls.take()
+	w := &warmupRun{
+		Status: call.Status, LoadDurationMS: call.LoadDuration.Milliseconds(),
+		TotalDurationMS: call.TotalDuration.Milliseconds(), WallMS: call.Wall.Milliseconds(), DoneReason: call.DoneReason,
+	}
+	if err != nil {
+		w.Error = err.Error()
+		fmt.Printf("calentamiento: falló: %v\n", err)
+	} else {
+		fmt.Printf("calentamiento: modelo cargado en %d ms\n", w.LoadDurationMS)
+	}
+	info.Warmup = w
 }
 
 func prettyOrRaw(raw json.RawMessage) string {
