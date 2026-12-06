@@ -390,9 +390,14 @@ func TestGenerate_SeedOnlyOnMaterialRetry(t *testing.T) {
 			t.Fatalf("llamada %d sin semilla: %v", i, err)
 		}
 	}
-	for i, o := range options(mark) {
-		if len(o) != 1 || o["temperature"] == nil {
-			t.Errorf("petición %d: options %v (se espera solo temperature, como antes)", i, o)
+	opts := options(mark)
+	for i, o := range opts {
+		wantLen := 2
+		if i == len(opts)-1 { // PrepareQuestion va sin tope (HU-MINT.1)
+			wantLen = 1
+		}
+		if len(o) != wantLen || o["temperature"] == nil || (wantLen == 2 && o["num_predict"] == nil) {
+			t.Errorf("petición %d: options %v (se espera temperature y num_predict salvo PrepareQuestion)", i, o)
 		}
 	}
 	// El cuerpo entero lleva las seis claves de siempre y ninguna más.

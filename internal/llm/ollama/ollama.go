@@ -23,6 +23,11 @@ import (
 // model's output that failed, so it wraps llm.ErrLLMQuality (HU-IA.9).
 var ErrRepeatLimit = fmt.Errorf("%w: ollama cortó un bucle de repetición del modelo", llm.ErrLLMQuality)
 
+// ErrOutputCapped marca una respuesta de Ollama cortada por longitud (done_reason: "length"):
+// el modelo agotó el presupuesto de tokens de salida antes de terminar. El servidor está sano;
+// es la salida del modelo la que falló, así que envuelve llm.ErrLLMQuality (HU-MINT.1).
+var ErrOutputCapped = fmt.Errorf("%w: salida de ollama cortada por longitud", llm.ErrLLMQuality)
+
 // repeatLimitBody is the text Ollama 0.34.4 puts in the body of that 500.
 const repeatLimitBody = "token repeat limit reached"
 
@@ -117,12 +122,16 @@ type generateRequest struct {
 }
 
 // generateOptions son las opciones de muestreo de Ollama que el worker fija: la
-// temperatura siempre y, solo en los reintentos del material, la semilla (HU-IA.9).
+// temperatura siempre, el tope de tokens de salida por tipo cuando aplica (HU-MINT.1)
+// y, solo en los reintentos del material, la semilla (HU-IA.9).
 type generateOptions struct {
 	Temperature float64 `json:"temperature"`
 	// Seed es nil salvo en un reintento de «leer» o «preguntar»: sin ella, el cuerpo
 	// de la petición es el de siempre.
 	Seed *int `json:"seed,omitempty"`
+	// NumPredict fija el tope de tokens de salida (options.num_predict) según el tipo de
+	// llamada; nil deja la petición sin tope explícito (GenerateAssessment y PrepareQuestion).
+	NumPredict *int `json:"num_predict,omitempty"`
 }
 
 // generateResponse es la respuesta (con stream:false, un solo objeto), con los tiempos
@@ -251,8 +260,8 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	// A1: summary encadenable + tema (la mitad que sostiene el pipeline, va primero).
 	genS, err := p.generateWith(ctx, llm.CallDigestSummary, llm.BuildDigestSummaryPrompt(in), options, jsonFormat)
 	if err != nil {
-		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. La excepción es el
-		// 500 del bucle de repetición (ErrRepeatLimit), que ya llega como calidad.
+		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. Excepciones: el 500
+		// de repetición (ErrRepeatLimit) y el corte por longitud (ErrOutputCapped).
 		return nil, err
 	}
 	rawS, err := llm.ExtractJSON(genS.text)
@@ -291,8 +300,8 @@ func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidat
 	// con la semilla fija del reintento.
 	gen, err := p.generateWith(ctx, llm.CallProposeCandidates, prompt, p.materialOptions(in.Temperature), jsonFormat)
 	if err != nil {
-		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. La excepción es el
-		// 500 del bucle de repetición (ErrRepeatLimit), que ya llega como calidad.
+		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. Excepciones: el 500
+		// de repetición (ErrRepeatLimit) y el corte por longitud (ErrOutputCapped).
 		return nil, err
 	}
 	rawJSON, err := llm.ExtractJSON(gen.text)
@@ -341,8 +350,11 @@ func (p *Provider) generateFormat(ctx context.Context, kind llm.CallKind, prompt
 // generateWith ejecuta POST /api/generate con las opciones y el format dados. Un estado
 // no 2xx es un error de infraestructura, salvo el 500 con que Ollama corta un bucle de
 // repetición del modelo: ese sale como ErrRepeatLimit (calidad) con el mensaje original.
+// Si Ollama corta por longitud (done_reason == "length"), sale como ErrOutputCapped
+// (calidad) antes de parsear, incluso si el JSON quedara cerrado.
 // Toda petición abierta deja su registro (kind dice para qué fue) antes de devolver nada.
 func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt string, options generateOptions, format json.RawMessage) (out generation, err error) {
+	options.NumPredict = outputCapFor(kind)
 	reqBody := generateRequest{
 		Model:     p.model,
 		Prompt:    prompt,
@@ -404,5 +416,11 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 		return generation{}, fmt.Errorf("parsing ollama response: %w", err)
 	}
 	trace.answered(resp.StatusCode, gr)
+	if gr.DoneReason == "length" {
+		if options.NumPredict != nil {
+			return generation{}, fmt.Errorf("%w: salida cortada por el tope de %d tokens (eval_count=%d)", ErrOutputCapped, *options.NumPredict, gr.EvalCount)
+		}
+		return generation{}, fmt.Errorf("%w: salida cortada por longitud sin tope explícito (eval_count=%d)", ErrOutputCapped, gr.EvalCount)
+	}
 	return generation{text: gr.Response}, nil
 }
