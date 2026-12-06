@@ -118,6 +118,10 @@ func main() {
 	runsDir := flag.String("runs-dir", defaultRunsDir, "carpeta del historial de corridas (un fichero nuevo por corrida, nunca se pisa)")
 
 	flag.Parse()
+	// 0 es el valor por defecto, como en el worker: el arnés nunca manda 0 (AR-MINT.3).
+	if *keepAlive == 0 {
+		*keepAlive = config.DefaultLocalKeepAlive
+	}
 
 	// El modo embed no genera texto: usa el puerto Embedder (no LLMProvider), así que
 	// no construye el provider LLM ni necesita material. Se resuelve y retorna aquí.
