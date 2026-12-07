@@ -34,6 +34,8 @@ type EmbedConfig struct {
 	// KeepAlive travels in every request as keep_alive, like ollama.Config.KeepAlive
 	// (AR-MINT.3): the worker gives both the same value. Zero sends nothing.
 	KeepAlive time.Duration
+	// Readiness recibe un Kick() ante fallos de transporte sin cancelación del contexto.
+	Readiness ReadinessKicker
 }
 
 // EmbedProvider es la implementación Ollama de llm.Embedder. Pega a POST
@@ -45,6 +47,7 @@ type EmbedProvider struct {
 	limiter    *inferencecap.Limiter
 	onCall     llm.ModelCallObserver
 	keepAlive  time.Duration
+	readiness  ReadinessKicker
 }
 
 // NewEmbedder construye el cliente de embeddings Ollama a partir de su config.
@@ -60,6 +63,7 @@ func NewEmbedder(cfg EmbedConfig) *EmbedProvider {
 		limiter:    cfg.Limiter,
 		onCall:     cfg.OnCall,
 		keepAlive:  cfg.KeepAlive,
+		readiness:  cfg.Readiness,
 	}
 }
 
@@ -115,6 +119,7 @@ func (p *EmbedProvider) Embed(ctx context.Context, texts []string) ([][]float32,
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		trace.failed(0, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return nil, fmt.Errorf("ollama embed request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -122,6 +127,7 @@ func (p *EmbedProvider) Embed(ctx context.Context, texts []string) ([][]float32,
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		trace.failed(resp.StatusCode, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return nil, fmt.Errorf("reading ollama embed response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

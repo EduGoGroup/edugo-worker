@@ -15,11 +15,12 @@ import (
 
 // Líneas de log del planificador. Son estables: el guion R12 las busca como evidencia.
 const (
-	StartedLogMessage     = "planificador del rescate arrancado"
-	DisabledLogMessage    = "planificador del rescate apagado (ai_rescue.enabled=false)"
-	SweptLogMessage       = "barrido del rescate hecho"
-	SweepFailedLogMessage = "barrido del rescate falló, se reintenta en el próximo tic"
-	StoppedLogMessage     = "planificador del rescate detenido"
+	StartedLogMessage      = "planificador del rescate arrancado"
+	DisabledLogMessage     = "planificador del rescate apagado (ai_rescue.enabled=false)"
+	SweptLogMessage        = "barrido del rescate hecho"
+	SweepFailedLogMessage  = "barrido del rescate falló, se reintenta en el próximo tic"
+	SweepSkippedLogMessage = "barrido del rescate omitido: inferencia local pausada"
+	StoppedLogMessage      = "planificador del rescate detenido"
 )
 
 // SweepClient is the part of the rescue client the sweeper uses.
@@ -48,6 +49,7 @@ type Sweeper struct {
 	settings  config.AIRescueSettings
 	logger    logger.Logger
 	newTicker func(time.Duration) Ticker
+	skip      func() bool
 }
 
 // NewSweeper builds the sweeper with the resolved ai_rescue settings.
@@ -58,6 +60,12 @@ func NewSweeper(client SweepClient, settings config.AIRescueSettings, log logger
 // WithTicker replaces the clock (tests).
 func (s *Sweeper) WithTicker(newTicker func(time.Duration) Ticker) *Sweeper {
 	s.newTicker = newTicker
+	return s
+}
+
+// WithSkip registra una condición que omite el barrido mientras devuelva true (AR-MINT.4).
+func (s *Sweeper) WithSkip(fn func() bool) *Sweeper {
+	s.skip = fn
 	return s
 }
 
@@ -94,6 +102,10 @@ func (s *Sweeper) Start(ctx context.Context) (<-chan struct{}, bool) {
 }
 
 func (s *Sweeper) sweep(ctx context.Context) {
+	if s.skip != nil && s.skip() {
+		s.logger.Info(SweepSkippedLogMessage)
+		return
+	}
 	start := time.Now()
 	out, err := s.client.Sweep(ctx, s.request())
 	if err != nil {

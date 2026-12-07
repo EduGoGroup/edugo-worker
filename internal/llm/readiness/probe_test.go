@@ -42,7 +42,6 @@ func TestProbe_RefusedIsDown(t *testing.T) {
 
 func TestProbe_HangIsDownAfterTimeout(t *testing.T) {
 	unblock := make(chan struct{})
-	t.Cleanup(func() { close(unblock) })
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -52,6 +51,7 @@ func TestProbe_HangIsDownAfterTimeout(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	defer close(unblock)
 
 	probe := NewVersionProbe([]string{srv.URL}, 60*time.Millisecond)
 	done := make(chan error, 1)

@@ -399,7 +399,8 @@ func TestGate_LogsOnlyOnChange(t *testing.T) {
 	if got := log.count(PausedLogMessage); got != 1 {
 		t.Fatalf("se esperaba 1 log de pausa, hubo %d", got)
 	}
-	if got := log.count(ResumedLogMessage); got != 1 {
-		t.Fatalf("se esperaba 1 log de reanudación, hubo %d", got)
+	// Primera apertura al arrancar + reapertura tras la pausa = 2 cambios a abierto en 15 sondas.
+	if got := log.count(ResumedLogMessage); got != 2 {
+		t.Fatalf("se esperaban 2 logs de reanudación (apertura inicial + reapertura), hubo %d", got)
 	}
 }

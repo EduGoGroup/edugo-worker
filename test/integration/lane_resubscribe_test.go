@@ -257,7 +257,7 @@ func TestLane_ChannelCloseResubscribes(t *testing.T) {
 
 	require.NoError(t, sup.Shutdown(ctx, true))
 
-	dlqInfo, err := setupConn.GetChannel().QueueInspect(dlqName)
+	dlqInfo, err := setupConn.GetChannel().QueueDeclarePassive(dlqName, false, false, false, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 0, dlqInfo.Messages, "DLQ must remain empty after channel close resubscription")
 }
@@ -371,7 +371,7 @@ func TestLane_GatedMessagesNeverDeadLetter(t *testing.T) {
 	require.Equal(t, int32(0), retryCount.Load(), "gated messages must not trigger retries while paused")
 	require.Equal(t, int32(0), dlqCount.Load(), "gated messages must not dead-letter while paused")
 
-	dlqInfo, err := setupConn.GetChannel().QueueInspect(dlqName)
+	dlqInfo, err := setupConn.GetChannel().QueueDeclarePassive(dlqName, false, false, false, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 0, dlqInfo.Messages, "DLQ must be empty while gate is closed")
 
@@ -389,11 +389,11 @@ func TestLane_GatedMessagesNeverDeadLetter(t *testing.T) {
 	require.Equal(t, int32(0), retryCount.Load())
 	require.Equal(t, int32(0), dlqCount.Load())
 
-	dlqInfo, err = setupConn.GetChannel().QueueInspect(dlqName)
+	dlqInfo, err = setupConn.GetChannel().QueueDeclarePassive(dlqName, false, false, false, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 0, dlqInfo.Messages)
 
-	qInfo, err := setupConn.GetChannel().QueueInspect(qName)
+	qInfo, err := setupConn.GetChannel().QueueDeclarePassive(qName, false, false, false, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 0, qInfo.Messages)
 }

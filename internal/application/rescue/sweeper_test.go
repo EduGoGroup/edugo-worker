@@ -188,10 +188,17 @@ func TestSweeper_SkipsWhilePaused(t *testing.T) {
 	log := &recordingLogger{}
 	var paused atomic.Bool
 	paused.Store(true)
+	skippedCh := make(chan struct{}, 4)
 
 	s := NewSweeper(sweeps, testSettings(true), log).
 		WithTicker(func(time.Duration) Ticker { return ticker }).
-		WithSkip(paused.Load)
+		WithSkip(func() bool {
+			if paused.Load() {
+				skippedCh <- struct{}{}
+				return true
+			}
+			return false
+		})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -201,8 +208,10 @@ func TestSweeper_SkipsWhilePaused(t *testing.T) {
 	}
 
 	// Dos tics con inferencia local pausada: no deben llamar a Sweep.
-	ticker.ch <- time.Now()
-	ticker.ch <- time.Now()
+	for i := 0; i < 2; i++ {
+		ticker.ch <- time.Now()
+		waitCall(t, skippedCh)
+	}
 
 	// Al reanudar, el siguiente tic sí ejecuta Sweep.
 	paused.Store(false)

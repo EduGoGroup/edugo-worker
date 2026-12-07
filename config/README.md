@@ -97,6 +97,28 @@ su mensaje, antes del candado; el material, la preparación y los embeddings lo 
   Mac carga el modelo cada vez que arranca el worker y lo guarda 30 minutos. Para no cargarlo:
   `LLM_LOCAL_WARMUP=false`.
 
+## Sonda de Ollama y re-suscripción de carriles (AR-MINT.4)
+
+| Clave | Variable | Por defecto | Qué fija |
+|---|---|---|---|
+| `llm.local.health.enabled` | `LLM_LOCAL_HEALTH_ENABLED` | `true` | Si se pausa la inferencia local cuando Ollama no responde |
+| `llm.local.health.interval` | `LLM_LOCAL_HEALTH_INTERVAL` | `5s` | Cada cuánto se sondea `GET /api/version` |
+| `llm.local.health.timeout` | `LLM_LOCAL_HEALTH_TIMEOUT` | `3s` | Timeout por host en cada sonda |
+| `llm.local.health.failures_to_pause` | `LLM_LOCAL_HEALTH_FAILURES_TO_PAUSE` | `2` | Fallos consecutivos para cerrar la puerta local |
+| `messaging.rabbitmq.resubscribe.initial_delay` | `RABBITMQ_RESUBSCRIBE_INITIAL_DELAY` | `1s` | Espera inicial para re-suscribir un carril tras cierre de canal |
+| `messaging.rabbitmq.resubscribe.max_delay` | `RABBITMQ_RESUBSCRIBE_MAX_DELAY` | `30s` | Tope del backoff exponencial de re-suscripción |
+
+- La sonda verifica tanto `llm.local.base_url` como `llm.embed.base_url` (deduplicados si apuntan al mismo
+  host). No arranca con `interval < 1s`, `timeout <= 0`, `timeout >= interval`, `failures_to_pause < 1`,
+  `initial_delay <= 0`, `max_delay <= 0` o `max_delay < initial_delay` (`ErrInvalidLocalHealth` /
+  `ErrInvalidResubscribe`).
+- En entornos sin Ollama (solo modo `api`), `LLM_LOCAL_HEALTH_ENABLED=false` deja la puerta desactivada.
+- Indicadores Prometheus: `worker_local_inference_paused` (`1` pausado, `0` abierto) y
+  `worker_lane_subscribed{lane}` (`review`, `prep`, `material`).
+- Líneas de log estables: `inferencia local pausada: Ollama no responde`,
+  `inferencia local reanudada: Ollama responde`, `suscripción de carril perdida; se volverá a suscribir`,
+  `suscripción de carril restablecida`, `barrido del rescate omitido: inferencia local pausada`.
+
 ## Rescate de lo fallado en el carril de IA (HU-IA.6)
 
 El worker es el reloj del rescate (ADR 0050): cada `sweep_interval` llama a

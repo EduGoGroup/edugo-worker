@@ -75,7 +75,6 @@ func (t *noopTicker) Stop()               {}
 
 func TestGenerate_SlowCallNeverPauses(t *testing.T) {
 	unblock := make(chan struct{})
-	t.Cleanup(func() { close(unblock) })
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/version" {
@@ -89,6 +88,7 @@ func TestGenerate_SlowCallNeverPauses(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	defer close(unblock)
 
 	baseProbe := readiness.NewVersionProbe([]string{srv.URL}, 500*time.Millisecond)
 	probeDone := make(chan struct{}, 8)
