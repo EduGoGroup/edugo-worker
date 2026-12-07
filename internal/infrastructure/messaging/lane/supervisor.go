@@ -20,6 +20,10 @@ const (
 )
 
 const (
+	// expectedShutdownChannelClosedMsg proviene de edugo-shared/messaging/rabbit@v0.900.2
+	// (consumer_dlq.go:93 en (*RabbitMQConsumer).ConsumeWithDLQ y consumer.go:97 en
+	// (*RabbitMQConsumer).Consume). Si shared cambia este literal, volverá a emitirse el
+	// Warn en cada apagado limpio.
 	expectedShutdownChannelClosedMsg = "message channel closed unexpectedly"
 	shutdownWaitWarnMessage          = "Error esperando mensajes del carril al apagar"
 )

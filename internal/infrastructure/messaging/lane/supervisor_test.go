@@ -3,6 +3,7 @@ package lane
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/rabbit"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/require"
 )
 
@@ -572,6 +574,7 @@ func TestSupervisor_ShutdownWaitErrorLogging(t *testing.T) {
 		wantWarn bool
 	}{
 		{name: "expected channel close suppressed", waitErr: errors.New(expectedShutdownChannelClosedMsg), wantWarn: false},
+		{name: "wrapped amqp.ErrClosed suppressed", waitErr: fmt.Errorf("canal cerrado al apagar: %w", amqp.ErrClosed), wantWarn: false},
 		{name: "unexpected wait error logged", waitErr: errors.New("unexpected wait failure"), wantWarn: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
