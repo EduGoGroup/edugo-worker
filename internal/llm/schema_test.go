@@ -152,8 +152,8 @@ func TestDecodeVerdictOutput(t *testing.T) {
 	}
 }
 
-func TestCriterionVerdictSchema_JSON_VerdictFirst(t *testing.T) {
-	const want = `{"type":"object","properties":{"verdict":{"type":"string","enum":["correct","incorrect"]},"score":{"type":"number"},"feedback":{"type":"string"}},"required":["verdict","score","feedback"]}`
+func TestCriterionVerdictSchema_JSON_VerdictOnly(t *testing.T) {
+	const want = `{"type":"object","properties":{"verdict":{"type":"string","enum":["correct","incorrect"]}},"required":["verdict"]}`
 	if got := string(CriterionVerdictSchema.JSON()); got != want {
 		t.Fatalf("CriterionVerdictSchema.JSON() distinto:\n got: %s\nwant: %s", got, want)
 	}
@@ -191,37 +191,109 @@ func TestSchemas_JSON_BytesUnchanged(t *testing.T) {
 }
 
 func TestCriterionVerdictSchema_Validate(t *testing.T) {
-	ref := VerdictSchema(BinaryVerdicts)
 	cases := []struct {
 		name string
 		raw  string
 		ok   bool
 	}{
-		{"válida", `{"verdict":"correct","score":1,"feedback":"bien"}`, true},
-		{"veredicto en mayúsculas", `{"verdict":"INCORRECT","score":0,"feedback":"no"}`, true},
-		{"score fuera de rango: no se rechaza", `{"verdict":"correct","score":5000000000000000,"feedback":"x"}`, true},
-		{"clave de más: no se rechaza", `{"verdict":"correct","score":1,"feedback":"x","extra":1}`, true},
-		{"falta score", `{"verdict":"correct","feedback":"x"}`, false},
+		{"solo verdict correct", `{"verdict":"correct"}`, true},
+		{"solo verdict incorrect", `{"verdict":"incorrect"}`, true},
+		{"tres claves válidas", `{"verdict":"correct","score":1,"feedback":"bien"}`, true},
+		{"veredicto en mayúsculas", `{"verdict":"INCORRECT"}`, true},
+		{"clave de más: no se rechaza", `{"verdict":"correct","extra":1}`, true},
 		{"falta veredicto", `{"score":1,"feedback":"x"}`, false},
 		{"objeto vacío", `{}`, false},
-		{"veredicto fuera de la lista", `{"verdict":"partial","score":0.5,"feedback":"x"}`, false},
-		{"veredicto inventado", `{"verdict":"maybe","score":0.5,"feedback":"x"}`, false},
-		{"score como cadena", `{"verdict":"correct","score":"1.0","feedback":"x"}`, false},
-		{"feedback como número", `{"verdict":"correct","score":1,"feedback":3}`, false},
+		{"veredicto fuera de la lista", `{"verdict":"partial"}`, false},
+		{"veredicto inventado", `{"verdict":"maybe"}`, false},
+		{"veredicto no es cadena", `{"verdict":1}`, false},
 		{"no es objeto", `["correct"]`, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			err := CriterionVerdictSchema.Validate(json.RawMessage(c.raw))
-			refErr := ref.Validate(json.RawMessage(c.raw))
-			if (err == nil) != (refErr == nil) {
-				t.Fatalf("CriterionVerdictSchema difiere de VerdictSchema: crit=%v ref=%v", err, refErr)
-			}
 			if c.ok && err != nil {
 				t.Fatalf("se esperaba válida, salió %v", err)
 			}
 			if !c.ok && !errors.Is(err, ErrInvalidOutput) {
 				t.Fatalf("se esperaba ErrInvalidOutput, salió %v", err)
+			}
+		})
+	}
+}
+
+func TestCallVerdictWith_CriterionAcceptsVerdictOnly(t *testing.T) {
+	t.Run("solo verdict válido sin reintento", func(t *testing.T) {
+		for _, v := range []Verdict{VerdictCorrect, VerdictIncorrect} {
+			s := &scriptedCall{outs: []ReviewResult{
+				{Verdict: v, Raw: json.RawMessage(`{"verdict":"` + string(v) + `"}`)},
+			}}
+			res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
+			if err != nil {
+				t.Fatalf("veredicto %q debe ser válido: %v", v, err)
+			}
+			if res.Verdict != v || len(s.temps) != 1 || s.temps[0] != nil {
+				t.Fatalf("resultado=%q llamadas=%d (esperado 1 sin temperatura)", res.Verdict, len(s.temps))
+			}
+		}
+	})
+
+	t.Run("tres claves de hoy también valen sin reintento", func(t *testing.T) {
+		s := &scriptedCall{outs: []ReviewResult{
+			{Verdict: VerdictCorrect, Score: 1, Feedback: "bien", Raw: json.RawMessage(`{"verdict":"correct","score":1,"feedback":"bien"}`)},
+		}}
+		res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
+		if err != nil || res.Verdict != VerdictCorrect || len(s.temps) != 1 {
+			t.Fatalf("las tres claves deben seguir valiendo: err=%v res=%+v calls=%d", err, res, len(s.temps))
+		}
+	})
+
+	t.Run("salidas inválidas: error de salida inválida y un solo reintento", func(t *testing.T) {
+		invalidCases := []struct {
+			name string
+			out  ReviewResult
+		}{
+			{"sin verdict", ReviewResult{Score: 1, Feedback: "x", Raw: json.RawMessage(`{"score":1,"feedback":"x"}`)}},
+			{"con partial", ReviewResult{Verdict: VerdictPartial, Raw: json.RawMessage(`{"verdict":"partial"}`)}},
+			{"veredicto no es cadena", ReviewResult{Raw: json.RawMessage(`{"verdict":1}`)}},
+		}
+		for _, tc := range invalidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				s := &scriptedCall{outs: []ReviewResult{tc.out, tc.out}}
+				_, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
+				if !errors.Is(err, ErrInvalidOutput) || len(s.temps) != 2 || s.temps[0] != nil || s.temps[1] == nil || *s.temps[1] != InvalidOutputRetryTemperature {
+					t.Fatalf("se esperaba ErrInvalidOutput y 1 reintento a %.1f: err=%v temps=%v", InvalidOutputRetryTemperature, err, s.temps)
+				}
+			})
+		}
+	})
+
+	t.Run("inválida y luego solo verdict: el reintento resuelve", func(t *testing.T) {
+		s := &scriptedCall{outs: []ReviewResult{
+			{Verdict: VerdictPartial, Raw: json.RawMessage(`{"verdict":"partial"}`)},
+			{Verdict: VerdictCorrect, Raw: json.RawMessage(`{"verdict":"correct"}`)},
+		}}
+		res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
+		if err != nil || res.Verdict != VerdictCorrect || len(s.temps) != 2 {
+			t.Fatalf("el reintento válido debe pasar: err=%v res=%+v calls=%d", err, res, len(s.temps))
+		}
+	})
+}
+
+func TestCallVerdict_StillRequiresThreeKeys(t *testing.T) {
+	verdictOnly := ReviewResult{Verdict: VerdictCorrect, Raw: json.RawMessage(`{"verdict":"correct"}`)}
+	cases := []struct {
+		name    string
+		allowed []Verdict
+	}{
+		{"par binario", BinaryVerdicts},
+		{"juicio global abierto", ReviewVerdicts(QuestionTypeOpenEnded)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &scriptedCall{outs: []ReviewResult{verdictOnly, verdictOnly}}
+			_, err := CallVerdict(context.Background(), tc.allowed, s.call)
+			if !errors.Is(err, ErrInvalidOutput) || len(s.temps) != 2 {
+				t.Fatalf("CallVerdict debe seguir exigiendo las tres claves: err=%v calls=%d", err, len(s.temps))
 			}
 		})
 	}
