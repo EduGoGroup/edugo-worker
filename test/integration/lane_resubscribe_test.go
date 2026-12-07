@@ -88,8 +88,15 @@ func TestShared_RecallOnSameConnectionFailsAfterChannelClose(t *testing.T) {
 		t.Fatal("timed out waiting for consumer.Errors() after channel close")
 	}
 
+	require.Eventually(t, func() bool {
+		return !consumer.IsRunning()
+	}, 5*time.Second, 5*time.Millisecond, "consumer must drop running after channel close")
+
 	secondErr := consumer.ConsumeWithDLQ(consumeCtx, queue.Name, noopHandler)
 	require.Error(t, secondErr, "expected second ConsumeWithDLQ on the same Connection to fail after channel close")
+	require.ErrorIs(t, secondErr, amqp.ErrClosed, "expected closed-channel error, got: %v", secondErr)
+	require.ErrorContains(t, secondErr, "QoS", "expected QoS failure on closed channel, got: %v", secondErr)
+	require.ErrorContains(t, secondErr, "channel/connection is not open", "expected closed-channel text, got: %v", secondErr)
 	t.Logf("second ConsumeWithDLQ failed as expected: %v", secondErr)
 }
 
