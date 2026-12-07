@@ -285,3 +285,196 @@ func TestLimiter_HoldIsPerLimiter(t *testing.T) {
 	}
 	busy()
 }
+
+// fakeGate simula readiness.Gate con canales para pruebas deterministas.
+type fakeGate struct {
+	mu      sync.Mutex
+	open    bool
+	openCh  chan struct{}
+	entered chan struct{}
+}
+
+func newFakeGate(open bool) *fakeGate {
+	ch := make(chan struct{})
+	if open {
+		close(ch)
+	}
+	return &fakeGate{open: open, openCh: ch, entered: make(chan struct{}, 16)}
+}
+
+func (g *fakeGate) Open() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.open {
+		g.open = true
+		close(g.openCh)
+	}
+}
+
+func (g *fakeGate) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.open {
+		g.open = false
+		g.openCh = make(chan struct{})
+	}
+}
+
+func (g *fakeGate) Wait(ctx context.Context) error {
+	g.entered <- struct{}{}
+	g.mu.Lock()
+	ch := g.openCh
+	g.mu.Unlock()
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestLimiter_GateBeforeQueue(t *testing.T) {
+	gate := newFakeGate(false)
+	l, changes := watched("local", 1, nil)
+	l.WithGate(gate)
+
+	got := make(chan func(), 1)
+	errCh := make(chan error, 1)
+	go func() {
+		release, err := l.Acquire(context.Background())
+		if err != nil {
+			errCh <- err
+			return
+		}
+		got <- release
+	}()
+
+	select {
+	case <-gate.entered:
+	case <-time.After(testGuard):
+		t.Fatal("Acquire no esperó en la puerta")
+	}
+
+	if l.Waiting() != 0 {
+		t.Fatalf("con puerta cerrada no debe hacer fila en el limitador, hay %d", l.Waiting())
+	}
+	select {
+	case q := <-changes:
+		t.Fatalf("no debía moverse la fila antes de abrir la puerta, llegó %d", q)
+	default:
+	}
+
+	// Un segundo llamador cancelado mientras espera en la puerta sale limpio y sin hacer fila.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelErr := make(chan error, 1)
+	go func() {
+		_, err := l.Acquire(ctx)
+		cancelErr <- err
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(testGuard):
+		t.Fatal("el segundo llamador no llegó a la puerta")
+	}
+	cancel()
+	select {
+	case err := <-cancelErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("se esperaba context.Canceled, llegó %v", err)
+		}
+	case <-time.After(testGuard):
+		t.Fatal("el llamador cancelado no salió de la puerta")
+	}
+
+	// Al abrir la puerta, el primer llamador toma su turno y lo libera.
+	gate.Open()
+	select {
+	case release := <-got:
+		release()
+	case err := <-errCh:
+		t.Fatalf("error inesperado tras abrir la puerta: %v", err)
+	case <-time.After(testGuard):
+		t.Fatal("el llamador no recibió turno tras abrir la puerta")
+	}
+}
+
+func TestLimiter_NilGateUnchanged(t *testing.T) {
+	var nilLimiter *Limiter
+	if nilLimiter.WithGate(newFakeGate(false)) != nil {
+		t.Fatal("WithGate sobre nil debe devolver nil")
+	}
+
+	l, changes := watched("local", 1, nil)
+	l.WithGate(nil)
+
+	first, err := l.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire sin puerta falló: %v", err)
+	}
+
+	second := make(chan func(), 1)
+	go func() {
+		rel, err := l.Acquire(context.Background())
+		if err != nil {
+			t.Errorf("Acquire en fila falló: %v", err)
+		}
+		second <- rel
+	}()
+	waitQueued(t, changes, 1)
+
+	first()
+	select {
+	case rel := <-second:
+		rel()
+	case <-time.After(testGuard):
+		t.Fatal("el segundo llamador no recibió el turno")
+	}
+}
+
+func TestLimiter_HoldPassesClosedGate(t *testing.T) {
+	gate := newFakeGate(true)
+	l := New("local", 1, nil).WithGate(gate)
+
+	heldCtx, releaseHold, err := l.Hold(context.Background())
+	if err != nil {
+		t.Fatalf("Hold con puerta abierta falló: %v", err)
+	}
+	defer releaseHold()
+
+	// Cerramos la puerta después de tomar Hold: Acquire con el contexto marcado pasa directo.
+	gate.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		rel, err := l.Acquire(heldCtx)
+		if err == nil {
+			rel()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Acquire bajo Hold no debe fallar ni bloquear: %v", err)
+		}
+	case <-time.After(testGuard):
+		t.Fatal("Acquire bajo Hold se quedó esperando con la puerta cerrada")
+	}
+
+	// Confirmamos que sin Hold la puerta sí bloquea.
+	ctx, cancel := context.WithCancel(context.Background())
+	blockedErr := make(chan error, 1)
+	go func() {
+		_, err := l.Acquire(ctx)
+		blockedErr <- err
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(testGuard):
+		t.Fatal("Acquire sin Hold no esperó en la puerta cerrada")
+	}
+	cancel()
+	if err := <-blockedErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("se esperaba context.Canceled sin Hold, llegó %v", err)
+	}
+}
