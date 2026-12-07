@@ -564,3 +564,34 @@ func TestSupervisor_ShutdownClosesBeforeCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestSupervisor_ShutdownWaitErrorLogging(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		waitErr  error
+		wantWarn bool
+	}{
+		{name: "expected channel close suppressed", waitErr: errors.New(expectedShutdownChannelClosedMsg), wantWarn: false},
+		{name: "unexpected wait error logged", waitErr: errors.New("unexpected wait failure"), wantWarn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logRec := &recordingLogger{}
+			cons := newFakeConsumer()
+			conn := &fakeConnection{onClose: func() {
+				cons.mu.Lock()
+				cons.waitErr = tc.waitErr
+				cons.mu.Unlock()
+			}}
+			sup := NewSupervisor(SupervisorConfig{
+				Lane: "review", Queue: "review_queue",
+				Handler: func(context.Context, []byte) error { return nil },
+				Logger:  logRec,
+				Factory: func(context.Context) (Connection, Consumer, error) { return conn, cons, nil },
+			})
+			require.NoError(t, sup.Start(context.Background()))
+			require.NoError(t, sup.Shutdown(context.Background(), true))
+			require.True(t, cons.waitCalled.Load())
+			require.Equal(t, tc.wantWarn, logRec.hasMessage(shutdownWaitWarnMessage))
+		})
+	}
+}

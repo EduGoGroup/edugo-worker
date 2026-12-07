@@ -4,17 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/rabbit"
+	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 // Mensajes estables de ciclo de vida de suscripción por carril.
 const (
 	SubscriptionLostLogMessage     = "suscripción de carril perdida; se volverá a suscribir"
 	SubscriptionRestoredLogMessage = "suscripción de carril restablecida"
+)
+
+const (
+	expectedShutdownChannelClosedMsg = "message channel closed unexpectedly"
+	shutdownWaitWarnMessage          = "Error esperando mensajes del carril al apagar"
 )
 
 const (
@@ -201,8 +208,8 @@ func (s *Supervisor) Shutdown(ctx context.Context, waitForMessages bool) error {
 		}
 		if cons != nil {
 			if waitForMessages {
-				if err := cons.Wait(); err != nil {
-					s.logger.Warn("Error esperando mensajes del carril al apagar",
+				if err := cons.Wait(); err != nil && !isExpectedShutdownWaitErr(err) {
+					s.logger.Warn(shutdownWaitWarnMessage,
 						"lane", s.cfg.Lane,
 						"queue", s.cfg.Queue,
 						"error", err.Error())
@@ -393,6 +400,18 @@ func closeSubscription(conn Connection, cons Consumer, subCancel context.CancelF
 	if conn != nil {
 		_ = conn.Close()
 	}
+}
+
+// isExpectedShutdownWaitErr indica si el error de Wait proviene del cierre propio de la
+// conexión antes de cancelar el consumidor durante un apagado controlado.
+func isExpectedShutdownWaitErr(err error) bool {
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, amqp.ErrClosed) {
+		return true
+	}
+	return strings.Contains(err.Error(), expectedShutdownChannelClosedMsg)
 }
 
 func defaultSleep(ctx context.Context, d time.Duration) error {

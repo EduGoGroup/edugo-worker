@@ -237,11 +237,28 @@ func TestGate_WaitReleasesOnOpen(t *testing.T) {
 		t.Fatal("la puerta nueva debe iniciar cerrada")
 	}
 
+	started := make(chan struct{}, 2)
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
+			started <- struct{}{}
 			errs <- g.Wait(context.Background())
 		}()
+	}
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(testGuard):
+			t.Fatal("tiempo agotado esperando arranque de Wait")
+		}
+	}
+
+	// Con la puerta cerrada, Wait debe bloquear hasta que el contexto expire o la puerta abra.
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer probeCancel()
+	if err := g.Wait(probeCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait sobre puerta cerrada debía esperar hasta vencer el contexto, llegó %v", err)
 	}
 
 	select {
@@ -272,14 +289,42 @@ func TestGate_WaitReleasesOnOpen(t *testing.T) {
 	}
 }
 
+type waitHookContext struct {
+	context.Context
+	once       sync.Once
+	inSelectCh chan struct{}
+}
+
+func (c *waitHookContext) Done() <-chan struct{} {
+	ch := c.Context.Done()
+	c.once.Do(func() {
+		close(c.inSelectCh)
+	})
+	return ch
+}
+
 func TestGate_CancelledWaiterLeaves(t *testing.T) {
 	g := NewGate(GateConfig{FailuresToPause: 2})
 
-	ctx, cancel := context.WithCancel(context.Background())
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &waitHookContext{
+		Context:    baseCtx,
+		inSelectCh: make(chan struct{}),
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- g.Wait(ctx)
 	}()
+
+	// Esperar a que Wait supere la guarda inicial de ctx.Err() y evalúe ctx.Done() dentro del select.
+	select {
+	case <-ctx.inSelectCh:
+	case err := <-errCh:
+		t.Fatalf("Wait retornó antes de cancelar el contexto: %v", err)
+	case <-time.After(testGuard):
+		t.Fatal("Wait no entró al select sobre ctx.Done()")
+	}
 
 	cancel()
 	select {
@@ -292,7 +337,7 @@ func TestGate_CancelledWaiterLeaves(t *testing.T) {
 	}
 
 	// Contexto ya cancelado sobre puerta cerrada retorna de inmediato.
-	if err := g.Wait(ctx); !errors.Is(err, context.Canceled) {
+	if err := g.Wait(baseCtx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("contexto ya cancelado: se esperaba context.Canceled, llegó %v", err)
 	}
 }

@@ -109,8 +109,8 @@ su mensaje, antes del candado; el material, la preparación y los embeddings lo 
 | `messaging.rabbitmq.resubscribe.max_delay` | `RABBITMQ_RESUBSCRIBE_MAX_DELAY` | `30s` | Tope del backoff exponencial de re-suscripción |
 
 - La sonda verifica tanto `llm.local.base_url` como `llm.embed.base_url` (deduplicados si apuntan al mismo
-  host). No arranca con `interval < 1s`, `timeout <= 0`, `timeout >= interval`, `failures_to_pause < 1`,
-  `initial_delay <= 0`, `max_delay <= 0` o `max_delay < initial_delay` (`ErrInvalidLocalHealth` /
+  host). `0` o ausente es el valor por defecto; negativo no arranca, ni tampoco con `interval < 1s`,
+  `timeout >= interval` o `max_delay < initial_delay` (`ErrInvalidLocalHealth` /
   `ErrInvalidResubscribe`).
 - En entornos sin Ollama (solo modo `api`), `LLM_LOCAL_HEALTH_ENABLED=false` deja la puerta desactivada.
 - Indicadores Prometheus: `worker_local_inference_paused` (`1` pausado, `0` abierto) y

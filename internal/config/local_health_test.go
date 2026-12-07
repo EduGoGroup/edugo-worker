@@ -24,6 +24,14 @@ func TestLocalHealthConfig_Defaults(t *testing.T) {
 		t.Fatalf("por defecto: got %+v, want %+v", got, want)
 	}
 
+	got, err = (LocalHealthConfig{Interval: 0, Timeout: 0, FailuresToPause: 0}).Settings()
+	if err != nil {
+		t.Fatalf("el cero explícito usa los valores por defecto: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ceros explícitos: got %+v, want %+v", got, want)
+	}
+
 	t.Chdir("../..")
 	t.Setenv("APP_ENV", "local")
 	t.Setenv("RABBITMQ_URL", "amqp://test")
@@ -33,6 +41,16 @@ func TestLocalHealthConfig_Defaults(t *testing.T) {
 	}
 	if got, err = cfg.LLM.Local.Health.Settings(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("config.yaml: got %+v (%v), want %+v", got, err, want)
+	}
+
+	t.Setenv("LLM_LOCAL_HEALTH_INTERVAL", "0s")
+	t.Setenv("LLM_LOCAL_HEALTH_TIMEOUT", "0s")
+	t.Setenv("LLM_LOCAL_HEALTH_FAILURES_TO_PAUSE", "0")
+	if cfg, err = Load(); err != nil {
+		t.Fatalf("Load con ceros: %v", err)
+	}
+	if got, err = cfg.LLM.Local.Health.Settings(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ceros por variable: got %+v (%v), want %+v", got, err, want)
 	}
 }
 
