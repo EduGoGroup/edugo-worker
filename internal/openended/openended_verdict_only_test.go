@@ -48,7 +48,9 @@ func TestGrade_AcceptsVerdictOnlyOutputs(t *testing.T) {
 		mu.Unlock()
 
 		if idx >= len(responses) {
-			t.Fatalf("llamada inesperada #%d", idx)
+			t.Errorf("llamada inesperada #%d", idx)
+			http.Error(w, "llamada inesperada", http.StatusInternalServerError)
+			return
 		}
 		out, _ := json.Marshal(struct {
 			Response string `json:"response"`

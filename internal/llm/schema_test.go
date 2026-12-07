@@ -199,6 +199,8 @@ func TestCriterionVerdictSchema_Validate(t *testing.T) {
 		{"solo verdict correct", `{"verdict":"correct"}`, true},
 		{"solo verdict incorrect", `{"verdict":"incorrect"}`, true},
 		{"tres claves válidas", `{"verdict":"correct","score":1,"feedback":"bien"}`, true},
+		{"tres claves con score cadena: se acepta (solo se valida verdict)", `{"verdict":"correct","score":"uno","feedback":"bien"}`, true},
+		{"tres claves con feedback número: se acepta (solo se valida verdict)", `{"verdict":"correct","score":1,"feedback":42}`, true},
 		{"veredicto en mayúsculas", `{"verdict":"INCORRECT"}`, true},
 		{"clave de más: no se rechaza", `{"verdict":"correct","extra":1}`, true},
 		{"falta veredicto", `{"score":1,"feedback":"x"}`, false},
