@@ -76,7 +76,7 @@ func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.Re
 			continue
 		}
 		total++
-		res, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temperature *float64) (llm.ReviewResult, error) {
+		res, err := llm.CallVerdictWith(ctx, llm.CriterionVerdictSchema, llm.BinaryVerdicts, func(ctx context.Context, temperature *float64) (llm.ReviewResult, error) {
 			return provider.CheckCriterion(ctx, llm.CriterionCheckRequest{
 				QuestionText:   in.QuestionText,
 				ExpectedAnswer: in.ExpectedAnswer,
