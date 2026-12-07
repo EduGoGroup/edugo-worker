@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
@@ -13,6 +14,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/application/rescue"
 	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/messaging/lane"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/metrics"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/ratelimiter"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/shutdown"
@@ -37,6 +39,7 @@ func main() {
 		WithRabbitMQ().
 		WithAuthClient().
 		WithM2MClients().
+		WithLocalReadiness().
 		WithLLMProvider().
 		WithInfrastructure().
 		WithProcessors().
@@ -88,60 +91,16 @@ func main() {
 		resources.Logger.Info("⚠️  Rate limiter deshabilitado")
 	}
 
-	// 5. Crear consumer compartido con soporte DLQ
+	// 5. Configurar opciones DLQ comunes para los carriles
 	prefetchCount := cfg.Messaging.RabbitMQ.PrefetchCount
 	if prefetchCount == 0 {
 		prefetchCount = 5
 	}
 
 	dlqCfg := cfg.GetDLQConfigWithDefaults().ToShared()
-
-	// Los tres consumers pasan por bootstrap.WithFailureHooks: lo permanente va a la cola
-	// muerta sin reintentos, y cada reintento y cada envío dejan una línea de log.
-
-	consumerCfg := rabbit.ConsumerConfig{
-		Name:          "edugo-worker",
-		AutoAck:       false,
-		PrefetchCount: prefetchCount,
-		DLQ:           dlqCfg,
-	}
-
-	consumer, ok := rabbit.NewConsumer(resources.RabbitMQConn, bootstrap.WithFailureHooks(consumerCfg, resources.Logger)).(*rabbit.RabbitMQConsumer)
-	if !ok {
-		log.Fatal("failed to create RabbitMQ consumer: unexpected type")
-	}
-
-	// Consumer del carril de PREPARACIÓN (plan 042 F2a): instancia PROPIA porque el
-	// consumer compartido tiene guard `running` (una sola ConsumeWithDLQ por
-	// instancia) y porque su DLQ es propia (DLXRoutingKey = cola de prep + ".dlq").
-	// Comparte el mismo ProcessorRegistry (enruta por event_type).
-	prepDLQCfg := dlqCfg
-	prepDLQCfg.DLXRoutingKey = cfg.GetQueuesConfigWithDefaults().PrepDLQName()
-	prepConsumerCfg := rabbit.ConsumerConfig{
-		Name:          "edugo-worker-prep",
-		AutoAck:       false,
-		PrefetchCount: prefetchCount,
-		DLQ:           prepDLQCfg,
-	}
-	prepConsumer, ok := rabbit.NewConsumer(resources.RabbitMQConn, bootstrap.WithFailureHooks(prepConsumerCfg, resources.Logger)).(*rabbit.RabbitMQConsumer)
-	if !ok {
-		log.Fatal("failed to create RabbitMQ prep consumer: unexpected type")
-	}
-
-	// Consumer del carril MATERIAL→EVALUACIÓN (plan 043 F3c): instancia PROPIA por la
-	// misma razón que el de prep (guard `running` + DLQ propia). Comparte el mismo
-	// ProcessorRegistry (enruta por event_type).
-	materialDLQCfg := dlqCfg
-	materialDLQCfg.DLXRoutingKey = cfg.GetQueuesConfigWithDefaults().MaterialAssessmentDLQName()
-	materialConsumerCfg := rabbit.ConsumerConfig{
-		Name:          "edugo-worker-material",
-		AutoAck:       false,
-		PrefetchCount: prefetchCount,
-		DLQ:           materialDLQCfg,
-	}
-	materialConsumer, ok := rabbit.NewConsumer(resources.RabbitMQConn, bootstrap.WithFailureHooks(materialConsumerCfg, resources.Logger)).(*rabbit.RabbitMQConsumer)
-	if !ok {
-		log.Fatal("failed to create RabbitMQ material consumer: unexpected type")
+	resubscribeCfg, err := cfg.Messaging.RabbitMQ.Resubscribe.Settings()
+	if err != nil {
+		log.Fatal("❌ Configuración rabbitmq.resubscribe inválida:", err)
 	}
 
 	// 6. Crear handler con rate limiting integrado. El registry va envuelto en el aviso
@@ -179,23 +138,52 @@ func main() {
 		return nil
 	}
 
-	// 7. Iniciar consumo con soporte DLQ (un consumer por riel, mismo handler/registry)
+	// 7. Iniciar supervisores por carril (conexión + consumidor propio por carril; AR-MINT.4)
 	queuesCfg := cfg.GetQueuesConfigWithDefaults()
 	reviewQueue := queuesCfg.AttemptReviewRequested
 	prepQueue := queuesCfg.QuestionPrepRequested
 	materialQueue := queuesCfg.MaterialAssessmentRequested
-	consumerCtx, cancelConsumer := context.WithCancel(ctx)
-	if err := consumer.ConsumeWithDLQ(consumerCtx, reviewQueue, handler); err != nil {
-		resources.Logger.Error("Error iniciando consumer de revisión", "error", err.Error())
-		log.Fatal(err)
+
+	type laneSpec struct {
+		name         string
+		queue        string
+		consumerName string
+		dlxKey       string
 	}
-	if err := prepConsumer.ConsumeWithDLQ(consumerCtx, prepQueue, handler); err != nil {
-		resources.Logger.Error("Error iniciando consumer de preparación", "error", err.Error())
-		log.Fatal(err)
+	specs := []laneSpec{
+		{name: "review", queue: reviewQueue, consumerName: "edugo-worker", dlxKey: dlqCfg.DLXRoutingKey},
+		{name: "prep", queue: prepQueue, consumerName: "edugo-worker-prep", dlxKey: queuesCfg.PrepDLQName()},
+		{name: "material", queue: materialQueue, consumerName: "edugo-worker-material", dlxKey: queuesCfg.MaterialAssessmentDLQName()},
 	}
-	if err := materialConsumer.ConsumeWithDLQ(consumerCtx, materialQueue, handler); err != nil {
-		resources.Logger.Error("Error iniciando consumer de materiales", "error", err.Error())
-		log.Fatal(err)
+
+	supervisors := make([]*lane.Supervisor, 0, len(specs))
+	for _, s := range specs {
+		laneDLQ := dlqCfg
+		laneDLQ.DLXRoutingKey = s.dlxKey
+		consumerCfg := bootstrap.WithFailureHooks(rabbit.ConsumerConfig{
+			Name:          s.consumerName,
+			AutoAck:       false,
+			PrefetchCount: prefetchCount,
+			DLQ:           laneDLQ,
+		}, resources.Logger)
+		sup := lane.NewSupervisor(lane.SupervisorConfig{
+			Lane:          s.name,
+			Queue:         s.queue,
+			Handler:       handler,
+			Factory:       lane.NewRabbitFactory(cfg.Messaging.RabbitMQ.URL, consumerCfg),
+			InitialDelay:  resubscribeCfg.InitialDelay,
+			MaxDelay:      resubscribeCfg.MaxDelay,
+			Logger:        resources.Logger,
+			OnStateChange: metrics.SetLaneSubscribed,
+		})
+		if err := sup.Start(ctx); err != nil {
+			for _, started := range supervisors {
+				_ = started.Shutdown(ctx, false)
+			}
+			resources.Logger.Error("Error iniciando supervisor de carril", "lane", s.name, "error", err.Error())
+			log.Fatal(err)
+		}
+		supervisors = append(supervisors, sup)
 	}
 
 	resources.Logger.Info("Worker escuchando eventos",
@@ -207,13 +195,18 @@ func main() {
 		"max_retries", dlqCfg.MaxRetries)
 
 	// 7b. Planificador del rescate (HU-IA.6): cada ai_rescue.sweep_interval pide el
-	// barrido a learning. Con ai_rescue.enabled=false no arranca.
+	// barrido a learning. Con ai_rescue.enabled=false no arranca; con la puerta local
+	// cerrada omite el tic (AR-MINT.4, Decisión 1).
 	rescueSettings, err := cfg.AIRescue.Settings()
 	if err != nil {
 		log.Fatal("❌ Configuración ai_rescue inválida:", err)
 	}
 	sweeperCtx, cancelSweeper := context.WithCancel(ctx)
-	sweeperDone, sweeperStarted := rescue.NewSweeper(resources.LearningRescueClient, rescueSettings, resources.Logger).Start(sweeperCtx)
+	sweeperDone, sweeperStarted := rescue.NewSweeper(resources.LearningRescueClient, rescueSettings, resources.Logger).
+		WithSkip(func() bool {
+			return resources.LocalReadiness != nil && !resources.LocalReadiness.IsOpen()
+		}).
+		Start(sweeperCtx)
 
 	// 8. Configurar graceful shutdown
 	shutdownCfg := cfg.GetShutdownConfigWithDefaults()
@@ -222,28 +215,26 @@ func main() {
 	// 9. Registrar tareas de shutdown en orden inverso de inicialización
 	// Ultimo en inicializarse, primero en cerrarse (LIFO)
 
-	// 9.1 Detener consumers (dejar de aceptar nuevos mensajes en ambos rieles)
+	// 9.1 Detener supervisores de carriles (cierra conexión antes de cancelar contexto; Decisión 12)
 	gracefulShutdown.Register("consumer", func(shutdownCtx context.Context) error {
-		resources.Logger.Info("Deteniendo consumers de mensajes...")
-		cancelConsumer()
-		consumer.Stop()
-		prepConsumer.Stop()
-		materialConsumer.Stop()
-
-		if shutdownCfg.WaitForMessages {
-			resources.Logger.Info("Esperando que terminen los mensajes en proceso...")
-			if err := consumer.Wait(); err != nil {
-				resources.Logger.Warn("Consumer de revisión detenido con error", "error", err.Error())
-			}
-			if err := prepConsumer.Wait(); err != nil {
-				resources.Logger.Warn("Consumer de preparación detenido con error", "error", err.Error())
-			}
-			if err := materialConsumer.Wait(); err != nil {
-				resources.Logger.Warn("Consumer de materiales detenido con error", "error", err.Error())
-			}
-			resources.Logger.Info("Todos los mensajes fueron procesados")
+		resources.Logger.Info("Deteniendo supervisores de carriles...")
+		var wg sync.WaitGroup
+		errs := make(chan error, len(supervisors))
+		for _, sup := range supervisors {
+			wg.Add(1)
+			go func(s *lane.Supervisor) {
+				defer wg.Done()
+				if err := s.Shutdown(shutdownCtx, shutdownCfg.WaitForMessages); err != nil {
+					resources.Logger.Warn("Supervisor detenido con error", "error", err.Error())
+					errs <- err
+				}
+			}(sup)
 		}
-
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			return err
+		}
 		return nil
 	})
 

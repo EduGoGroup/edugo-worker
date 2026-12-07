@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,5 +146,92 @@ func TestSweeper_TicksAndStops(t *testing.T) {
 	}
 	if built || len(off.reqs) != 0 {
 		t.Fatalf("apagado no crea reloj ni barre: reloj=%v barridos=%d", built, len(off.reqs))
+	}
+}
+
+type recordingLogger struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (l *recordingLogger) record(msg string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.msgs = append(l.msgs, msg)
+}
+
+func (l *recordingLogger) count(msg string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, m := range l.msgs {
+		if m == msg {
+			n++
+		}
+	}
+	return n
+}
+
+func (l *recordingLogger) Debug(string, ...interface{})       {}
+func (l *recordingLogger) Info(msg string, _ ...interface{})  { l.record(msg) }
+func (l *recordingLogger) Warn(msg string, _ ...interface{})  { l.record(msg) }
+func (l *recordingLogger) Error(msg string, _ ...interface{}) { l.record(msg) }
+func (l *recordingLogger) Fatal(msg string, _ ...interface{}) { l.record(msg) }
+func (l *recordingLogger) Sync() error                        { return nil }
+func (l *recordingLogger) With(...interface{}) logger.Logger  { return l }
+
+// TestSweeper_SkipsWhilePaused verifica que mientras la puerta está cerrada el tic no llama
+// al barrido y deja su línea de aviso; al reabrir la puerta, el siguiente tic barre normal.
+func TestSweeper_SkipsWhilePaused(t *testing.T) {
+	ticker := &fakeTicker{ch: make(chan time.Time)}
+	sweeps := &fakeSweeps{calls: make(chan struct{}, 4)}
+	log := &recordingLogger{}
+	var paused atomic.Bool
+	paused.Store(true)
+	skippedCh := make(chan struct{}, 4)
+
+	s := NewSweeper(sweeps, testSettings(true), log).
+		WithTicker(func(time.Duration) Ticker { return ticker }).
+		WithSkip(func() bool {
+			if paused.Load() {
+				skippedCh <- struct{}{}
+				return true
+			}
+			return false
+		})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, started := s.Start(ctx)
+	if !started {
+		t.Fatal("con enabled=true debe arrancar")
+	}
+
+	// Dos tics con inferencia local pausada: no deben llamar a Sweep.
+	for i := 0; i < 2; i++ {
+		ticker.ch <- time.Now()
+		waitCall(t, skippedCh)
+	}
+
+	// Al reanudar, el siguiente tic sí ejecuta Sweep.
+	paused.Store(false)
+	ticker.ch <- time.Now()
+	waitCall(t, sweeps.calls)
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("el contexto cancelado debe parar el planificador")
+	}
+
+	sweeps.mu.Lock()
+	gotReqs := len(sweeps.reqs)
+	sweeps.mu.Unlock()
+	if gotReqs != 1 {
+		t.Fatalf("esperaba 1 barrido al reanudar (2 omitidos en pausa), hubo %d", gotReqs)
+	}
+	if skipped := log.count(SweepSkippedLogMessage); skipped != 2 {
+		t.Fatalf("esperaba 2 logs de barrido omitido, hubo %d", skipped)
 	}
 }

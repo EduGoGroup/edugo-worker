@@ -289,3 +289,40 @@ var InferenceWaitSeconds = promauto.NewHistogramVec(
 func RecordInferenceWait(limiter string, waitSeconds float64) {
 	InferenceWaitSeconds.WithLabelValues(limiter).Observe(waitSeconds)
 }
+
+// LocalInferencePaused indicates whether local Ollama inference is currently paused
+// because the readiness gate is closed (1=paused, 0=open) (AR-MINT.4).
+var LocalInferencePaused = promauto.NewGauge(
+	prometheus.GaugeOpts{
+		Name: "worker_local_inference_paused",
+		Help: "Whether local Ollama inference is currently paused (1=paused, 0=open)",
+	},
+)
+
+// LaneSubscribed indicates whether a worker lane is currently subscribed to RabbitMQ
+// (1=subscribed, 0=disconnected) (AR-MINT.4).
+var LaneSubscribed = promauto.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "worker_lane_subscribed",
+		Help: "Whether a worker lane is currently subscribed to RabbitMQ (1=subscribed, 0=disconnected)",
+	},
+	[]string{"lane"},
+)
+
+// SetLocalInferencePaused updates the local inference paused gauge.
+func SetLocalInferencePaused(paused bool) {
+	if paused {
+		LocalInferencePaused.Set(1)
+		return
+	}
+	LocalInferencePaused.Set(0)
+}
+
+// SetLaneSubscribed updates the subscription status gauge for the given lane.
+func SetLaneSubscribed(lane string, subscribed bool) {
+	if subscribed {
+		LaneSubscribed.WithLabelValues(lane).Set(1)
+		return
+	}
+	LaneSubscribed.WithLabelValues(lane).Set(0)
+}

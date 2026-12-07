@@ -31,11 +31,12 @@ type MessagingConfig struct {
 }
 
 type RabbitMQConfig struct {
-	URL           string         `mapstructure:"url"`
-	Queues        QueuesConfig   `mapstructure:"queues"`
-	Exchanges     ExchangeConfig `mapstructure:"exchanges"`
-	PrefetchCount int            `mapstructure:"prefetch_count"`
-	DLQ           DLQConfig      `mapstructure:"dlq"`
+	URL           string            `mapstructure:"url"`
+	Queues        QueuesConfig      `mapstructure:"queues"`
+	Exchanges     ExchangeConfig    `mapstructure:"exchanges"`
+	PrefetchCount int               `mapstructure:"prefetch_count"`
+	DLQ           DLQConfig         `mapstructure:"dlq"`
+	Resubscribe   ResubscribeConfig `mapstructure:"resubscribe"`
 }
 
 // DLQConfig configura el Dead Letter Queue del worker
@@ -293,6 +294,8 @@ type LLMLocalConfig struct {
 	// Warmup loads the generation model at startup, in the background (AR-MINT.3).
 	// Env: LLM_LOCAL_WARMUP.
 	Warmup bool `mapstructure:"warmup"`
+	// Health configures the readiness probe that pauses local turns while Ollama is down (AR-MINT.4).
+	Health LocalHealthConfig `mapstructure:"health"`
 }
 
 // LLMAPIConfig configura el provider por API (Claude/Gemini). Env:
@@ -315,6 +318,12 @@ func (c *Config) Validate() error {
 	}
 	// NLP.APIKey es opcional - si no está, usamos SmartFallback
 	if err := c.LLM.validateInferenceCaps(); err != nil {
+		return err
+	}
+	if _, err := c.LLM.Local.Health.Settings(); err != nil {
+		return err
+	}
+	if _, err := c.Messaging.RabbitMQ.Resubscribe.Settings(); err != nil {
 		return err
 	}
 	_, err := c.AIRescue.Settings()

@@ -1,6 +1,6 @@
 # scripts/e2e — los guiones de inyección de punta a punta
 
-Dos guiones en Python 3 (solo biblioteca estándar) que inyectan casos reales contra **el entorno local**
+Guiones en Python 3 (solo biblioteca estándar) que inyectan casos reales contra **el entorno local**
 y dejan un JSON por caso. Nacieron en la corrida del 2026-11-24 (ecosistema,
 `documentacion/analisis/inferencia-e2e/`, que queda congelada como evidencia) y viven aquí desde la AR-IA.2.
 
@@ -9,6 +9,7 @@ y dejan un JSON por caso. Nacieron en la corrida del 2026-11-24 (ecosistema,
 | `revision/run.py` | P1 a P3 y P3n (preparación), R1 a R13, R7n, R12n y R12b (revisión) |
 | `material/run.py` | M1 a M5 (material → evaluación) |
 | `concurrency/run.py` | C1 (el tope de inferencias: tres revisiones y dos PDF cortos a la vez) |
+| `pause/run.py` | PZ1 y PZ2 (puerta ante Ollama caído y reanudación), PZ3 (re-suscripción tras cierre de conexión) |
 
 `e2e_env.py` es lo único que comparten: la guarda, las rutas de lo que vive fuera del repo, `--out-dir` y
 la regla del código de salida. Los ayudantes de HTTP, SQL y RabbitMQ siguen duplicados entre los dos
@@ -65,6 +66,32 @@ recibe los cinco mensajes de golpe. Reusa los ayudantes de `revision/` y de `mat
 - `--timeout-min` cambia el tope de la ventana (40 minutos por defecto). `--list` no necesita entorno.
 - Deja sembrado: tres evaluaciones con su intento, dos materiales y sus jobs.
 
+## Los casos de pausa y re-suscripción (PZ1 a PZ3)
+
+```bash
+python3 scripts/e2e/pause/run.py --list
+EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/pause/run.py --no-model --out-dir <carpeta>
+EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/pause/run.py --cases PZ1,PZ2 --out-dir <carpeta>
+```
+
+- **`PZ1` y `PZ2` siempre corren juntos** (`--cases PZ1,PZ2`; pasar `PZ1` o `PZ2` solo falla con `rc=2`).
+  El guion levanta un proxy HTTP en loopback (`LoopbackProxy`) delante del Ollama de trabajo
+  (`EDUGO_PAUSE_UPSTREAM`, por defecto `EDUGO_OLLAMA_URL`) y reinicia el worker con `LLM_LOCAL_BASE_URL` y
+  `LLM_EMBED_BASE_URL` apuntando al proxy; al terminar, devuelve el worker a su configuración anterior.
+  - `PZ1` (`sin modelo` en sus afirmaciones): siembra dos intentos en escuela `local` con preparación fijada
+    (`prep_mode="offline"`) y sube `ciclo_del_agua.pdf`, cierra el proxy antes de arrancar el worker, espera
+    `inferencia local pausada: Ollama no responde`, entrega los dos intentos y pide el PDF, espera 90 s y
+    afirma cero líneas `Mensaje fallido: se reintenta`, cero `Mensaje enviado a la cola muerta` y las tres
+    colas muertas iguales que antes (anotando `unacked`).
+  - `PZ2` (`modelo`, se pregunta antes de correr): abre el proxy, espera `inferencia local reanudada: Ollama responde`
+    y que terminen los dos intentos y el job del PDF (`--timeout-min`, 20 min por defecto), afirma las tres
+    colas muertas iguales y anota `time_to_resume_s` y los estados finales.
+- **`PZ3`** (`sin modelo`, corre con `--no-model` o `--cases PZ3`): localiza en `/api/consumers` la conexión
+  de RabbitMQ que sirve a `edugo-worker-material`, la cierra con `DELETE /api/connections/<nombre>`, espera en
+  el log `suscripción de carril perdida; se volverá a suscribir` y `suscripción de carril restablecida` en
+  menos de 60 s, afirma 1 consumidor nuevo en `edugo.material.assessment.requested` y las tres colas muertas
+  iguales que antes.
+
 ## Qué necesita levantado
 
 `make -C EduBack up-local` (Postgres `:5433`, RabbitMQ, las API y el worker), `edugo-minio` arriba para los
@@ -96,7 +123,7 @@ Falla cerrado: lo que no se pudo leer cuenta como problema.
 
 ## La marca y el código de salida
 
-Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13 y M3.
+Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
 Solo esos pueden ser un gate (ADR 0048 del ecosistema: la salida de un modelo se mide, no se prueba).
 
 | `rc` | Qué significa |
@@ -140,5 +167,5 @@ python3 -m unittest discover -s scripts/e2e/tests -v
 ```
 
 ```bash
-python3 -m py_compile scripts/e2e/e2e_env.py scripts/e2e/revision/*.py scripts/e2e/material/run.py scripts/e2e/tests/*.py
+python3 -m py_compile scripts/e2e/e2e_env.py scripts/e2e/revision/*.py scripts/e2e/material/run.py scripts/e2e/concurrency/run.py scripts/e2e/pause/run.py scripts/e2e/tests/*.py
 ```

@@ -186,3 +186,32 @@ func TestEmbed_ReportsTimings(t *testing.T) {
 		t.Errorf("an embedding carries no text nor done_reason: %+v", c)
 	}
 }
+
+func TestEmbed_TransportErrorKicks(t *testing.T) {
+	srv := httptest.NewServer(http.NewServeMux())
+	url := srv.URL
+	srv.Close()
+
+	kicker := &spyKicker{}
+	p := NewEmbedder(EmbedConfig{BaseURL: url, Model: "test-embed", Readiness: kicker})
+	if _, err := p.Embed(context.Background(), []string{"hola"}); err == nil {
+		t.Fatal("se esperaba error contra puerto cerrado")
+	}
+	if got := kicker.kicks.Load(); got != 1 {
+		t.Fatalf("se esperaba 1 Kick por error de transporte en embed, hubo %d", got)
+	}
+
+	// Un estado HTTP 500 no dispara Kick.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer errSrv.Close()
+
+	pErr := NewEmbedder(EmbedConfig{BaseURL: errSrv.URL, Model: "test-embed", Readiness: kicker})
+	if _, err := pErr.Embed(context.Background(), []string{"hola"}); err == nil {
+		t.Fatal("se esperaba error por status 500")
+	}
+	if got := kicker.kicks.Load(); got != 1 {
+		t.Fatalf("un error HTTP 500 en embed no debe disparar Kick, hubo %d", got)
+	}
+}

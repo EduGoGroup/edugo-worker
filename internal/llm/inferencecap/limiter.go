@@ -20,6 +20,11 @@ type Wait struct {
 	Message bool
 }
 
+// Gate blocks local callers while the local backend is unavailable (AR-MINT.4).
+type Gate interface {
+	Wait(ctx context.Context) error
+}
+
 // Observer receives every granted turn. It must not block.
 type Observer func(Wait)
 
@@ -35,6 +40,7 @@ type Limiter struct {
 	queue    []*waiter
 	// onQueue, when set, is told the queue length every time it changes.
 	onQueue func(waiting int)
+	gate    Gate
 }
 
 type waiter struct {
@@ -60,6 +66,18 @@ func (l *Limiter) OnQueueChange(fn func(waiting int)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.onQueue = fn
+}
+
+// WithGate attaches a readiness gate checked before entering the limiter queue (AR-MINT.4).
+// A nil receiver returns nil; a nil gate leaves the limiter unchanged.
+func (l *Limiter) WithGate(g Gate) *Limiter {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.gate = g
+	return l
 }
 
 // queueChanged reports the queue length to the hook. Callers hold l.mu.
@@ -113,6 +131,14 @@ func (l *Limiter) Hold(ctx context.Context) (context.Context, func(), error) {
 func (l *Limiter) acquire(ctx context.Context, message bool) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("waiting for %s inference turn: %w", l.name, err)
+	}
+	l.mu.Lock()
+	gate := l.gate
+	l.mu.Unlock()
+	if gate != nil {
+		if err := gate.Wait(ctx); err != nil {
+			return nil, fmt.Errorf("waiting for %s local readiness gate: %w", l.name, err)
+		}
 	}
 	start := time.Now()
 

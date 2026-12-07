@@ -25,6 +25,7 @@ import (
 	llmapi "github.com/EduGoGroup/edugo-worker/internal/llm/api"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -42,6 +43,7 @@ type Resources struct {
 	LearningRescueClient   *m2m.LearningRescueClient
 	LLMProvider            llm.LLMProvider
 	Embedder               llm.Embedder
+	LocalReadiness         *readiness.Gate
 	LifecycleManager       *lifecycle.Manager
 	ProcessorRegistry      *processor.Registry
 	MetricsServer          *httpInfra.MetricsServer
@@ -75,6 +77,9 @@ type ResourceBuilder struct {
 	llmProviders           map[string]llm.LLMProvider
 	embedder               llm.Embedder
 	inferenceTurns         map[string]*inferencecap.Limiter
+	localReadiness         *readiness.Gate
+	localReopen            *localReopenState
+	localGateCtx           context.Context
 	processorRegistry      *processor.Registry
 	metricsServer          *httpInfra.MetricsServer
 	healthChecker          *health.Checker
@@ -375,6 +380,11 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	// antes de abrir la petición; la revisión lo toma por mensaje.
 	localCap, apiCap := llmCfg.InferenceCaps()
 	localTurns := inferencecap.New("local", localCap, b.observeInferenceWait)
+	var localReadinessKicker ollama.ReadinessKicker
+	if b.localReadiness != nil {
+		localTurns.WithGate(b.localReadiness)
+		localReadinessKicker = b.localReadiness
+	}
 	apiTurns := inferencecap.New("api", apiCap, b.observeInferenceWait)
 	b.inferenceTurns = map[string]*inferencecap.Limiter{"local": localTurns, "api": apiTurns}
 
@@ -386,6 +396,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Timeout:     llmCfg.Local.Timeout,
 		Temperature: llmCfg.Local.Temperature,
 		Limiter:     localTurns,
+		Readiness:   localReadinessKicker,
 		OnCall:      observeModelCall(b.logger),
 		KeepAlive:   llmCfg.Local.EffectiveKeepAlive(),
 	})
@@ -412,6 +423,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Model:     llmCfg.Embed.Model,
 		Timeout:   llmCfg.Embed.Timeout,
 		Limiter:   localTurns,
+		Readiness: localReadinessKicker,
 		OnCall:    observeModelCall(b.logger),
 		KeepAlive: llmCfg.Local.EffectiveKeepAlive(),
 	})
@@ -431,6 +443,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	)
 	if llmCfg.Local.Warmup {
 		b.startLocalWarmup(localProvider)
+		b.registerLocalReopenWarmup(localProvider)
 	}
 	return b
 }
@@ -820,6 +833,7 @@ func (b *ResourceBuilder) Build() (*Resources, func() error, error) {
 		LearningRescueClient:   b.learningRescueClient,
 		LLMProvider:            b.llmProvider,
 		Embedder:               b.embedder,
+		LocalReadiness:         b.localReadiness,
 		LifecycleManager:       b.lifecycleManager,
 		ProcessorRegistry:      b.processorRegistry,
 		MetricsServer:          b.metricsServer,

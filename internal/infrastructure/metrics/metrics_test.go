@@ -279,3 +279,30 @@ func TestInferenceWait_Observed(t *testing.T) {
 	assert.Equal(t, uint64(0), getHistogramCount(t, InferenceWaitSeconds, prometheus.Labels{"limiter": "other_limiter"}),
 		"la muestra no cae en otro limitador")
 }
+
+func TestLocalPaused_Gauge(t *testing.T) {
+	readScalar := func() float64 {
+		metric := &dto.Metric{}
+		require.NoError(t, LocalInferencePaused.Write(metric))
+		return metric.Gauge.GetValue()
+	}
+
+	SetLocalInferencePaused(true)
+	assert.Equal(t, 1.0, readScalar(), "pausado debe fijar el gauge en 1")
+
+	SetLocalInferencePaused(false)
+	assert.Equal(t, 0.0, readScalar(), "reanudado debe fijar el gauge en 0")
+}
+
+func TestLaneSubscribed_Gauge(t *testing.T) {
+	SetLaneSubscribed("material", true)
+	SetLaneSubscribed("review", true)
+
+	assert.Equal(t, 1.0, getGaugeValue(t, LaneSubscribed, prometheus.Labels{"lane": "material"}))
+	assert.Equal(t, 1.0, getGaugeValue(t, LaneSubscribed, prometheus.Labels{"lane": "review"}))
+
+	SetLaneSubscribed("material", false)
+	assert.Equal(t, 0.0, getGaugeValue(t, LaneSubscribed, prometheus.Labels{"lane": "material"}))
+	assert.Equal(t, 1.0, getGaugeValue(t, LaneSubscribed, prometheus.Labels{"lane": "review"}),
+		"desuscribir un carril no debe afectar a otro")
+}

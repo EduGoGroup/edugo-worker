@@ -35,6 +35,12 @@ const repeatLimitBody = "token repeat limit reached"
 // retry temperature it makes the draw repeatable from one run to the next (HU-IA.9).
 const materialRetrySeed = 7919
 
+// ReadinessKicker adelanta la sonda de disponibilidad local cuando una petición falla por
+// transporte sin cancelación del contexto (AR-MINT.4).
+type ReadinessKicker interface {
+	Kick()
+}
+
 // Config configura el provider Ollama. Se inyecta desde bootstrap/config; el
 // provider NUNCA lee env directo (D-039.3).
 type Config struct {
@@ -64,6 +70,8 @@ type Config struct {
 	// server's OLLAMA_KEEP_ALIVE; negative is "forever". Zero sends nothing: the
 	// server decides, and the body is the one of before AR-MINT.3.
 	KeepAlive time.Duration
+	// Readiness recibe un Kick() ante fallos de transporte sin cancelación del contexto.
+	Readiness ReadinessKicker
 }
 
 // Provider es la implementación Ollama de llm.LLMProvider.
@@ -75,6 +83,7 @@ type Provider struct {
 	limiter     *inferencecap.Limiter
 	onCall      llm.ModelCallObserver
 	keepAlive   time.Duration
+	readiness   ReadinessKicker
 }
 
 // New construye el provider Ollama a partir de su config.
@@ -91,6 +100,7 @@ func New(cfg Config) *Provider {
 		limiter:     cfg.Limiter,
 		onCall:      cfg.OnCall,
 		keepAlive:   cfg.KeepAlive,
+		readiness:   cfg.Readiness,
 	}
 }
 
@@ -393,6 +403,7 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		trace.failed(0, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return generation{}, fmt.Errorf("ollama request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -400,6 +411,7 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		trace.failed(resp.StatusCode, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return generation{}, fmt.Errorf("reading ollama response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -424,4 +436,11 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 		return generation{}, fmt.Errorf("%w: salida cortada por longitud sin tope explícito (eval_count=%d)", ErrOutputCapped, gr.EvalCount)
 	}
 	return generation{text: gr.Response}, nil
+}
+
+// kickReadiness adelanta la sonda local solo si el fallo ocurrió sin cancelación de ctx.
+func kickReadiness(k ReadinessKicker, ctx context.Context) {
+	if k != nil && ctx.Err() == nil {
+		k.Kick()
+	}
 }
