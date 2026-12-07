@@ -151,3 +151,78 @@ func TestDecodeVerdictOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestCriterionVerdictSchema_JSON_VerdictFirst(t *testing.T) {
+	const want = `{"type":"object","properties":{"verdict":{"type":"string","enum":["correct","incorrect"]},"score":{"type":"number"},"feedback":{"type":"string"}},"required":["verdict","score","feedback"]}`
+	if got := string(CriterionVerdictSchema.JSON()); got != want {
+		t.Fatalf("CriterionVerdictSchema.JSON() distinto:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestSchemas_JSON_BytesUnchanged(t *testing.T) {
+	cases := []struct {
+		name string
+		got  json.RawMessage
+		want string
+	}{
+		{
+			name: "VerdictSchema binario",
+			got:  VerdictSchema(BinaryVerdicts).JSON(),
+			want: `{"type":"object","properties":{"feedback":{"type":"string"},"score":{"type":"number"},"verdict":{"type":"string","enum":["correct","incorrect"]}},"required":["verdict","score","feedback"]}`,
+		},
+		{
+			name: "VerdictSchema tres veredictos",
+			got:  VerdictSchema(ReviewVerdicts(QuestionTypeOpenEnded)).JSON(),
+			want: `{"type":"object","properties":{"feedback":{"type":"string"},"score":{"type":"number"},"verdict":{"type":"string","enum":["correct","partial","incorrect"]}},"required":["verdict","score","feedback"]}`,
+		},
+		{
+			name: "IdeasSchema",
+			got:  IdeasSchema.JSON(),
+			want: `{"type":"object","properties":{"ideas":{"type":"array","items":{"type":"string"}}},"required":["ideas"]}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if string(tc.got) != tc.want {
+				t.Fatalf("bytes distintos:\n got: %s\nwant: %s", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCriterionVerdictSchema_Validate(t *testing.T) {
+	ref := VerdictSchema(BinaryVerdicts)
+	cases := []struct {
+		name string
+		raw  string
+		ok   bool
+	}{
+		{"válida", `{"verdict":"correct","score":1,"feedback":"bien"}`, true},
+		{"veredicto en mayúsculas", `{"verdict":"INCORRECT","score":0,"feedback":"no"}`, true},
+		{"score fuera de rango: no se rechaza", `{"verdict":"correct","score":5000000000000000,"feedback":"x"}`, true},
+		{"clave de más: no se rechaza", `{"verdict":"correct","score":1,"feedback":"x","extra":1}`, true},
+		{"falta score", `{"verdict":"correct","feedback":"x"}`, false},
+		{"falta veredicto", `{"score":1,"feedback":"x"}`, false},
+		{"objeto vacío", `{}`, false},
+		{"veredicto fuera de la lista", `{"verdict":"partial","score":0.5,"feedback":"x"}`, false},
+		{"veredicto inventado", `{"verdict":"maybe","score":0.5,"feedback":"x"}`, false},
+		{"score como cadena", `{"verdict":"correct","score":"1.0","feedback":"x"}`, false},
+		{"feedback como número", `{"verdict":"correct","score":1,"feedback":3}`, false},
+		{"no es objeto", `["correct"]`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := CriterionVerdictSchema.Validate(json.RawMessage(c.raw))
+			refErr := ref.Validate(json.RawMessage(c.raw))
+			if (err == nil) != (refErr == nil) {
+				t.Fatalf("CriterionVerdictSchema difiere de VerdictSchema: crit=%v ref=%v", err, refErr)
+			}
+			if c.ok && err != nil {
+				t.Fatalf("se esperaba válida, salió %v", err)
+			}
+			if !c.ok && !errors.Is(err, ErrInvalidOutput) {
+				t.Fatalf("se esperaba ErrInvalidOutput, salió %v", err)
+			}
+		})
+	}
+}

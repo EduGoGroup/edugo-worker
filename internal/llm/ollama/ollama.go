@@ -200,9 +200,10 @@ func (p *Provider) JudgePairEquivalence(ctx context.Context, req llm.PairEquival
 }
 
 // CheckCriterion pide el cumplimiento binario de un criterio (plan 042 F4b), con el
-// esquema binario en format. Mismo camino que ReviewAnswer.
+// esquema del criterio en format (verdict primero, HU-MINT.2). Mismo camino que
+// ReviewAnswer.
 func (p *Provider) CheckCriterion(ctx context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
-	schema := llm.VerdictSchema(llm.BinaryVerdicts).JSON()
+	schema := llm.CriterionVerdictSchema.JSON()
 	out, err := p.generateFormat(ctx, llm.CallCheckCriterion, llm.BuildCriterionCheckPrompt(req), p.temperatureFor(req.Temperature), schema)
 	if err != nil {
 		return llm.ReviewResult{}, err

@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,15 +31,48 @@ var ErrInvalidOutput = fmt.Errorf("%w: salida fuera de esquema", ErrLLMQuality)
 // sigue con la temperatura del proveedor (0 en producción, R-048).
 const InvalidOutputRetryTemperature = 0.3
 
+// schemaProp y schemaProps conservan el orden de declaración de las propiedades al
+// serializar el JSON Schema (encoding/json ordena los mapas alfabéticamente).
+type schemaProp struct {
+	Name string
+	Node *schemaNode
+}
+
+type schemaProps []schemaProp
+
+// MarshalJSON serializa las propiedades como un objeto JSON en el orden exacto del slice.
+func (p schemaProps) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, prop := range p {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		k, err := json.Marshal(prop.Name)
+		if err != nil {
+			return nil, err
+		}
+		v, err := json.Marshal(prop.Node)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(k)
+		buf.WriteByte(':')
+		buf.Write(v)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
 // schemaNode es el subconjunto de JSON Schema que usan las llamadas del worker: objeto
 // con propiedades obligatorias, cadena (con o sin lista cerrada), número y lista de
 // cadenas. Se serializa tal cual para el modelo local y se valida en Go.
 type schemaNode struct {
-	Type       string                 `json:"type"`
-	Properties map[string]*schemaNode `json:"properties,omitempty"`
-	Required   []string               `json:"required,omitempty"`
-	Enum       []string               `json:"enum,omitempty"`
-	Items      *schemaNode            `json:"items,omitempty"`
+	Type       string      `json:"type"`
+	Properties schemaProps `json:"properties,omitempty"`
+	Required   []string    `json:"required,omitempty"`
+	Enum       []string    `json:"enum,omitempty"`
+	Items      *schemaNode `json:"items,omitempty"`
 }
 
 // OutputSchema es el esquema de la salida de una llamada.
@@ -80,9 +114,9 @@ func validateNode(n *schemaNode, v any, path string) error {
 				return fmt.Errorf("%w: falta %q", ErrInvalidOutput, key)
 			}
 		}
-		for key, child := range n.Properties {
-			if val, ok := obj[key]; ok {
-				if err := validateNode(child, val, key); err != nil {
+		for _, prop := range n.Properties {
+			if val, ok := obj[prop.Name]; ok {
+				if err := validateNode(prop.Node, val, prop.Name); err != nil {
 					return err
 				}
 			}
@@ -137,28 +171,47 @@ func ReviewVerdicts(questionType string) []Verdict {
 	return []Verdict{VerdictCorrect, VerdictPartial, VerdictIncorrect}
 }
 
-// VerdictSchema es el esquema {verdict, score, feedback} con la lista de veredictos
-// dada.
-func VerdictSchema(allowed []Verdict) OutputSchema {
+func verdictStrings(allowed []Verdict) []string {
 	enum := make([]string, len(allowed))
 	for i, v := range allowed {
 		enum[i] = string(v)
 	}
+	return enum
+}
+
+// VerdictSchema es el esquema {verdict, score, feedback} con la lista de veredictos
+// dada. Mantiene el orden de propiedades histórico (feedback, score, verdict) para no
+// alterar las peticiones del juicio global ni del par (HU-MINT.2).
+func VerdictSchema(allowed []Verdict) OutputSchema {
+	enum := verdictStrings(allowed)
 	return OutputSchema{root: schemaNode{
 		Type: "object",
-		Properties: map[string]*schemaNode{
-			"verdict":  {Type: "string", Enum: enum},
-			"score":    {Type: "number"},
-			"feedback": {Type: "string"},
+		Properties: schemaProps{
+			{Name: "feedback", Node: &schemaNode{Type: "string"}},
+			{Name: "score", Node: &schemaNode{Type: "number"}},
+			{Name: "verdict", Node: &schemaNode{Type: "string", Enum: enum}},
 		},
 		Required: []string{"verdict", "score", "feedback"},
 	}}
 }
 
+// CriterionVerdictSchema es el esquema binario del criterio con verdict delante de score
+// y feedback, para que el modelo local decida el veredicto antes de escribir el
+// comentario (HU-MINT.2).
+var CriterionVerdictSchema = OutputSchema{root: schemaNode{
+	Type: "object",
+	Properties: schemaProps{
+		{Name: "verdict", Node: &schemaNode{Type: "string", Enum: verdictStrings(BinaryVerdicts)}},
+		{Name: "score", Node: &schemaNode{Type: "number"}},
+		{Name: "feedback", Node: &schemaNode{Type: "string"}},
+	},
+	Required: []string{"verdict", "score", "feedback"},
+}}
+
 // IdeasSchema es el esquema de la extracción de ideas: {"ideas": ["…"]}.
 var IdeasSchema = OutputSchema{root: schemaNode{
 	Type:       "object",
-	Properties: map[string]*schemaNode{"ideas": {Type: "array", Items: &schemaNode{Type: "string"}}},
+	Properties: schemaProps{{Name: "ideas", Node: &schemaNode{Type: "array", Items: &schemaNode{Type: "string"}}}},
 	Required:   []string{"ideas"},
 }}
 
