@@ -195,17 +195,14 @@ func VerdictSchema(allowed []Verdict) OutputSchema {
 	}}
 }
 
-// CriterionVerdictSchema es el esquema binario del criterio con verdict delante de score
-// y feedback, para que el modelo local decida el veredicto antes de escribir el
-// comentario (HU-MINT.2).
+// CriterionVerdictSchema es el esquema binario del criterio con la sola propiedad
+// verdict (HU-MINT.3): el comentario y el número no los lee nadie en ese carril.
 var CriterionVerdictSchema = OutputSchema{root: schemaNode{
 	Type: "object",
 	Properties: schemaProps{
 		{Name: "verdict", Node: &schemaNode{Type: "string", Enum: verdictStrings(BinaryVerdicts)}},
-		{Name: "score", Node: &schemaNode{Type: "number"}},
-		{Name: "feedback", Node: &schemaNode{Type: "string"}},
 	},
-	Required: []string{"verdict", "score", "feedback"},
+	Required: []string{"verdict"},
 }}
 
 // IdeasSchema es el esquema de la extracción de ideas: {"ideas": ["…"]}.
@@ -234,11 +231,15 @@ func DecodeVerdictOutput(out, what string) (ReviewResult, error) {
 }
 
 // ValidateVerdictOutput revalida en Go el resultado de una llamada de veredicto: con
-// el crudo (Raw), contra el esquema entero; sin él (un doble de prueba), solo el
-// veredicto. Devuelve el resultado con el veredicto en minúsculas.
+// el crudo (Raw), contra el esquema estándar {verdict,score,feedback}; sin él (un doble
+// de prueba), solo el veredicto. Devuelve el resultado con el veredicto en minúsculas.
 func ValidateVerdictOutput(res ReviewResult, allowed []Verdict) (ReviewResult, error) {
+	return validateVerdictWith(res, VerdictSchema(allowed), allowed)
+}
+
+func validateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
 	if len(res.Raw) > 0 {
-		if err := VerdictSchema(allowed).Validate(res.Raw); err != nil {
+		if err := schema.Validate(res.Raw); err != nil {
 			return res, err
 		}
 	}
@@ -252,29 +253,35 @@ func ValidateVerdictOutput(res ReviewResult, allowed []Verdict) (ReviewResult, e
 	return res, fmt.Errorf("%w: veredicto %q no está en %v", ErrInvalidOutput, res.Verdict, allowed)
 }
 
-// CallVerdict hace una llamada de veredicto y la revalida. Si la salida es inválida
-// (no parsea o no cumple el esquema), la repite UNA vez con
+// CallVerdictWith hace una llamada de veredicto y la revalida contra schema. Si la
+// salida es inválida (no parsea o no cumple el esquema), la repite UNA vez con
 // InvalidOutputRetryTemperature; si sigue inválida, devuelve un error que envuelve
 // ErrInvalidOutput, junto con el último resultado crudo. Un error de transporte (que
 // no envuelve ErrLLMQuality) se devuelve tal cual, sin reintento. call recibe la
 // temperatura de la llamada: nil en la primera (la del proveedor).
-func CallVerdict(ctx context.Context, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
-	res, err := callAndValidate(ctx, allowed, call, nil)
+func CallVerdictWith(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
+	res, err := callAndValidate(ctx, schema, allowed, call, nil)
 	if err == nil || !errors.Is(err, ErrLLMQuality) {
 		return res, err
 	}
 	retryTemp := InvalidOutputRetryTemperature
-	res, retryErr := callAndValidate(ctx, allowed, call, &retryTemp)
+	res, retryErr := callAndValidate(ctx, schema, allowed, call, &retryTemp)
 	if retryErr == nil || !errors.Is(retryErr, ErrLLMQuality) {
 		return res, retryErr
 	}
 	return res, fmt.Errorf("%w: tras un reintento: %v (primera: %v)", ErrInvalidOutput, retryErr, err)
 }
 
-func callAndValidate(ctx context.Context, allowed []Verdict, call func(context.Context, *float64) (ReviewResult, error), temperature *float64) (ReviewResult, error) {
+// CallVerdict envuelve CallVerdictWith con el esquema estándar VerdictSchema(allowed)
+// para el juicio global y el par.
+func CallVerdict(ctx context.Context, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
+	return CallVerdictWith(ctx, VerdictSchema(allowed), allowed, call)
+}
+
+func callAndValidate(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(context.Context, *float64) (ReviewResult, error), temperature *float64) (ReviewResult, error) {
 	res, err := call(ctx, temperature)
 	if err != nil {
 		return res, err
 	}
-	return ValidateVerdictOutput(res, allowed)
+	return validateVerdictWith(res, schema, allowed)
 }

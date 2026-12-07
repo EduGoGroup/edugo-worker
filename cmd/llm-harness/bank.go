@@ -99,6 +99,7 @@ type bankCaseRun struct {
 	ModelCalls            []modelCallRun `json:"model_calls"`
 	CriterionVerdictFirst int            `json:"criterion_verdict_first,omitempty"`
 	PairVerdictFirst      int            `json:"pair_verdict_first,omitempty"`
+	CriterionVerdicts     []string       `json:"criterion_verdicts,omitempty"`
 }
 
 // bankRunData es lo que se guarda en el historial.
@@ -238,6 +239,7 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 		ModelCalls:            calls.take(),
 		CriterionVerdictFirst: audit.criterionVerdictFirst,
 		PairVerdictFirst:      audit.pairVerdictFirst,
+		CriterionVerdicts:     audit.criterionVerdicts,
 	}
 	if err == nil && audit.calls == 0 {
 		r.NoCalls = true
@@ -285,6 +287,7 @@ type auditProvider struct {
 	subInvalid            int
 	criterionVerdictFirst int
 	pairVerdictFirst      int
+	criterionVerdicts     []string
 	ideasError            bool
 	ideasEmpty            bool
 	modelScore            *float64
@@ -321,8 +324,11 @@ func (a *auditProvider) CheckCriterion(ctx context.Context, req llm.CriterionChe
 	}
 	res, err := a.LLMProvider.CheckCriterion(ctx, req)
 	a.countSub(res, err)
-	if err == nil && rawStartsWithVerdict(res.Raw) {
-		a.criterionVerdictFirst++
+	if err == nil {
+		a.criterionVerdicts = append(a.criterionVerdicts, string(res.Verdict))
+		if rawStartsWithVerdict(res.Raw) {
+			a.criterionVerdictFirst++
+		}
 	}
 	return res, err
 }
