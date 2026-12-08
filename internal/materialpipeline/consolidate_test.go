@@ -6,6 +6,16 @@ import (
 	"testing"
 )
 
+func mc(text string) CandidatePayloadV1 {
+	return CandidatePayloadV1{Version: 1, QuestionType: "multiple_choice", QuestionText: text,
+		Options: []string{"a", "b", "c", "d"}, CorrectAnswer: json.RawMessage(`"a"`)}
+}
+
+func ms(text string) CandidatePayloadV1 {
+	return CandidatePayloadV1{Version: 1, QuestionType: "multiple_select", QuestionText: text,
+		Options: []string{"a", "b", "c", "d"}, CorrectAnswer: json.RawMessage(`["a","c"]`)}
+}
+
 func tf(text string) CandidatePayloadV1 {
 	return CandidatePayloadV1{Version: 1, QuestionType: "true_false", QuestionText: text, CorrectAnswer: json.RawMessage(`"true"`)}
 }
@@ -28,6 +38,8 @@ func texts(kept []ConsolidatedCandidate) []string {
 
 func TestConsolidate_JoinsTheListsInOrder(t *testing.T) {
 	kept, discarded := Consolidate([]ProposedBatch{
+		{RequestedType: "multiple_choice", Candidates: []CandidatePayloadV1{mc("m1")}},
+		{RequestedType: "multiple_select", Candidates: []CandidatePayloadV1{ms("s1"), ms("s2")}},
 		{RequestedType: "true_false", Candidates: []CandidatePayloadV1{tf("v1"), tf("v2")}},
 		{RequestedType: "short_answer", Candidates: []CandidatePayloadV1{short("c1")}},
 		{RequestedType: "open_ended", Candidates: []CandidatePayloadV1{open("a1")}},
@@ -35,8 +47,8 @@ func TestConsolidate_JoinsTheListsInOrder(t *testing.T) {
 	if len(discarded) != 0 {
 		t.Fatalf("nothing should be discarded: %+v", discarded)
 	}
-	if got := strings.Join(texts(kept), ","); got != "v1,v2,c1,a1" {
-		t.Fatalf("order %q, want v1,v2,c1,a1", got)
+	if got := strings.Join(texts(kept), ","); got != "m1,s1,s2,v1,v2,c1,a1" {
+		t.Fatalf("order %q, want m1,s1,s2,v1,v2,c1,a1", got)
 	}
 	for _, k := range kept {
 		if _, err := ValidateCandidatePayload(k.Raw); err != nil {
