@@ -35,10 +35,10 @@ const (
 	// outputCapDigestIdeas: corrida A K4 (material), 14 válidas, máx 384 → tope_regla 768 (techo tiempo 1219.9).
 	outputCapDigestIdeas = 768
 
-	// Las cinco llamadas de «preguntar» (HU-WORKER.5, D4): el 512 de la ficha, confirmado
-	// con el máximo medido como manda la regla. Corridas B1 y B2 en la Mac
+	// Las cinco llamadas de «preguntar» (HU-WORKER.5, D4): la ficha proponía 512 «a confirmar
+	// con el máximo medido»; la regla lo sube a 1024 u 896. Corridas B1 y B2 en la Mac
 	// (20261208T040850Z y 20261208T045132Z-material-gemma4-e4b.json, gemma4:e4b,
-	// contexto 4096); techo de tiempo (120 - 10 - 6.0) * 23.8 = 2472 → 2432, no muerde.
+	// contexto 4096); techo de tiempo (120 - 10 - 6.0) * 23.8 = 2475 → 2432, no muerde.
 	// Con 512, la selección múltiple se cortó por longitud en 35 de sus 44 llamadas: sus
 	// opciones y sus source_ideas copian frases enteras.
 
