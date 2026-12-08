@@ -35,11 +35,32 @@ const (
 	// outputCapDigestIdeas: corrida A K4 (material), 14 válidas, máx 384 → tope_regla 768 (techo tiempo 1219.9).
 	outputCapDigestIdeas = 768
 
-	// outputCapProposeByType: cada una de las cinco llamadas de «preguntar» (HU-WORKER.5,
-	// D4). Pide hasta 2 preguntas de un tipo (la abierta, 1), cuando la llamada única pedía
-	// de 2 a 4 de cinco tipos y gastaba entre 474 y 710 tokens sanas. Sin medida propia
-	// todavía: se confirma con el máximo medido en la corrida B de la HU.
-	outputCapProposeByType = 512
+	// Las cinco llamadas de «preguntar» (HU-WORKER.5, D4): el 512 de la ficha, confirmado
+	// con el máximo medido como manda la regla. Corridas B1 y B2 en la Mac
+	// (20261208T040850Z y 20261208T045132Z-material-gemma4-e4b.json, gemma4:e4b,
+	// contexto 4096); techo de tiempo (120 - 10 - 6.0) * 23.8 = 2472 → 2432, no muerde.
+	// Con 512, la selección múltiple se cortó por longitud en 35 de sus 44 llamadas: sus
+	// opciones y sus source_ideas copian frases enteras.
+
+	// outputCapProposeMultipleChoice: 26 válidas, máx 495 → tope_regla 1024.
+	outputCapProposeMultipleChoice = 1024
+
+	// outputCapProposeMultipleSelect: 9 válidas, máx 459 → tope_regla 1024. Las válidas
+	// son solo las que cupieron en 512: el máximo real es mayor, y lo dice la corrida B3.
+	outputCapProposeMultipleSelect = 1024
+
+	// outputCapProposeTrueFalse: 26 válidas, máx 460 → tope_regla 1024.
+	outputCapProposeTrueFalse = 1024
+
+	// outputCapProposeShortAnswer: 26 válidas, máx 401 → tope_regla 896.
+	outputCapProposeShortAnswer = 896
+
+	// outputCapProposeOpenEnded: 26 válidas, máx 412 → tope_regla 896.
+	outputCapProposeOpenEnded = 896
+
+	// outputCapVerify: el verificador de candidatas (HU-WORKER.5, D2) devuelve solo
+	// {"verdict":…}, como los demás veredictos: el mismo tope de 256.
+	outputCapVerify = 256
 )
 
 var outputCapsByKind = map[llm.CallKind]int{
@@ -50,11 +71,12 @@ var outputCapsByKind = map[llm.CallKind]int{
 	llm.CallScoreRelevance:        outputCapRelevance,
 	llm.CallDigestSummary:         outputCapDigestSummary,
 	llm.CallDigestIdeas:           outputCapDigestIdeas,
-	llm.CallProposeMultipleChoice: outputCapProposeByType,
-	llm.CallProposeMultipleSelect: outputCapProposeByType,
-	llm.CallProposeTrueFalse:      outputCapProposeByType,
-	llm.CallProposeShortAnswer:    outputCapProposeByType,
-	llm.CallProposeOpenEnded:      outputCapProposeByType,
+	llm.CallProposeMultipleChoice: outputCapProposeMultipleChoice,
+	llm.CallProposeMultipleSelect: outputCapProposeMultipleSelect,
+	llm.CallProposeTrueFalse:      outputCapProposeTrueFalse,
+	llm.CallProposeShortAnswer:    outputCapProposeShortAnswer,
+	llm.CallProposeOpenEnded:      outputCapProposeOpenEnded,
+	llm.CallVerifyCandidate:       outputCapVerify,
 }
 
 // outputCapFor devuelve el tope de tokens de salida para kind, o nil si esa llamada va

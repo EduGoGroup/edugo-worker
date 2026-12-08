@@ -77,7 +77,7 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 			},
 		},
 		{
-			name: "ProposeQuestions", evalCount: 507, wantCap: "512",
+			name: "ProposeQuestions", evalCount: 1019, wantCap: "1024",
 			run: func(p *Provider) error {
 				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
 				return err
@@ -263,7 +263,12 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 			return err
 		}},
 	}
-	// The five calls of «preguntar» (HU-WORKER.5): each one, plain and retry, sends 512.
+	// The five calls of «preguntar» (HU-WORKER.5): each one, plain and retry, sends the
+	// cap of its type.
+	proposeCaps := map[string]int{
+		"multiple_choice": outputCapProposeMultipleChoice, "multiple_select": outputCapProposeMultipleSelect,
+		"true_false": outputCapProposeTrueFalse, "short_answer": outputCapProposeShortAnswer, "open_ended": outputCapProposeOpenEnded,
+	}
 	for _, qt := range llm.ProposeQuestionTypes() {
 		for _, temp := range []*float64{nil, &retry} {
 			name := "propose_" + qt
@@ -274,11 +279,30 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 				name    string
 				wantCap *int
 				run     func() error
-			}{name, intPtr(outputCapProposeByType), func() error {
+			}{name, intPtr(proposeCaps[qt]), func() error {
 				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: qt, Temperature: temp})
 				return err
 			}})
 		}
+	}
+	// The verifier (HU-WORKER.5, D2), plain and retry, sends 256 like the other verdicts.
+	for _, temp := range []*float64{nil, &retry} {
+		name := "verify_candidate"
+		if temp != nil {
+			name += "_retry"
+		}
+		cases = append(cases, struct {
+			name    string
+			wantCap *int
+			run     func() error
+		}{name, intPtr(outputCapVerify), func() error {
+			// The universal output has no verdict of the verifier: this test reads only the
+			// request, so a quality error of the decode is not its business.
+			if _, err := p.VerifyCandidate(ctx, llm.VerifyCandidateRequest{Temperature: temp}); !errors.Is(err, llm.ErrLLMQuality) {
+				return err
+			}
+			return nil
+		}})
 	}
 
 	for _, tc := range cases {

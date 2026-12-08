@@ -104,6 +104,10 @@ func (m *mockPrepProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQues
 	return nil, nil
 }
 
+func (m *mockPrepProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
+}
+
 func (m *mockPrepProvider) Name() string { return "mock-prep" }
 
 // --- helpers ---

@@ -207,6 +207,18 @@ type mockMaterialProvider struct {
 	proposeTypes  []string // el tipo de cada llamada, en orden
 	proposeTemps  []*float64
 	callsByType   map[string]int
+
+	// verifyOutcomes responde al verificador por número de llamada; sin entrada, el
+	// veredicto es supported (HU-WORKER.5, D2).
+	verifyOutcomes []verifyOutcome
+	verifyCalls    int
+	verifyRequests []llm.VerifyCandidateRequest
+}
+
+// verifyOutcome es la respuesta del doble a una llamada del verificador.
+type verifyOutcome struct {
+	verdict llm.VerifyVerdict
+	err     error
 }
 
 func (m *mockMaterialProvider) DigestChunk(_ context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
@@ -251,6 +263,16 @@ func (m *mockMaterialProvider) ProposeQuestions(_ context.Context, in llm.Propos
 		return nil, m.proposeErr
 	}
 	return m.candidates, nil
+}
+
+func (m *mockMaterialProvider) VerifyCandidate(_ context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	idx := m.verifyCalls
+	m.verifyCalls++
+	m.verifyRequests = append(m.verifyRequests, req)
+	if idx < len(m.verifyOutcomes) {
+		return m.verifyOutcomes[idx].verdict, m.verifyOutcomes[idx].err
+	}
+	return llm.VerifySupported, nil
 }
 
 func (m *mockMaterialProvider) Name() string { return "mock-local" }

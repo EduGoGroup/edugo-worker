@@ -76,6 +76,12 @@ func (p *MaterialPipelineProcessor) processChunk(ctx context.Context, jobID stri
 	if err != nil {
 		return err
 	}
+	// El verificador (D2): una inferencia por candidata consolidada; la que no sale de
+	// las ideas no se guarda (material_pipeline_verify.go).
+	kept, err = p.verifyCandidates(ctx, jobID, chunk, digest.Artifacts, kept)
+	if err != nil {
+		return err
+	}
 	valid := toPayloads(kept)
 
 	// Persistir. 409 = el chunk ya lo cerró otro worker (redelivery): no es fallo, se

@@ -25,6 +25,7 @@ const (
 	fakeIdeasOutput   = `{"version":1,"main_ideas":["La fotosíntesis convierte luz en energía química."],"secondary_ideas":[]}`
 	fakeProposeOutput = `{"candidates":[{"version":1,"question_type":"true_false","question_text":"¿La fotosíntesis usa luz solar?","correct_answer":"true"}]}`
 	fakeEmptyProposal = `{"candidates":[]}`
+	fakeVerdictOutput = `{"verdict":"supported"}`
 )
 
 // proposeTypeLine finds the type a «preguntar» prompt asks for (HU-WORKER.5).
@@ -37,6 +38,7 @@ const (
 	callSummary = "summary"
 	callIdeas   = "ideas"
 	callPropose = "propose:true_false"
+	callVerify  = "verify"
 )
 
 // fakeOllamaCall is one request the fake server received.
@@ -76,6 +78,8 @@ func (f *fakeOllama) handler(t *testing.T) http.HandlerFunc {
 			if kind == callPropose {
 				output = fakeProposeOutput
 			}
+		case strings.HasPrefix(body.Prompt, "Eres un verificador de preguntas"):
+			kind, output = callVerify, fakeVerdictOutput
 		case strings.Contains(body.Prompt, "produces SOLO dos cosas"):
 			kind, output = callSummary, fakeSummaryOutput
 		}

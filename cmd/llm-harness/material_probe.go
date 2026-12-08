@@ -17,11 +17,12 @@ import (
 )
 
 // railModel es lo que el riel de material necesita del proveedor LOCAL: las llamadas de
-// la fase 1 («leer» y «preguntar» por tipo) y los dos jueces de la fase 2.
+// la fase 1 («leer», «preguntar» por tipo y el verificador) y los dos jueces de la fase 2.
 // *ollama.Provider lo cumple.
 type railModel interface {
 	DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
 	ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
+	VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
 	JudgePairEquivalence(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
 	ScoreRelevance(ctx context.Context, req llm.RelevanceRequest) (llm.RelevanceResult, error)
 	Name() string
@@ -101,10 +102,12 @@ type probeModel struct {
 	mu        sync.Mutex
 	digest    callStats
 	propose   callStats
+	verify    callStats
 	judge     callStats
 	relevance callStats
 	lastChunk string // el texto del último trozo leído: «preguntar» no lo recibe
 	proposals []proposal
+	verdicts  []verification
 }
 
 func newProbeModel(inner railModel) *probeModel { return &probeModel{inner: inner} }

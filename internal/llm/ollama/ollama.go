@@ -335,6 +335,18 @@ func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestions
 	return candidates, nil
 }
 
+// VerifyCandidate juzga UNA candidata ya consolidada (HU-WORKER.5, D2): si su respuesta
+// marcada sale de las ideas del trozo. Esquema de veredicto en format y las opciones del
+// material (el reintento de calidad trae temperatura y semilla). Una salida sin veredicto
+// válido es un error de calidad; transporte y HTTP suben como INFRA.
+func (p *Provider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	gen, err := p.generateWith(ctx, llm.CallVerifyCandidate, llm.BuildVerifyCandidatePrompt(req), p.materialOptions(req.Temperature), llm.VerifySchema.JSON())
+	if err != nil {
+		return "", err
+	}
+	return llm.DecodeVerifyOutput(gen.text)
+}
+
 // generate ejecuta POST /api/generate con la temperatura por instancia del provider.
 func (p *Provider) generate(ctx context.Context, kind llm.CallKind, prompt string) (string, error) {
 	return p.generateFormat(ctx, kind, prompt, p.temperature, jsonFormat)

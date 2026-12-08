@@ -25,7 +25,9 @@ const (
 	CallProposeTrueFalse      CallKind = "propose_true_false"
 	CallProposeShortAnswer    CallKind = "propose_short_answer"
 	CallProposeOpenEnded      CallKind = "propose_open_ended"
-	CallEmbed                 CallKind = "embed"
+	// The verifier of each consolidated candidate (HU-WORKER.5, D2).
+	CallVerifyCandidate CallKind = "verify_candidate"
+	CallEmbed           CallKind = "embed"
 )
 
 // CallWarmup is the load request the worker sends at startup (AR-MINT.3): it asks
@@ -39,6 +41,7 @@ func CallKinds() []CallKind {
 		CallGenerateAssessment, CallReviewAnswer, CallPrepareQuestion, CallJudgePair, CallCheckCriterion,
 		CallExtractIdeas, CallScoreRelevance, CallDigestSummary, CallDigestIdeas,
 		CallProposeMultipleChoice, CallProposeMultipleSelect, CallProposeTrueFalse, CallProposeShortAnswer, CallProposeOpenEnded,
+		CallVerifyCandidate,
 		CallEmbed,
 	}
 }

@@ -27,7 +27,9 @@ type fakeModel struct {
 	propose   func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
 	judgeFn   func(req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
 	relevance func(req llm.RelevanceRequest) (llm.RelevanceResult, error)
+	verify    func(req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
 	judged    int
+	verified  int
 }
 
 func (f *fakeModel) Name() string { return "fake" }
@@ -38,6 +40,15 @@ func (f *fakeModel) DigestChunk(_ context.Context, in llm.DigestChunkInput) (*ll
 
 func (f *fakeModel) ProposeQuestions(_ context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return f.propose(in)
+}
+
+// VerifyCandidate says supported unless the test gives its own verifier.
+func (f *fakeModel) VerifyCandidate(_ context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	f.verified++
+	if f.verify == nil {
+		return llm.VerifySupported, nil
+	}
+	return f.verify(req)
 }
 
 func (f *fakeModel) JudgePairEquivalence(_ context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {

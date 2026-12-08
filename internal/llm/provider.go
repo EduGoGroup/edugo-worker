@@ -340,6 +340,10 @@ type LLMProvider interface {
 	// cinco tipos y los pasa por materialpipeline.Consolidate.
 	ProposeQuestions(ctx context.Context, in ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
 
+	// VerifyCandidate juzga UNA candidata ya consolidada (HU-WORKER.5, D2): si su
+	// respuesta marcada (en la abierta, su rúbrica) sale de las ideas del trozo.
+	VerifyCandidate(ctx context.Context, req VerifyCandidateRequest) (VerifyVerdict, error)
+
 	// Name identifica al provider para logs/harness (ej. "ollama", "anthropic").
 	Name() string
 }

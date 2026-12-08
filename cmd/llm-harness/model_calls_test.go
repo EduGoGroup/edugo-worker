@@ -278,6 +278,11 @@ func (m *recordingModel) ProposeQuestions(ctx context.Context, in llm.ProposeQue
 	return m.inner.ProposeQuestions(ctx, in)
 }
 
+func (m *recordingModel) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	m.record(llm.CallVerifyCandidate)
+	return m.inner.VerifyCandidate(ctx, req)
+}
+
 func (m *recordingModel) JudgePairEquivalence(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
 	m.record(llm.CallJudgePair)
 	return m.inner.JudgePairEquivalence(ctx, req)

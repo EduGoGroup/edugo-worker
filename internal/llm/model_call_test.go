@@ -8,7 +8,7 @@ func TestCallKinds_ClosedList(t *testing.T) {
 	want := []string{
 		"generate_assessment", "review_answer", "prepare_question", "judge_pair", "check_criterion",
 		"extract_ideas", "score_relevance", "digest_summary", "digest_ideas",
-		"propose_multiple_choice", "propose_multiple_select", "propose_true_false", "propose_short_answer", "propose_open_ended",
+		"propose_multiple_choice", "propose_multiple_select", "propose_true_false", "propose_short_answer", "propose_open_ended", "verify_candidate",
 		"embed",
 	}
 	got := CallKinds()

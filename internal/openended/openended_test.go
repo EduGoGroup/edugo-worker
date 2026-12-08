@@ -79,6 +79,10 @@ func (m *mockProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestion
 	return nil, nil
 }
 
+func (m *mockProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
+}
+
 func (m *mockProvider) Name() string { return "mock" }
 
 func TestAggregate(t *testing.T) {

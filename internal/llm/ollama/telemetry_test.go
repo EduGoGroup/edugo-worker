@@ -106,13 +106,14 @@ func TestGenerate_KindPerMethod(t *testing.T) {
 	for _, qt := range llm.ProposeQuestionTypes() {
 		_, _ = p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: qt})
 	}
+	_, _ = p.VerifyCandidate(ctx, llm.VerifyCandidateRequest{})
 
 	want := []llm.CallKind{
 		llm.CallGenerateAssessment, llm.CallReviewAnswer, llm.CallPrepareQuestion, llm.CallJudgePair,
 		llm.CallCheckCriterion, llm.CallExtractIdeas, llm.CallScoreRelevance,
 		llm.CallDigestSummary, llm.CallDigestIdeas,
 		llm.CallProposeMultipleChoice, llm.CallProposeMultipleSelect, llm.CallProposeTrueFalse,
-		llm.CallProposeShortAnswer, llm.CallProposeOpenEnded,
+		llm.CallProposeShortAnswer, llm.CallProposeOpenEnded, llm.CallVerifyCandidate,
 	}
 	calls := log.all()
 	if len(calls) != len(want) {

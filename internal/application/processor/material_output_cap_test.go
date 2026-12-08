@@ -24,7 +24,7 @@ func TestMaterialProcess_ProposeLengthCut_RetriesThenEmptyAndContinues(t *testin
 		t.Fatalf("se esperaban 3 llamadas a «preguntar» verdadero o falso (2 del primer trozo y 1 del segundo), hubo %d", len(propose))
 	}
 	assertRetryOptions(t, propose)
-	assertSameNumPredict(t, propose, 512)
+	assertSameNumPredict(t, propose, 1024)
 	if pipe.saveCalls != 2 || len(pipe.savedCandidates[0]) != 0 || len(pipe.savedCandidates[1]) != 1 {
 		t.Fatalf("el primer trozo se guarda sin candidatas y el segundo con la suya: %v", pipe.savedCandidates)
 	}
@@ -58,7 +58,7 @@ func TestMaterialProcess_RepeatLoopThenLengthCut_NoThirdCall(t *testing.T) {
 		t.Fatalf("se esperaban 3 llamadas a «preguntar» verdadero o falso (2 del primer trozo, sin tercer intento, y 1 del segundo), hubo %d", len(propose))
 	}
 	assertRetryOptions(t, propose)
-	assertSameNumPredict(t, propose, 512)
+	assertSameNumPredict(t, propose, 1024)
 	if pipe.saveCalls != 2 || len(pipe.savedCandidates[0]) != 0 || len(pipe.savedCandidates[1]) != 1 {
 		t.Fatalf("el primer trozo se guarda sin candidatas y el segundo con la suya: %v", pipe.savedCandidates)
 	}

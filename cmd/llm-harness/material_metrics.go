@@ -319,6 +319,7 @@ type caseMetrics struct {
 	Cost    struct {
 		Digest       callStats  `json:"digest"`
 		Propose      callStats  `json:"propose"`
+		Verify       callStats  `json:"verify"`
 		Judge        callStats  `json:"judge"`
 		Relevance    callStats  `json:"relevance"`
 		Embed        embedStats `json:"embed"`
@@ -357,6 +358,9 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 	m.Generation.ProposedTypes = map[string]int{}
 	m.Generation.DiscardedByContract = []discardedRun{}
 	m.Propose.ExhaustedByType = map[string]int{}
+	m.Propose.Verify = map[string]*verifyCounts{}
+	m.Propose.Rejected = []rejectedRun{}
+	seqOfText := map[string]int{}
 	perChunk := make([]int, 0, len(store.chunks))
 	chunkSection := map[int]int{}
 	chunkText := map[int]string{}
@@ -373,6 +377,7 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 		}
 		chunkSection[c.seq] = cr.Section
 		chunkText[c.seq] = c.text
+		seqOfText[c.text] = c.seq
 		if c.summary != nil {
 			cr.SummaryWords = len(strings.Fields(*c.summary))
 		}
@@ -452,6 +457,9 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 			m.Propose.ChunksWithoutStored++
 		}
 	}
+	res.model.mu.Lock()
+	applyVerdicts(&m, res.model.verdicts, seqOfText, chunkSection)
+	res.model.mu.Unlock()
 
 	fillReduction(&m, res)
 	fillCost(&m, res)
@@ -484,7 +492,7 @@ func fillReduction(m *caseMetrics, res *railResult) {
 // fillCost copia las cuentas de las sondas y los tiempos por fase.
 func fillCost(m *caseMetrics, res *railResult) {
 	res.model.mu.Lock()
-	m.Cost.Digest, m.Cost.Propose = res.model.digest, res.model.propose
+	m.Cost.Digest, m.Cost.Propose, m.Cost.Verify = res.model.digest, res.model.propose, res.model.verify
 	m.Cost.Judge, m.Cost.Relevance = res.model.judge, res.model.relevance
 	res.model.mu.Unlock()
 	m.Cost.Embed = res.embedder.stats

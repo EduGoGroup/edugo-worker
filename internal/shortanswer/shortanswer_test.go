@@ -61,6 +61,10 @@ func (m *mockProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestion
 	return nil, nil
 }
 
+func (m *mockProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
+}
+
 func (m *mockProvider) Name() string { return "mock" }
 
 // TestGrade_Caso1_TodoFuzzy_SinLlamadas es el ASSERT ESTRELLA del plan 045 F3: el Caso 1

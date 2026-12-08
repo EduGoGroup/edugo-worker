@@ -223,6 +223,17 @@ func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestions
 	return candidates, nil
 }
 
+// VerifyCandidate juzga UNA candidata con el MISMO prompt que el local (HU-WORKER.5,
+// D2). El proveedor por API no manda esquema: el veredicto se revalida al decodificar.
+func (p *Provider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	out, err := p.complete(ctx, llm.BuildVerifyCandidatePrompt(req))
+	if err != nil {
+		// Fallo de transporte/HTTP: INFRA, sube SIN el sentinel de calidad.
+		return "", err
+	}
+	return llm.DecodeVerifyOutput(out)
+}
+
 // complete enruta al backend concreto. Antes pide su turno al tope del proveedor por
 // API (HU-IA.10): la espera queda fuera del reloj de la petición.
 func (p *Provider) complete(ctx context.Context, prompt string) (string, error) {

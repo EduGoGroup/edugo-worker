@@ -117,6 +117,7 @@ type ReduceDeps struct {
 type MaterialLLMProvider interface {
 	DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
 	ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
+	VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
 	Name() string
 }
 
@@ -125,8 +126,8 @@ type MaterialLLMProvider interface {
 // Resuelve la política de la escuela (off = ack), ejecuta la fase 0 determinista
 // (compuesta, no reimplementada) y el loop de fase 1 (LLM local): por cada chunk
 // pendiente lee (DigestChunk), valida artefactos y summary, propone candidatas por tipo
-// (ProposeQuestions), las consolida y persiste las que quedan. Idempotente y
-// reanudable: los 409 del carril son guardas de estado, no fallos.
+// (ProposeQuestions), las consolida, verifica cada una (VerifyCandidate) y persiste las
+// que quedan. Idempotente y reanudable: los 409 del carril son guardas de estado, no fallos.
 type MaterialPipelineProcessor struct {
 	settings SchoolSettingsReader
 	pipeline MaterialPipelineClient

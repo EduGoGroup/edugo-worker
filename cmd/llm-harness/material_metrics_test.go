@@ -135,3 +135,29 @@ func TestApplyProposals_CountsByType(t *testing.T) {
 		t.Fatalf("a chunk without candidates: %+v", empty.Propose)
 	}
 }
+
+// The verifier counts by type, from the last call of each candidate, and keeps the
+// rejected ones whole (HU-WORKER.5, D2).
+func TestApplyVerdicts_CountsByTypeAndKeepsRejected(t *testing.T) {
+	var m caseMetrics
+	m.Propose.Verify = map[string]*verifyCounts{}
+	m.Propose.Rejected = []rejectedRun{}
+	a, b := json.RawMessage(`{"q":"a"}`), json.RawMessage(`{"q":"b"}`)
+	applyVerdicts(&m, []verification{
+		{ChunkText: "t1", QuestionType: "true_false", Payload: a, Verdict: "supported"},
+		{ChunkText: "t1", QuestionType: "short_answer", Payload: b, ErrorKind: errKindInvalidOutput},
+		{ChunkText: "t1", QuestionType: "short_answer", Payload: b, Retry: true, Verdict: "unsupported"},
+		{ChunkText: "t2", QuestionType: "true_false", Payload: a, ErrorKind: errKindInvalidOutput},
+		{ChunkText: "t2", QuestionType: "true_false", Payload: a, Retry: true, ErrorKind: errKindInvalidOutput},
+	}, map[string]int{"t1": 0, "t2": 3}, map[int]int{0: 1, 3: 2})
+
+	if tf := m.Propose.Verify["true_false"]; tf == nil || tf.Verified != 1 || tf.Unverified != 1 || tf.Rejected != 0 {
+		t.Fatalf("true_false: %+v", tf)
+	}
+	if sa := m.Propose.Verify["short_answer"]; sa == nil || sa.Rejected != 1 || sa.Verified != 0 || sa.Unverified != 0 {
+		t.Fatalf("short_answer: %+v", sa)
+	}
+	if r := m.Propose.Rejected; len(r) != 1 || r[0].ChunkSeq != 0 || r[0].Section != 1 || string(r[0].Payload) != `{"q":"b"}` {
+		t.Fatalf("rejected: %+v", r)
+	}
+}
