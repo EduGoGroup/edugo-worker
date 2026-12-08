@@ -100,7 +100,7 @@ func (m *mockPrepProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput
 	return nil, nil
 }
 
-func (m *mockPrepProvider) ProposeCandidates(_ context.Context, _ llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockPrepProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return nil, nil
 }
 

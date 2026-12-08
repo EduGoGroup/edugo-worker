@@ -35,23 +35,26 @@ const (
 	// outputCapDigestIdeas: corrida A K4 (material), 14 válidas, máx 384 → tope_regla 768 (techo tiempo 1219.9).
 	outputCapDigestIdeas = 768
 
-	// outputCapPropose: su valor lo fija el techo de tiempo en K4 y NO el 2× (R-101).
-	// Corrida A K4 (material): 10 válidas, máx 738 → la regla 2× daba 1536, pero con
-	// max_prompt_eval_duration_s=17.48s y min_tps=11.93 tok/s el techo de tiempo es
-	// (120−10−17.48)×11.93 = 1103.7 tokens → floor(1103.7/128)*128 = 1024 (margen 1.39×
-	// sobre 738, por encima del mínimo 1.25×).
-	outputCapPropose = 1024
+	// outputCapProposeByType: cada una de las cinco llamadas de «preguntar» (HU-WORKER.5,
+	// D4). Pide hasta 2 preguntas de un tipo (la abierta, 1), cuando la llamada única pedía
+	// de 2 a 4 de cinco tipos y gastaba entre 474 y 710 tokens sanas. Sin medida propia
+	// todavía: se confirma con el máximo medido en la corrida B de la HU.
+	outputCapProposeByType = 512
 )
 
 var outputCapsByKind = map[llm.CallKind]int{
-	llm.CallReviewAnswer:      outputCapReview,
-	llm.CallJudgePair:         outputCapPairJudge,
-	llm.CallCheckCriterion:    outputCapCriterion,
-	llm.CallExtractIdeas:      outputCapExtractIdeas,
-	llm.CallScoreRelevance:    outputCapRelevance,
-	llm.CallDigestSummary:     outputCapDigestSummary,
-	llm.CallDigestIdeas:       outputCapDigestIdeas,
-	llm.CallProposeCandidates: outputCapPropose,
+	llm.CallReviewAnswer:          outputCapReview,
+	llm.CallJudgePair:             outputCapPairJudge,
+	llm.CallCheckCriterion:        outputCapCriterion,
+	llm.CallExtractIdeas:          outputCapExtractIdeas,
+	llm.CallScoreRelevance:        outputCapRelevance,
+	llm.CallDigestSummary:         outputCapDigestSummary,
+	llm.CallDigestIdeas:           outputCapDigestIdeas,
+	llm.CallProposeMultipleChoice: outputCapProposeByType,
+	llm.CallProposeMultipleSelect: outputCapProposeByType,
+	llm.CallProposeTrueFalse:      outputCapProposeByType,
+	llm.CallProposeShortAnswer:    outputCapProposeByType,
+	llm.CallProposeOpenEnded:      outputCapProposeByType,
 }
 
 // outputCapFor devuelve el tope de tokens de salida para kind, o nil si esa llamada va

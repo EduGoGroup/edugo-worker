@@ -46,8 +46,9 @@ var fakeQuestions = []string{
 	"Describe la infiltración bajo tierra firme.",
 }
 
-// workingModel es un proveedor de mentira que hace bien su trabajo: lee cada trozo y
-// propone tres candidatas válidas de tipos distintos.
+// workingModel es un proveedor de mentira que hace bien su trabajo: lee cada trozo y, de
+// las cinco llamadas de «preguntar», tres devuelven una candidata válida de su tipo y las
+// dos de opciones devuelven la lista vacía.
 func workingModel() *fakeModel {
 	var n atomic.Int64
 	return &fakeModel{
@@ -57,13 +58,17 @@ func workingModel() *fakeModel {
 				Summary:   "Resumen corto del trozo.",
 			}, nil
 		},
-		propose: func(in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+		propose: func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 			q := func() string { return fakeQuestions[int(n.Add(1)-1)%len(fakeQuestions)] }
-			return []materialpipeline.CandidatePayloadV1{
-				{Version: 1, QuestionType: "short_answer", QuestionText: q(), CorrectAnswer: json.RawMessage(`"evaporación"`), SourceIdeas: in.Artifacts.MainIdeas[:1]},
-				{Version: 1, QuestionType: "true_false", QuestionText: q(), CorrectAnswer: json.RawMessage(`"true"`), SourceIdeas: in.Artifacts.MainIdeas[1:]},
-				{Version: 1, QuestionType: "open_ended", QuestionText: q(), SourceIdeas: in.Artifacts.MainIdeas},
-			}, nil
+			switch in.QuestionType {
+			case "short_answer":
+				return []materialpipeline.CandidatePayloadV1{{Version: 1, QuestionType: "short_answer", QuestionText: q(), CorrectAnswer: json.RawMessage(`"evaporación"`), SourceIdeas: in.Artifacts.MainIdeas[:1]}}, nil
+			case "true_false":
+				return []materialpipeline.CandidatePayloadV1{{Version: 1, QuestionType: "true_false", QuestionText: q(), CorrectAnswer: json.RawMessage(`"true"`), SourceIdeas: in.Artifacts.MainIdeas[1:]}}, nil
+			case "open_ended":
+				return []materialpipeline.CandidatePayloadV1{{Version: 1, QuestionType: "open_ended", QuestionText: q(), SourceIdeas: in.Artifacts.MainIdeas}}, nil
+			}
+			return []materialpipeline.CandidatePayloadV1{}, nil
 		},
 	}
 }
@@ -127,8 +132,11 @@ func TestRail_ProcessOverMemoryStore(t *testing.T) {
 		t.Fatalf("borrador: %+v", d)
 	}
 	cost := run.Metrics.Cost
-	if cost.Digest.Calls != g.Chunks || cost.Propose.Calls != g.Chunks || cost.Relevance.Calls != g.ProposedTotal || cost.Redeliveries != 0 {
+	if cost.Digest.Calls != g.Chunks || cost.Propose.Calls != 5*g.Chunks || cost.Relevance.Calls != g.ProposedTotal || cost.Redeliveries != 0 {
 		t.Fatalf("coste: %+v", cost)
+	}
+	if pm := run.Metrics.Propose; pm.ChunksWithoutProposed != 0 || pm.ChunksWithoutStored != 0 || len(pm.ExhaustedByType) != 0 {
+		t.Fatalf("cuentas de «preguntar» por tipo: %+v", pm)
 	}
 	if run.Metrics.Support.CandidatesAllTrue != len(run.Candidates) {
 		t.Fatalf("source_ideas: %+v (todas eran ideas dadas)", run.Metrics.Support)
@@ -138,7 +146,7 @@ func TestRail_ProcessOverMemoryStore(t *testing.T) {
 
 func TestRail_InvalidModelOutputIsData(t *testing.T) {
 	model := workingModel()
-	model.propose = func(llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	model.propose = func(llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 		return nil, fmt.Errorf("%w: JSON sin cierre", llm.ErrLLMQuality)
 	}
 	run := runMaterialCase(context.Background(), testDeps(model), prepareTestCase(t))
@@ -149,9 +157,19 @@ func TestRail_InvalidModelOutputIsData(t *testing.T) {
 	}
 	cost := run.Metrics.Cost
 	chunks := run.Metrics.Generation.Chunks
-	// El procesador reintenta una vez por calidad en cada trozo: dos llamadas, las dos inválidas.
-	if cost.Propose.Calls != 2*chunks || cost.Propose.InvalidOutputs != 2*chunks || cost.Propose.QualityRetries != chunks {
+	// El procesador reintenta una vez por calidad cada tipo de cada trozo: diez llamadas
+	// por trozo, todas inválidas, y los cinco tipos agotados en todos los trozos.
+	if cost.Propose.Calls != 10*chunks || cost.Propose.InvalidOutputs != 10*chunks || cost.Propose.QualityRetries != 5*chunks {
 		t.Fatalf("cuentas de «preguntar»: %+v con %d trozos", cost.Propose, chunks)
+	}
+	pm := run.Metrics.Propose
+	if pm.ChunksWithoutProposed != chunks || pm.ChunksWithoutStored != chunks || len(pm.ExhaustedByType) != 5 {
+		t.Fatalf("cuentas por tipo: %+v con %d trozos", pm, chunks)
+	}
+	for qt, n := range pm.ExhaustedByType {
+		if n != chunks {
+			t.Fatalf("el tipo %s se agotó en %d trozos de %d", qt, n, chunks)
+		}
 	}
 	if len(run.Candidates) != 0 || run.Metrics.Draft.Selected != 0 {
 		t.Fatalf("no debería haber candidatas: %d", len(run.Candidates))
@@ -159,15 +177,18 @@ func TestRail_InvalidModelOutputIsData(t *testing.T) {
 	saveCaseRun(t, run)
 }
 
-// Un bucle de repetición en la propuesta de un trozo no corta el riel (HU-IA.9).
+// Un bucle de repetición en un tipo de la propuesta de un trozo no corta el riel
+// (HU-IA.9) ni se lleva a los otros tipos del trozo (HU-WORKER.5).
 func TestRail_RepeatLoopChunkEndsRail(t *testing.T) {
 	model := workingModel()
 	okPropose := model.propose
 	calls := 0
-	model.propose = func(in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-		calls++
-		if calls <= 2 { // el primer trozo: la llamada y su reintento
-			return nil, fmt.Errorf("proponiendo: %w", ollama.ErrRepeatLimit)
+	model.propose = func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+		if in.QuestionType == "true_false" {
+			calls++
+			if calls <= 2 { // el primer trozo: la llamada y su reintento
+				return nil, fmt.Errorf("proponiendo: %w", ollama.ErrRepeatLimit)
+			}
 		}
 		return okPropose(in)
 	}
@@ -181,11 +202,16 @@ func TestRail_RepeatLoopChunkEndsRail(t *testing.T) {
 		t.Fatalf("desenlace %q con %d entregas (se espera completo, sin reentregas)", run.Outcome, len(run.Attempts))
 	}
 	propose := run.Metrics.Cost.Propose
-	if propose.QualityRetries != 1 || propose.InvalidOutputs != 2 || propose.ProviderErrors != 0 || propose.Calls != c.ExpectedChunks+1 {
+	if propose.QualityRetries != 1 || propose.InvalidOutputs != 2 || propose.ProviderErrors != 0 || propose.Calls != 5*c.ExpectedChunks+1 {
 		t.Fatalf("cuentas de «preguntar»: %+v con %d trozos", propose, c.ExpectedChunks)
 	}
-	if run.Chunks[0].Status != storeStatusDone || len(run.Candidates) != 3*(c.ExpectedChunks-1) {
-		t.Fatalf("el trozo del bucle queda %s y hay %d candidatas", run.Chunks[0].Status, len(run.Candidates))
+	// El trozo del bucle se queda con los otros dos tipos que proponen.
+	first := run.Chunks[0]
+	if first.Status != storeStatusDone || first.Proposed != 2 || len(first.ExhaustedTypes) != 1 || first.ExhaustedTypes[0] != "true_false" {
+		t.Fatalf("el trozo del bucle: %+v", first)
+	}
+	if len(run.Candidates) != 3*c.ExpectedChunks-1 || run.Metrics.Propose.ExhaustedByType["true_false"] != 1 {
+		t.Fatalf("hay %d candidatas y agotados %v", len(run.Candidates), run.Metrics.Propose.ExhaustedByType)
 	}
 	saveCaseRun(t, run)
 }

@@ -110,13 +110,13 @@ type ReduceDeps struct {
 }
 
 // MaterialLLMProvider es la porción del LLMProvider que usa el carril de materiales
-// (las dos llamadas del pipeline). Se define como interfaz para mockearla en tests sin
+// («leer» y «preguntar» por tipo). Se define como interfaz para mockearla en tests sin
 // Ollama; *ollama.Provider (y el de api) la satisface. El processor recibe SOLO el
 // provider LOCAL por código (candado ADR 0036 §4): ninguna rama elige provider por
 // settings.
 type MaterialLLMProvider interface {
 	DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
-	ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error)
+	ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
 	Name() string
 }
 
@@ -124,8 +124,8 @@ type MaterialLLMProvider interface {
 // material→evaluación (plan 043 D-043.8). Orquestador PURO: cero SQL, todo por M2M.
 // Resuelve la política de la escuela (off = ack), ejecuta la fase 0 determinista
 // (compuesta, no reimplementada) y el loop de fase 1 (LLM local): por cada chunk
-// pendiente lee (DigestChunk), valida artefactos y summary, propone candidatas
-// (ProposeCandidates), descarta las inválidas y persiste el resto. Idempotente y
+// pendiente lee (DigestChunk), valida artefactos y summary, propone candidatas por tipo
+// (ProposeQuestions), las consolida y persiste las que quedan. Idempotente y
 // reanudable: los 409 del carril son guardas de estado, no fallos.
 type MaterialPipelineProcessor struct {
 	settings SchoolSettingsReader

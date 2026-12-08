@@ -302,14 +302,17 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	return llm.CombineDigestParts(summaryPart, ideasPart), nil
 }
 
-// ProposeCandidates ejecuta la llamada B ("preguntar") del pipeline (plan 043 F3).
-// Mismo camino: build prompt → generar → ExtractJSON → ParseCandidates. El caller valida
-// cada candidata contra CandidatePayloadV1.
-func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	prompt := llm.BuildProposeCandidatesPrompt(in)
+// ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5): un tipo de pregunta,
+// con su tipo de llamada (propose_<tipo>) y su tope. Mismo camino que antes: build prompt
+// → generar → ExtractJSON → ParseCandidates. El caller consolida los cinco tipos.
+func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	kind, ok := llm.ProposeCallKind(in.QuestionType)
+	if !ok {
+		return nil, fmt.Errorf("tipo de pregunta sin llamada de «preguntar»: %q", in.QuestionType)
+	}
 	// Override opcional de temperatura (jitter del reintento por calidad de la fase B),
 	// con la semilla fija del reintento.
-	gen, err := p.generateWith(ctx, llm.CallProposeCandidates, prompt, p.materialOptions(in.Temperature), jsonFormat)
+	gen, err := p.generateWith(ctx, kind, llm.BuildProposeQuestionsPrompt(in), p.materialOptions(in.Temperature), jsonFormat)
 	if err != nil {
 		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. Excepciones: el 500
 		// de repetición (ErrRepeatLimit) y el corte por longitud (ErrOutputCapped).

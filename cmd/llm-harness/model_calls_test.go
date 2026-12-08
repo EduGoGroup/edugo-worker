@@ -52,7 +52,7 @@ func TestRecorder_KeepsOnlyTellingOutputs(t *testing.T) {
 	obs(llm.ModelCall{Kind: llm.CallDigestSummary, Temperature: 0.3, Status: 200, DoneReason: "stop", Output: validA1})
 	obs(llm.ModelCall{Kind: llm.CallDigestIdeas, Temperature: 0.3, Status: 200, DoneReason: "stop", Output: validA2})
 	// A length cut with valid-looking JSON, a plain good call, a repeat-limit 500, an embed.
-	obs(llm.ModelCall{Kind: llm.CallProposeCandidates, Status: 200, DoneReason: "length", Output: `{"candidates":[]}`})
+	obs(llm.ModelCall{Kind: llm.CallProposeTrueFalse, Status: 200, DoneReason: "length", Output: `{"candidates":[]}`})
 	obs(llm.ModelCall{Kind: llm.CallScoreRelevance, Status: 200, DoneReason: "stop", Output: `{"score":1}`})
 	obs(llm.ModelCall{Kind: llm.CallJudgePair, Status: 500, ErrorKind: llm.CallErrorRepeatLimit})
 	obs(llm.ModelCall{Kind: llm.CallEmbed, Status: 200})
@@ -272,9 +272,10 @@ func (m *recordingModel) DigestChunk(ctx context.Context, in llm.DigestChunkInpu
 	return m.inner.DigestChunk(ctx, in)
 }
 
-func (m *recordingModel) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	m.record(llm.CallProposeCandidates)
-	return m.inner.ProposeCandidates(ctx, in)
+func (m *recordingModel) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	kind, _ := llm.ProposeCallKind(in.QuestionType)
+	m.record(kind)
+	return m.inner.ProposeQuestions(ctx, in)
 }
 
 func (m *recordingModel) JudgePairEquivalence(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
@@ -312,7 +313,7 @@ func TestMaterialRun_JSONCarriesCallTimings(t *testing.T) {
 	}
 	written := doc["data"].(map[string]any)
 	callMD, _ := written["call_markdown"].(string)
-	if !strings.Contains(callMD, "| digest_summary |") || !strings.Contains(callMD, "| propose_candidates |") {
+	if !strings.Contains(callMD, "| digest_summary |") || !strings.Contains(callMD, "| propose_open_ended |") {
 		t.Errorf("call markdown in the file:\n%s", callMD)
 	}
 	if rows, ok := written["call_summary"].([]any); !ok || len(rows) == 0 {

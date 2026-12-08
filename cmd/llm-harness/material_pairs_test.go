@@ -24,7 +24,7 @@ func quietLog() logger.Logger {
 // fakeModel es un proveedor de mentira: cada llamada se programa con una función.
 type fakeModel struct {
 	digest    func(in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
-	propose   func(in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error)
+	propose   func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
 	judgeFn   func(req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
 	relevance func(req llm.RelevanceRequest) (llm.RelevanceResult, error)
 	judged    int
@@ -36,7 +36,7 @@ func (f *fakeModel) DigestChunk(_ context.Context, in llm.DigestChunkInput) (*ll
 	return f.digest(in)
 }
 
-func (f *fakeModel) ProposeCandidates(_ context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (f *fakeModel) ProposeQuestions(_ context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return f.propose(in)
 }
 

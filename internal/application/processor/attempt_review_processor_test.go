@@ -164,7 +164,7 @@ func (m *mockLLMProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput)
 	return nil, nil
 }
 
-func (m *mockLLMProvider) ProposeCandidates(_ context.Context, _ llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockLLMProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return nil, nil
 }
 

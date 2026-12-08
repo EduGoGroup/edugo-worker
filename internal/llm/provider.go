@@ -262,7 +262,7 @@ type RelevanceResult struct {
 // evaluación (plan 043 F3, D-043.7): UN trozo del material más —encadenado— el
 // resumen del/los trozo(s) anterior(es), para que el modelo mantenga continuidad
 // sin volver a ver los trozos ya leídos. La salida (DigestChunkResult) alimenta a
-// ProposeCandidates: A "lee", B "pregunta".
+// ProposeQuestions: A "lee", B "pregunta".
 type DigestChunkInput struct {
 	// ChunkText es el trozo de material a leer (texto ya extraído y porcionado por
 	// internal/chunking; el worker no vuelve a extraer aquí).
@@ -289,22 +289,6 @@ type DigestChunkInput struct {
 type DigestChunkResult struct {
 	Artifacts materialpipeline.ChunkArtifactsV1
 	Summary   string
-}
-
-// ProposeCandidatesInput es la entrada de la llamada B ("preguntar"): SOLO las ideas
-// y el tema del trozo (jamás el texto crudo, D-043.7). A partir de ellas el modelo
-// sobregenera preguntas candidatas; el filtrado fino es del plan 044, así que aquí
-// conviene sobregenerar variedad.
-type ProposeCandidatesInput struct {
-	// Artifacts son los artefactos que produjo la llamada A (main/secondary ideas +
-	// chunk_topic). B trabaja SOLO con esto, nunca con el ChunkText original.
-	Artifacts materialpipeline.ChunkArtifactsV1
-	// Language del contenido (default "es").
-	Language string
-	// Temperature, si != nil, fuerza la temperatura del muestreo SOLO en esta llamada
-	// (mismo jitter del reintento por CALIDAD que DigestChunkInput.Temperature). nil = el
-	// provider usa su temperatura configurada.
-	Temperature *float64
 }
 
 // LLMProvider es el puerto que abstrae al modelo (local vía Ollama o remoto vía
@@ -350,12 +334,11 @@ type LLMProvider interface {
 	// valida es fallo transitorio (nunca se persiste).
 	DigestChunk(ctx context.Context, in DigestChunkInput) (*DigestChunkResult, error)
 
-	// ProposeCandidates ejecuta la llamada B ("preguntar") del pipeline (plan 043 F3,
-	// D-043.7): a partir SOLO de las ideas y el tema del trozo (nunca el texto crudo)
-	// propone 2–4 preguntas candidatas. El caller valida cada candidata contra
-	// materialpipeline.CandidatePayloadV1; sobregenerar está bien (el filtrado fino es
-	// del plan 044).
-	ProposeCandidates(ctx context.Context, in ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error)
+	// ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5, ADR 0052): a
+	// partir SOLO de las ideas y el tema del trozo propone preguntas de UN tipo. La
+	// lista puede venir vacía si las ideas no dan para ese tipo. El caller junta los
+	// cinco tipos y los pasa por materialpipeline.Consolidate.
+	ProposeQuestions(ctx context.Context, in ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
 
 	// Name identifica al provider para logs/harness (ej. "ollama", "anthropic").
 	Name() string

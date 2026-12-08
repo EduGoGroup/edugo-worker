@@ -77,9 +77,9 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 			},
 		},
 		{
-			name: "ProposeCandidates", evalCount: 1019, wantCap: "1024",
+			name: "ProposeQuestions", evalCount: 507, wantCap: "512",
 			run: func(p *Provider) error {
-				_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
+				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
 				return err
 			},
 		},
@@ -157,8 +157,8 @@ func TestGenerate_LengthCutWithClosedJSONIsDiscarded(t *testing.T) {
 			_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer})
 			return err
 		}},
-		{"ProposeCandidates", func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
+		{"ProposeQuestions", func() error {
+			_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
 			return err
 		}},
 		{"PrepareQuestion", func() error {
@@ -262,14 +262,23 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 			_, err := p.ScoreRelevance(ctx, llm.RelevanceRequest{})
 			return err
 		}},
-		{"propose_candidates", intPtr(outputCapPropose), func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
-			return err
-		}},
-		{"propose_candidates_retry", intPtr(outputCapPropose), func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{Temperature: &retry})
-			return err
-		}},
+	}
+	// The five calls of «preguntar» (HU-WORKER.5): each one, plain and retry, sends 512.
+	for _, qt := range llm.ProposeQuestionTypes() {
+		for _, temp := range []*float64{nil, &retry} {
+			name := "propose_" + qt
+			if temp != nil {
+				name += "_retry"
+			}
+			cases = append(cases, struct {
+				name    string
+				wantCap *int
+				run     func() error
+			}{name, intPtr(outputCapProposeByType), func() error {
+				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: qt, Temperature: temp})
+				return err
+			}})
+		}
 	}
 
 	for _, tc := range cases {
@@ -524,4 +533,19 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 
 func intPtr(v int) *int {
 	return &v
+}
+
+// The single «preguntar» call is gone (HU-WORKER.5, R-103): every capped kind is in the
+// closed list, which no longer names it (TestCallKinds_ClosedList), so no cap is left
+// behind for it.
+func TestOutputCaps_SingleProposeCallIsGone(t *testing.T) {
+	known := map[llm.CallKind]bool{}
+	for _, k := range llm.CallKinds() {
+		known[k] = true
+	}
+	for kind := range outputCapsByKind {
+		if !known[kind] {
+			t.Errorf("cap for %q, which is not in llm.CallKinds", kind)
+		}
+	}
 }

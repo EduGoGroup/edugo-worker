@@ -13,14 +13,19 @@ const (
 	CallPrepareQuestion    CallKind = "prepare_question"
 	// CallJudgePair is the pair judge of the short answer and also the duplicate judge
 	// of the material rail; the harness tells them apart by mode (bank or material).
-	CallJudgePair         CallKind = "judge_pair"
-	CallCheckCriterion    CallKind = "check_criterion"
-	CallExtractIdeas      CallKind = "extract_ideas"
-	CallScoreRelevance    CallKind = "score_relevance"
-	CallDigestSummary     CallKind = "digest_summary" // A1 of DigestChunk
-	CallDigestIdeas       CallKind = "digest_ideas"   // A2 of DigestChunk
-	CallProposeCandidates CallKind = "propose_candidates"
-	CallEmbed             CallKind = "embed"
+	CallJudgePair      CallKind = "judge_pair"
+	CallCheckCriterion CallKind = "check_criterion"
+	CallExtractIdeas   CallKind = "extract_ideas"
+	CallScoreRelevance CallKind = "score_relevance"
+	CallDigestSummary  CallKind = "digest_summary" // A1 of DigestChunk
+	CallDigestIdeas    CallKind = "digest_ideas"   // A2 of DigestChunk
+	// The five calls of «preguntar», one per question type (HU-WORKER.5).
+	CallProposeMultipleChoice CallKind = "propose_multiple_choice"
+	CallProposeMultipleSelect CallKind = "propose_multiple_select"
+	CallProposeTrueFalse      CallKind = "propose_true_false"
+	CallProposeShortAnswer    CallKind = "propose_short_answer"
+	CallProposeOpenEnded      CallKind = "propose_open_ended"
+	CallEmbed                 CallKind = "embed"
 )
 
 // CallWarmup is the load request the worker sends at startup (AR-MINT.3): it asks
@@ -32,7 +37,9 @@ const CallWarmup CallKind = "warmup"
 func CallKinds() []CallKind {
 	return []CallKind{
 		CallGenerateAssessment, CallReviewAnswer, CallPrepareQuestion, CallJudgePair, CallCheckCriterion,
-		CallExtractIdeas, CallScoreRelevance, CallDigestSummary, CallDigestIdeas, CallProposeCandidates, CallEmbed,
+		CallExtractIdeas, CallScoreRelevance, CallDigestSummary, CallDigestIdeas,
+		CallProposeMultipleChoice, CallProposeMultipleSelect, CallProposeTrueFalse, CallProposeShortAnswer, CallProposeOpenEnded,
+		CallEmbed,
 	}
 }
 

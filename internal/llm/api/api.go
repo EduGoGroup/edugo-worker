@@ -199,10 +199,14 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	return &llm.DigestChunkResult{Artifacts: artifacts, Summary: summary}, nil
 }
 
-// ProposeCandidates ejecuta la llamada B ("preguntar") del pipeline (plan 043 F3).
-// Mismo camino: build prompt → completar → ExtractJSON → ParseCandidates.
-func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	prompt := llm.BuildProposeCandidatesPrompt(in)
+// ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5): un tipo de pregunta,
+// con el MISMO prompt que el local. Mismo camino: build prompt → completar → ExtractJSON
+// → ParseCandidates. El proveedor por API no manda esquema.
+func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	prompt := llm.BuildProposeQuestionsPrompt(in)
+	if prompt == "" {
+		return nil, fmt.Errorf("tipo de pregunta sin llamada de «preguntar»: %q", in.QuestionType)
+	}
 	out, err := p.complete(ctx, prompt)
 	if err != nil {
 		// Fallo de transporte/HTTP: INFRA, sube SIN el sentinel de calidad.

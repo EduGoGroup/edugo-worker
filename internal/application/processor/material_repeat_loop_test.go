@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -23,13 +24,19 @@ const (
 	fakeSummaryOutput = `{"version":1,"chunk_topic":"fotosíntesis","summary":"La fotosíntesis convierte luz en energía química."}`
 	fakeIdeasOutput   = `{"version":1,"main_ideas":["La fotosíntesis convierte luz en energía química."],"secondary_ideas":[]}`
 	fakeProposeOutput = `{"candidates":[{"version":1,"question_type":"true_false","question_text":"¿La fotosíntesis usa luz solar?","correct_answer":"true"}]}`
+	fakeEmptyProposal = `{"candidates":[]}`
 )
 
-// Kinds of material call, told apart by the opening line of each prompt.
+// proposeTypeLine finds the type a «preguntar» prompt asks for (HU-WORKER.5).
+var proposeTypeLine = regexp.MustCompile(`"question_type" es SIEMPRE "([a-z_]+)"`)
+
+// Kinds of material call, told apart by the opening line of each prompt. «Preguntar» is
+// one kind per question type, "propose:<type>"; only the true-or-false call answers with
+// a candidate, the other four with an empty list.
 const (
 	callSummary = "summary"
 	callIdeas   = "ideas"
-	callPropose = "propose"
+	callPropose = "propose:true_false"
 )
 
 // fakeOllamaCall is one request the fake server received.
@@ -62,7 +69,13 @@ func (f *fakeOllama) handler(t *testing.T) http.HandlerFunc {
 		kind, output := callIdeas, fakeIdeasOutput
 		switch {
 		case strings.HasPrefix(body.Prompt, "Eres un generador de preguntas"):
-			kind, output = callPropose, fakeProposeOutput
+			kind, output = "propose:unknown", fakeEmptyProposal
+			if m := proposeTypeLine.FindStringSubmatch(body.Prompt); m != nil {
+				kind = "propose:" + m[1]
+			}
+			if kind == callPropose {
+				output = fakeProposeOutput
+			}
 		case strings.Contains(body.Prompt, "produces SOLO dos cosas"):
 			kind, output = callSummary, fakeSummaryOutput
 		}
@@ -91,6 +104,17 @@ func (f *fakeOllama) handler(t *testing.T) http.HandlerFunc {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"response": output, "done": true})
 	}
+}
+
+// ofPrefix returns the calls whose kind starts with prefix, in order.
+func (f *fakeOllama) ofPrefix(prefix string) []fakeOllamaCall {
+	var out []fakeOllamaCall
+	for _, c := range f.calls {
+		if strings.HasPrefix(c.kind, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // ofKind returns the calls of one kind, in order.
@@ -154,9 +178,13 @@ func TestMaterialProcess_ProposeRepeatLoop_RetriesThenEmptyAndContinues(t *testi
 
 	propose := fake.ofKind(callPropose)
 	if len(propose) != 3 {
-		t.Fatalf("se esperaban 3 llamadas a «preguntar» (2 del primer trozo y 1 del segundo), hubo %d", len(propose))
+		t.Fatalf("se esperaban 3 llamadas a «preguntar» verdadero o falso (2 del primer trozo y 1 del segundo), hubo %d", len(propose))
 	}
 	assertRetryOptions(t, propose)
+	// Los otros cuatro tipos siguen: una llamada cada uno por trozo, sin reintento.
+	if all := fake.ofPrefix("propose:"); len(all) != 3+2*4 {
+		t.Fatalf("se esperaban %d llamadas a «preguntar» en total, hubo %d", 3+2*4, len(all))
+	}
 	if pipe.saveCalls != 2 || len(pipe.savedCandidates[0]) != 0 || len(pipe.savedCandidates[1]) != 1 {
 		t.Fatalf("el primer trozo se guarda sin candidatas y el segundo con la suya: %v", pipe.savedCandidates)
 	}

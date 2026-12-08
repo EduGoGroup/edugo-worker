@@ -179,8 +179,8 @@ type digestOutcome struct {
 	err    error
 }
 
-// proposeOutcome es la salida de UNA llamada a ProposeCandidates (para probar el reintento
-// por calidad de la fase B).
+// proposeOutcome es la salida de UNA llamada a ProposeQuestions (para probar el reintento
+// por calidad de un tipo de la fase B).
 type proposeOutcome struct {
 	candidates []materialpipeline.CandidatePayloadV1
 	err        error
@@ -198,11 +198,15 @@ type mockMaterialProvider struct {
 	digestCalls    int
 	digestTemps    []*float64
 
-	candidates      []materialpipeline.CandidatePayloadV1
-	proposeErr      error
-	proposeOutcomes []proposeOutcome
-	proposeCalls    int
-	proposeTemps    []*float64
+	// candidates y proposeErr responden a TODO tipo pedido que no esté en proposeByType;
+	// el consolidador descarta las que no son del tipo pedido.
+	candidates    []materialpipeline.CandidatePayloadV1
+	proposeErr    error
+	proposeByType map[string][]proposeOutcome // salida por tipo y número de llamada
+	proposeCalls  int
+	proposeTypes  []string // el tipo de cada llamada, en orden
+	proposeTemps  []*float64
+	callsByType   map[string]int
 }
 
 func (m *mockMaterialProvider) DigestChunk(_ context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
@@ -225,19 +229,23 @@ func (m *mockMaterialProvider) DigestChunk(_ context.Context, in llm.DigestChunk
 	return m.digest, nil
 }
 
-func (m *mockMaterialProvider) ProposeCandidates(_ context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockMaterialProvider) ProposeQuestions(_ context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	if m.log != nil {
-		*m.log = append(*m.log, "ProposeCandidates")
+		*m.log = append(*m.log, "ProposeQuestions")
+	}
+	if m.callsByType == nil {
+		m.callsByType = map[string]int{}
 	}
 	m.proposeTemps = append(m.proposeTemps, in.Temperature)
-	idx := m.proposeCalls
+	m.proposeTypes = append(m.proposeTypes, in.QuestionType)
 	m.proposeCalls++
-	if len(m.proposeOutcomes) > 0 {
-		if idx >= len(m.proposeOutcomes) {
-			idx = len(m.proposeOutcomes) - 1
+	idx := m.callsByType[in.QuestionType]
+	m.callsByType[in.QuestionType]++
+	if outcomes := m.proposeByType[in.QuestionType]; len(outcomes) > 0 {
+		if idx >= len(outcomes) {
+			idx = len(outcomes) - 1
 		}
-		o := m.proposeOutcomes[idx]
-		return o.candidates, o.err
+		return outcomes[idx].candidates, outcomes[idx].err
 	}
 	if m.proposeErr != nil {
 		return nil, m.proposeErr
@@ -428,7 +436,9 @@ func TestMaterialProcess_FullFlow_Order(t *testing.T) {
 	// processing), la fase 0 GET job de nuevo (reanudación → no-op), el loop de fase 1, el
 	// fin de la fase 1 (PATCH processing/1) y, encadenada, la entrega de la fase 2 (las
 	// pasadas del reduce son fakes que no registran). Ningún PATCH done (HU-IA.5).
-	want := []string{"GetJob", "UpdateJobStatus:processing", "GetJob", "GetNextPendingChunk", "DigestChunk", "ProposeCandidates", "SaveChunkArtifacts", "GetNextPendingChunk", "UpdateJobStatus:processing", "DeliverJob"}
+	want := []string{"GetJob", "UpdateJobStatus:processing", "GetJob", "GetNextPendingChunk", "DigestChunk",
+		"ProposeQuestions", "ProposeQuestions", "ProposeQuestions", "ProposeQuestions", "ProposeQuestions",
+		"SaveChunkArtifacts", "GetNextPendingChunk", "UpdateJobStatus:processing", "DeliverJob"}
 	if len(seq) != len(want) {
 		t.Fatalf("secuencia = %v, se esperaba %v", seq, want)
 	}
@@ -470,7 +480,7 @@ func TestMaterialProcess_ArtifactsNotValidable_IsolatesChunk(t *testing.T) {
 		t.Fatalf("no debe persistirse nada con artefactos inválidos")
 	}
 	for _, c := range seq {
-		if c == "ProposeCandidates" {
+		if c == "ProposeQuestions" {
 			t.Fatalf("B no debe llamarse si A no valida; seq=%v", seq)
 		}
 		if c == "UpdateJobStatus:failed" {
@@ -666,92 +676,6 @@ func TestMaterialProcess_ZeroValidCandidates_PersistsAndContinues(t *testing.T) 
 		t.Fatalf("el summary debe persistirse para encadenar, got %q", pipe.savedSummaries[0])
 	}
 	assertPhase1EndNoDone(t, pipe)
-}
-
-func TestMaterialProcess_ProposeQualityRetry_Succeeds(t *testing.T) {
-	// Fase B: primer intento falla por CALIDAD (JSON sin cierre → llm.ErrLLMQuality); el
-	// reintento con jitter de temperatura devuelve una candidata válida.
-	qualityErr := fmt.Errorf("%w: objeto JSON sin cierre balanceado", llm.ErrLLMQuality)
-	prov := &mockMaterialProvider{
-		digest: validDigest(),
-		proposeOutcomes: []proposeOutcome{
-			{candidates: nil, err: qualityErr},
-			{candidates: []materialpipeline.CandidatePayloadV1{validCandidate()}, err: nil},
-		},
-	}
-	pipe := &mockMaterialPipeline{job: processingJob(), pending: []*m2m.NextChunk{pendingChunk("c1")}}
-
-	if err := newMaterialProcessor(onSettings(), pipe, prov).Process(context.Background(), materialEventJSON("job-1", "mat-1", "school-1")); err != nil {
-		t.Fatalf("el reintento por calidad de la fase B debía rescatar el chunk, got %v", err)
-	}
-	if prov.proposeCalls != 2 {
-		t.Fatalf("se esperaban 2 llamadas a ProposeCandidates (1 + 1 reintento), got %d", prov.proposeCalls)
-	}
-	if prov.proposeTemps[0] != nil {
-		t.Fatalf("el primer intento no debe forzar temperatura, got %v", *prov.proposeTemps[0])
-	}
-	if prov.proposeTemps[1] == nil || *prov.proposeTemps[1] != llmRetryTemperature {
-		t.Fatalf("el reintento debe usar temperatura %v (jitter), got %v", llmRetryTemperature, prov.proposeTemps[1])
-	}
-	if pipe.saveCalls != 1 || len(pipe.savedCandidates[0]) != 1 {
-		t.Fatalf("tras el reintento exitoso debe persistirse 1 candidata, got saveCalls=%d cand=%v", pipe.saveCalls, pipe.savedCandidates)
-	}
-	if len(pipe.markFailedChunks) != 0 {
-		t.Fatalf("un reintento exitoso NO debe aislar el chunk, got %v", pipe.markFailedChunks)
-	}
-}
-
-func TestMaterialProcess_ProposeQualityPersistent_PersistsEmptyAndContinues(t *testing.T) {
-	// Fase B: la propuesta muere por CALIDAD en ambos intentos. El digest ES válido, así
-	// que se persisten artefactos sin candidatas (chunk done, cadena de summary intacta),
-	// NO se marca failed y el job cierra. Sin error (no tumba el evento → no DLQ).
-	qualityErr := fmt.Errorf("%w: objeto JSON sin cierre balanceado", llm.ErrLLMQuality)
-	prov := &mockMaterialProvider{
-		digest:          validDigest(),
-		proposeOutcomes: []proposeOutcome{{candidates: nil, err: qualityErr}}, // se repite en el retry
-	}
-	pipe := &mockMaterialPipeline{job: processingJob(), pending: []*m2m.NextChunk{pendingChunk("c1")}}
-
-	if err := newMaterialProcessor(onSettings(), pipe, prov).Process(context.Background(), materialEventJSON("job-1", "mat-1", "school-1")); err != nil {
-		t.Fatalf("una propuesta sin calidad persistente NO debe tumbar el evento, got %v", err)
-	}
-	if prov.proposeCalls != 1+llmQualityRetries {
-		t.Fatalf("se esperaban %d intentos de propuesta, got %d", 1+llmQualityRetries, prov.proposeCalls)
-	}
-	if pipe.saveCalls != 1 || len(pipe.savedCandidates[0]) != 0 {
-		t.Fatalf("se esperaba 1 PUT con 0 candidatas (artefactos igual persistidos), got saveCalls=%d cand=%v", pipe.saveCalls, pipe.savedCandidates)
-	}
-	if pipe.savedSummaries[0] != validDigest().Summary {
-		t.Fatalf("el summary debe persistirse para encadenar, got %q", pipe.savedSummaries[0])
-	}
-	if len(pipe.markFailedChunks) != 0 {
-		t.Fatalf("una propuesta sin calidad NO debe marcar el chunk failed (los artefactos valen), got %v", pipe.markFailedChunks)
-	}
-	assertPhase1EndNoDone(t, pipe)
-}
-
-func TestMaterialProcess_ProposeInfraError_PropagatesNoRetry(t *testing.T) {
-	// Un fallo de INFRA en la fase B (sin sentinel de calidad) NO se reintenta ni persiste
-	// vacío: sube como transitorio para que el reintento del evento / DLQ operen igual.
-	prov := &mockMaterialProvider{
-		digest:     validDigest(),
-		proposeErr: errors.New("ollama request failed: connection refused"),
-	}
-	pipe := &mockMaterialPipeline{job: processingJob(), pending: []*m2m.NextChunk{pendingChunk("c1")}}
-
-	err := newMaterialProcessor(onSettings(), pipe, prov).Process(context.Background(), materialEventJSON("job-1", "mat-1", "school-1"))
-	if err == nil || classifyError(err) != ErrorTypeTransient {
-		t.Fatalf("un fallo de infra de la fase B debe ser transitorio, got %v", err)
-	}
-	if prov.proposeCalls != 1 {
-		t.Fatalf("un fallo de infra NO debe reintentarse in-processor, got %d llamadas", prov.proposeCalls)
-	}
-	if pipe.saveCalls != 0 {
-		t.Fatalf("un fallo de infra NO debe persistir nada, got saveCalls=%d", pipe.saveCalls)
-	}
-	if len(pipe.markFailedChunks) != 0 {
-		t.Fatalf("un fallo de infra NO debe aislar el chunk, got %v", pipe.markFailedChunks)
-	}
 }
 
 func TestMaterialProcess_SaveConflict_Continues(t *testing.T) {
