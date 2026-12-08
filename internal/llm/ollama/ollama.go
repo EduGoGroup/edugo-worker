@@ -303,16 +303,22 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 }
 
 // ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5): un tipo de pregunta,
-// con su tipo de llamada (propose_<tipo>) y su tope. Mismo camino que antes: build prompt
-// → generar → ExtractJSON → ParseCandidates. El caller consolida los cinco tipos.
+// con su tipo de llamada (propose_<tipo>), su tope y su esquema. Mismo camino que antes:
+// build prompt → generar → ExtractJSON → ParseCandidates. El caller consolida los cinco
+// tipos; la forma la revalida el contrato en Go.
 func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	kind, ok := llm.ProposeCallKind(in.QuestionType)
 	if !ok {
 		return nil, fmt.Errorf("tipo de pregunta sin llamada de «preguntar»: %q", in.QuestionType)
 	}
+	// El esquema de su tipo viaja en format: Ollama restringe la forma al generar (D3).
+	schema, err := llm.ProposeSchema(in.QuestionType)
+	if err != nil {
+		return nil, err
+	}
 	// Override opcional de temperatura (jitter del reintento por calidad de la fase B),
 	// con la semilla fija del reintento.
-	gen, err := p.generateWith(ctx, kind, llm.BuildProposeQuestionsPrompt(in), p.materialOptions(in.Temperature), jsonFormat)
+	gen, err := p.generateWith(ctx, kind, llm.BuildProposeQuestionsPrompt(in), p.materialOptions(in.Temperature), schema)
 	if err != nil {
 		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. Excepciones: el 500
 		// de repetición (ErrRepeatLimit) y el corte por longitud (ErrOutputCapped).
