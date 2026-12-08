@@ -28,7 +28,7 @@ const maxSummaryWords = 120
 // reintenta con un jitter de temperatura antes de rendirse. Solo la CALIDAD activa el
 // reintento; los fallos de INFRA (Ollama caído/timeout/5xx) siguen siendo transitorios
 // (reintento del evento / DLQ), sin reintento in-processor. La misma política gobierna la
-// fase A (digest) y la fase B (propuesta de candidatas): ambas envuelven sus errores de
+// fase A (digest) y cada llamada de la fase B (propuesta por tipo): ambas envuelven sus errores de
 // parseo con llm.ErrLLMQuality para distinguir calidad de infra. El 500 con que Ollama
 // corta un bucle de repetición del modelo es CALIDAD: el proveedor ya lo trae con el
 // sentinel (HU-IA.9).
@@ -46,14 +46,14 @@ const (
 // válida; NUNCA se persiste una salida malformada (envenenaría la generación posterior).
 var ErrInvalidChunkArtifacts = errors.New("artefactos del chunk inválidos (no cumplen el contrato v1)")
 
-// processChunk ejecuta las dos llamadas del pipeline para un chunk (A "lee", B
-// "pregunta"), valida las salidas contra el contrato v1 ANTES de persistir y guarda
+// processChunk ejecuta las llamadas del pipeline para un chunk (A "lee", B "pregunta"
+// por tipo), valida las salidas contra el contrato v1 ANTES de persistir y guarda
 // summary + artefactos + candidatas válidas. Su contrato de continuidad:
 //   - Fase A resiliente: un fallo de CALIDAD del digest se reintenta con jitter de
 //     temperatura y, si persiste, AÍSLA el chunk (failed) y devuelve nil para seguir con
 //     el siguiente; un fallo de INFRA sube intacto (transitorio → reintento del evento).
-//   - Fase B tolerante: si ninguna candidata valida (sesgo multiple_select conocido) NO
-//     es fatal: los artefactos SÍ son válidos, se persisten sin candidatas y se continúa.
+//   - Fase B tolerante: si ningún tipo deja candidatas válidas NO es fatal: los
+//     artefactos SÍ son válidos, se persisten sin candidatas y se continúa.
 //   - Un 409 en el PUT (chunk ya cerrado por redelivery) también devuelve nil (continuar).
 //
 // Jamás se persiste una salida malformada del LLM (envenenaría la generación posterior).
@@ -68,13 +68,21 @@ func (p *MaterialPipelineProcessor) processChunk(ctx context.Context, jobID stri
 		return nil
 	}
 
-	// B ("preguntar"): trabaja SOLO con los artefactos (nunca el texto crudo), con
-	// reintento por calidad. Un fallo de CALIDAD persistente NO tumba el evento: se
-	// persiste sin candidatas (el digest ES válido); un fallo de INFRA sube transitorio.
-	valid, err := p.proposeWithQualityRetry(ctx, jobID, chunk, digest.Artifacts)
+	// B ("preguntar"): una llamada por tipo, SOLO con los artefactos (nunca el texto
+	// crudo), cada una con su reintento por calidad, y el consolidador en Go
+	// (material_pipeline_propose.go). Un tipo agotado NO tumba el evento ni a los otros
+	// tipos; un fallo de INFRA sube transitorio.
+	kept, err := p.proposeByType(ctx, jobID, chunk, digest.Artifacts)
 	if err != nil {
 		return err
 	}
+	// El verificador (D2): una inferencia por candidata consolidada; la que no sale de
+	// las ideas no se guarda (material_pipeline_verify.go).
+	kept, err = p.verifyCandidates(ctx, jobID, chunk, digest.Artifacts, kept)
+	if err != nil {
+		return err
+	}
+	valid := toPayloads(kept)
 
 	// Persistir. 409 = el chunk ya lo cerró otro worker (redelivery): no es fallo, se
 	// continúa al siguiente.
@@ -92,57 +100,6 @@ func (p *MaterialPipelineProcessor) processChunk(ctx context.Context, jobID stri
 		"chunk_id", chunk.ChunkID, "job_id", jobID, "seq", chunk.Seq,
 		"candidatas_validas", len(valid), "provider", p.provider.Name())
 	return nil
-}
-
-// proposeWithQualityRetry ejecuta la fase B ("preguntar") con la misma política de
-// resiliencia que el digest: un fallo de CALIDAD de ProposeCandidates (parseo/JSON, vía
-// llm.ErrLLMQuality) se reintenta hasta llmQualityRetries veces con jitter de temperatura
-// y, si persiste, NO se propaga —el digest del chunk ES válido—: devuelve una lista vacía
-// para que el caller persista artefactos sin candidatas (chunk `done`, cadena de summary
-// preservada, NO failed). Un fallo de INFRA se propaga (transitorio → reintento del
-// evento). El caso "la llamada respondió pero ninguna candidata cumple el contrato" NO es
-// fallo: se filtra y se devuelve la lista (posiblemente vacía) sin reintentar (sesgo
-// multiple_select conocido, D-043.7).
-func (p *MaterialPipelineProcessor) proposeWithQualityRetry(ctx context.Context, jobID string, chunk *m2m.NextChunk, artifacts materialpipeline.ChunkArtifactsV1) ([]m2m.CandidatePayload, error) {
-	var lastQualityErr error
-	for attempt := 0; attempt <= llmQualityRetries; attempt++ {
-		var tempOverride *float64
-		if attempt > 0 {
-			t := llmRetryTemperature
-			tempOverride = &t
-			p.logger.Warn("propuesta de candidatas falló por calidad del LLM; se reintenta con jitter de temperatura",
-				"chunk_id", chunk.ChunkID, "job_id", jobID, "seq", chunk.Seq,
-				"intento", attempt+1, "temp_retry", llmRetryTemperature, "motivo", lastQualityErr.Error())
-		}
-
-		candidates, err := p.provider.ProposeCandidates(ctx, llm.ProposeCandidatesInput{
-			Artifacts:   artifacts,
-			Language:    materialLanguage,
-			Temperature: tempOverride,
-		})
-		if err != nil {
-			if !isQualityFailure(err) {
-				// INFRA: transitorio, sube sin reintento in-processor.
-				return nil, fmt.Errorf("LLM proponiendo candidatas del chunk %s (job %s): %w", chunk.ChunkID, jobID, err)
-			}
-			lastQualityErr = err
-			continue
-		}
-
-		valid := p.filterValidCandidates(jobID, chunk, candidates)
-		if len(valid) == 0 {
-			// CERO válidas NO es fatal (sesgo multiple_select conocido): los artefactos
-			// SÍ valen, se persisten sin candidatas para no romper la cadena de summary.
-			p.logger.Warn("chunk sin candidatas válidas tras validar; se persisten artefactos sin candidatas y se continúa (no se marca failed)",
-				"chunk_id", chunk.ChunkID, "job_id", jobID, "seq", chunk.Seq, "propuestas", len(candidates))
-		}
-		return valid, nil
-	}
-
-	// Agotados los reintentos y la propuesta sigue sin calidad: persistir sin candidatas.
-	p.logger.Warn("propuesta de candidatas sin calidad tras reintento; se persisten artefactos sin candidatas y se continúa (no se marca failed)",
-		"chunk_id", chunk.ChunkID, "job_id", jobID, "seq", chunk.Seq, "motivo", lastQualityErr.Error())
-	return nil, nil
 }
 
 // digestWithQualityRetry ejecuta la fase A ("leer") con la política de resiliencia del
@@ -253,28 +210,6 @@ func (p *MaterialPipelineProcessor) isolatePoisonedChunk(ctx context.Context, jo
 	p.logger.Warn("chunk envenenado aislado (marcado failed) tras reintento por calidad; se continúa con el siguiente",
 		"chunk_id", chunk.ChunkID, "job_id", jobID, "seq", chunk.Seq, "motivo", cause.Error())
 	return nil
-}
-
-// filterValidCandidates valida cada candidata propuesta por la fase B y devuelve solo las
-// que cumplen el contrato v1; descarta las inválidas con Warn (sobregenerar está bien,
-// D-043.7: el filtrado fino es del plan 044).
-func (p *MaterialPipelineProcessor) filterValidCandidates(jobID string, chunk *m2m.NextChunk, candidates []materialpipeline.CandidatePayloadV1) []m2m.CandidatePayload {
-	valid := make([]m2m.CandidatePayload, 0, len(candidates))
-	for i, cand := range candidates {
-		raw, merr := cand.Marshal()
-		if merr != nil {
-			p.logger.Warn("candidata no serializable, se descarta",
-				"chunk_id", chunk.ChunkID, "job_id", jobID, "idx", i, "error", merr.Error())
-			continue
-		}
-		if _, verr := materialpipeline.ValidateCandidatePayload(raw); verr != nil {
-			p.logger.Warn("candidata inválida, se descarta",
-				"chunk_id", chunk.ChunkID, "job_id", jobID, "idx", i, "motivo", verr.Error())
-			continue
-		}
-		valid = append(valid, m2m.CandidatePayload{Payload: raw})
-	}
-	return valid
 }
 
 // validateSummary comprueba el summary encadenable de la llamada A: no vacío y ≤120

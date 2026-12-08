@@ -164,8 +164,12 @@ func (m *mockLLMProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput)
 	return nil, nil
 }
 
-func (m *mockLLMProvider) ProposeCandidates(_ context.Context, _ llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockLLMProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return nil, nil
+}
+
+func (m *mockLLMProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
 }
 
 func (m *mockLLMProvider) Name() string { return "mock" }

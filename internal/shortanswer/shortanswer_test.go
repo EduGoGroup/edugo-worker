@@ -57,8 +57,12 @@ func (m *mockProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput) (*
 	return nil, nil
 }
 
-func (m *mockProvider) ProposeCandidates(_ context.Context, _ llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return nil, nil
+}
+
+func (m *mockProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
 }
 
 func (m *mockProvider) Name() string { return "mock" }

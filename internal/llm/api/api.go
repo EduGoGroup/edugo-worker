@@ -199,10 +199,14 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	return &llm.DigestChunkResult{Artifacts: artifacts, Summary: summary}, nil
 }
 
-// ProposeCandidates ejecuta la llamada B ("preguntar") del pipeline (plan 043 F3).
-// Mismo camino: build prompt → completar → ExtractJSON → ParseCandidates.
-func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	prompt := llm.BuildProposeCandidatesPrompt(in)
+// ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5): un tipo de pregunta,
+// con el MISMO prompt que el local. Mismo camino: build prompt → completar → ExtractJSON
+// → ParseCandidates. El proveedor por API no manda esquema.
+func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	prompt := llm.BuildProposeQuestionsPrompt(in)
+	if prompt == "" {
+		return nil, fmt.Errorf("tipo de pregunta sin llamada de «preguntar»: %q", in.QuestionType)
+	}
 	out, err := p.complete(ctx, prompt)
 	if err != nil {
 		// Fallo de transporte/HTTP: INFRA, sube SIN el sentinel de calidad.
@@ -217,6 +221,17 @@ func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidat
 		return nil, fmt.Errorf("%w: %v", llm.ErrLLMQuality, err)
 	}
 	return candidates, nil
+}
+
+// VerifyCandidate juzga UNA candidata con el MISMO prompt que el local (HU-WORKER.5,
+// D2). El proveedor por API no manda esquema: el veredicto se revalida al decodificar.
+func (p *Provider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	out, err := p.complete(ctx, llm.BuildVerifyCandidatePrompt(req))
+	if err != nil {
+		// Fallo de transporte/HTTP: INFRA, sube SIN el sentinel de calidad.
+		return "", err
+	}
+	return llm.DecodeVerifyOutput(out)
 }
 
 // complete enruta al backend concreto. Antes pide su turno al tope del proveedor por

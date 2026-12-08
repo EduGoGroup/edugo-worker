@@ -134,6 +134,37 @@ func TestAnthropic_ReviewCalls_NoSchemaAndRaw(t *testing.T) {
 	}
 }
 
+// The verifier (HU-WORKER.5, D2) goes with the same prompt as the local one, without a
+// schema, and its verdict is decoded and revalidated.
+func TestAnthropic_VerifyCandidate_SamePromptNoSchema(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		resp := anthropicResponse{Content: []anthropicContentBlock{{Type: "text", Text: `{"verdict":"unsupported"}`}}}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+	p, err := New(Config{Provider: ProviderAnthropic, APIKey: "k", Model: "claude-x", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := llm.VerifyCandidateRequest{Ideas: []string{"la luz"}, Language: "es"}
+	got, err := p.VerifyCandidate(context.Background(), req)
+	if err != nil || got != llm.VerifyUnsupported {
+		t.Fatalf("verdict %q, err %v", got, err)
+	}
+	raw, _ := json.Marshal(body["messages"])
+	want, _ := json.Marshal(llm.BuildVerifyCandidatePrompt(req))
+	if !strings.Contains(string(raw), strings.Trim(string(want), `"`)) {
+		t.Error("the prompt is not the local one")
+	}
+	for _, key := range []string{"output_config", "output_format"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("it must not carry %s", key)
+		}
+	}
+}
+
 // testGuard only bounds a test that hangs; no assertion depends on it elapsing.
 const testGuard = 10 * time.Second
 

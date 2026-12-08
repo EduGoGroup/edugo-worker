@@ -21,7 +21,7 @@ func TestMaterialProcess_ProposeLengthCut_RetriesThenEmptyAndContinues(t *testin
 
 	propose := fake.ofKind(callPropose)
 	if len(propose) != 3 {
-		t.Fatalf("se esperaban 3 llamadas a «preguntar» (2 del primer trozo y 1 del segundo), hubo %d", len(propose))
+		t.Fatalf("se esperaban 3 llamadas a «preguntar» verdadero o falso (2 del primer trozo y 1 del segundo), hubo %d", len(propose))
 	}
 	assertRetryOptions(t, propose)
 	assertSameNumPredict(t, propose, 1024)
@@ -55,7 +55,7 @@ func TestMaterialProcess_RepeatLoopThenLengthCut_NoThirdCall(t *testing.T) {
 
 	propose := fake.ofKind(callPropose)
 	if len(propose) != 3 {
-		t.Fatalf("se esperaban 3 llamadas a «preguntar» (2 del primer trozo, sin tercer intento, y 1 del segundo), hubo %d", len(propose))
+		t.Fatalf("se esperaban 3 llamadas a «preguntar» verdadero o falso (2 del primer trozo, sin tercer intento, y 1 del segundo), hubo %d", len(propose))
 	}
 	assertRetryOptions(t, propose)
 	assertSameNumPredict(t, propose, 1024)

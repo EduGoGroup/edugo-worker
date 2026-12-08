@@ -236,7 +236,8 @@ type chunkRun struct {
 	SecondaryIdeas []string       `json:"secondary_ideas,omitempty"`
 	Proposed       int            `json:"proposed"`
 	ProposedTypes  map[string]int `json:"proposed_types"`
-	ProposeError   string         `json:"propose_error_kind,omitempty"`
+	// ExhaustedTypes son los tipos de «preguntar» que agotaron sus intentos en el trozo.
+	ExhaustedTypes []string `json:"exhausted_types,omitempty"`
 }
 
 // candidateRun es una candidata guardada, entera, con su estado final.
@@ -314,9 +315,11 @@ type caseMetrics struct {
 		SectionsWithSelected int                `json:"sections_with_selected"`
 		Questions            []selectedQuestion `json:"selected_questions"`
 	} `json:"draft"`
-	Cost struct {
+	Propose proposeMetrics `json:"propose"`
+	Cost    struct {
 		Digest       callStats  `json:"digest"`
 		Propose      callStats  `json:"propose"`
+		Verify       callStats  `json:"verify"`
 		Judge        callStats  `json:"judge"`
 		Relevance    callStats  `json:"relevance"`
 		Embed        embedStats `json:"embed"`
@@ -354,6 +357,10 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 
 	m.Generation.ProposedTypes = map[string]int{}
 	m.Generation.DiscardedByContract = []discardedRun{}
+	m.Propose.ExhaustedByType = map[string]int{}
+	m.Propose.Verify = map[string]*verifyCounts{}
+	m.Propose.Rejected = []rejectedRun{}
+	seqOfText := map[string]int{}
 	perChunk := make([]int, 0, len(store.chunks))
 	chunkSection := map[int]int{}
 	chunkText := map[int]string{}
@@ -370,6 +377,7 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 		}
 		chunkSection[c.seq] = cr.Section
 		chunkText[c.seq] = c.text
+		seqOfText[c.text] = c.seq
 		if c.summary != nil {
 			cr.SummaryWords = len(strings.Fields(*c.summary))
 		}
@@ -383,21 +391,7 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 		if c.status == storeStatusFailed {
 			m.Generation.ChunksFailed++
 		}
-		if prop, ok := finals[c.text]; ok {
-			cr.Proposed = len(prop.Candidates)
-			cr.ProposeError = prop.ErrorKind
-			for _, pc := range prop.Candidates {
-				cr.ProposedTypes[pc.Type]++
-				m.Generation.ProposedTypes[pc.Type]++
-				if pc.Deictic != "" {
-					m.Generation.DeicticStatements++
-				}
-				if !pc.Valid {
-					m.Generation.DiscardedByContract = append(m.Generation.DiscardedByContract,
-						discardedRun{ChunkSeq: c.seq, Type: pc.Type, Issues: pc.Issues})
-				}
-			}
-		}
+		applyProposals(&m, &cr, finals[c.text])
 		if cr.ProposedTypes["open_ended"] == 0 {
 			m.Generation.ChunksWithoutOpenEnded++
 		}
@@ -454,6 +448,18 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 		d.Candidates = append(d.Candidates, cr)
 	}
 	m.Draft.SectionsWithSelected = len(sectionsHit)
+	stored := map[int]bool{}
+	for _, rec := range records {
+		stored[rec.ChunkSequence] = true
+	}
+	for _, c := range store.chunks {
+		if !stored[c.seq] {
+			m.Propose.ChunksWithoutStored++
+		}
+	}
+	res.model.mu.Lock()
+	applyVerdicts(&m, res.model.verdicts, seqOfText, chunkSection)
+	res.model.mu.Unlock()
 
 	fillReduction(&m, res)
 	fillCost(&m, res)
@@ -486,7 +492,7 @@ func fillReduction(m *caseMetrics, res *railResult) {
 // fillCost copia las cuentas de las sondas y los tiempos por fase.
 func fillCost(m *caseMetrics, res *railResult) {
 	res.model.mu.Lock()
-	m.Cost.Digest, m.Cost.Propose = res.model.digest, res.model.propose
+	m.Cost.Digest, m.Cost.Propose, m.Cost.Verify = res.model.digest, res.model.propose, res.model.verify
 	m.Cost.Judge, m.Cost.Relevance = res.model.judge, res.model.relevance
 	res.model.mu.Unlock()
 	m.Cost.Embed = res.embedder.stats

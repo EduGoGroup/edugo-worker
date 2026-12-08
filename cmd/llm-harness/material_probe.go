@@ -16,11 +16,13 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// railModel es lo que el riel de material necesita del proveedor LOCAL: las dos
-// llamadas de la fase 1 y los dos jueces de la fase 2. *ollama.Provider lo cumple.
+// railModel es lo que el riel de material necesita del proveedor LOCAL: las llamadas de
+// la fase 1 («leer», «preguntar» por tipo y el verificador) y los dos jueces de la fase 2.
+// *ollama.Provider lo cumple.
 type railModel interface {
 	DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
-	ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error)
+	ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
+	VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
 	JudgePairEquivalence(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
 	ScoreRelevance(ctx context.Context, req llm.RelevanceRequest) (llm.RelevanceResult, error)
 	Name() string
@@ -82,14 +84,15 @@ type proposedCandidate struct {
 	Deictic string `json:"deictic,omitempty"`
 }
 
-// proposal es una llamada a «preguntar» y lo que devolvió.
+// proposal es una llamada a «preguntar» (de un tipo) y lo que devolvió.
 type proposal struct {
-	ChunkText  string              `json:"-"`
-	Retry      bool                `json:"retry"`
-	ErrorKind  string              `json:"error_kind,omitempty"`
-	Error      string              `json:"error,omitempty"`
-	GivenIdeas []string            `json:"given_ideas"`
-	Candidates []proposedCandidate `json:"candidates"`
+	ChunkText    string              `json:"-"`
+	QuestionType string              `json:"question_type"`
+	Retry        bool                `json:"retry"`
+	ErrorKind    string              `json:"error_kind,omitempty"`
+	Error        string              `json:"error,omitempty"`
+	GivenIdeas   []string            `json:"given_ideas"`
+	Candidates   []proposedCandidate `json:"candidates"`
 }
 
 // probeModel envuelve el proveedor del riel.
@@ -99,10 +102,12 @@ type probeModel struct {
 	mu        sync.Mutex
 	digest    callStats
 	propose   callStats
+	verify    callStats
 	judge     callStats
 	relevance callStats
 	lastChunk string // el texto del último trozo leído: «preguntar» no lo recibe
 	proposals []proposal
+	verdicts  []verification
 }
 
 func newProbeModel(inner railModel) *probeModel { return &probeModel{inner: inner} }
@@ -119,17 +124,18 @@ func (p *probeModel) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (
 	return res, err
 }
 
-func (p *probeModel) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (p *probeModel) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	start := time.Now()
-	cands, err := p.inner.ProposeCandidates(ctx, in)
+	cands, err := p.inner.ProposeQuestions(ctx, in)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.propose.add(time.Since(start), err, in.Temperature != nil)
 	prop := proposal{
-		ChunkText:  p.lastChunk,
-		Retry:      in.Temperature != nil,
-		GivenIdeas: append(append([]string{}, in.Artifacts.MainIdeas...), in.Artifacts.SecondaryIdeas...),
-		Candidates: []proposedCandidate{},
+		ChunkText:    p.lastChunk,
+		QuestionType: in.QuestionType,
+		Retry:        in.Temperature != nil,
+		GivenIdeas:   append(append([]string{}, in.Artifacts.MainIdeas...), in.Artifacts.SecondaryIdeas...),
+		Candidates:   []proposedCandidate{},
 	}
 	if err != nil {
 		prop.ErrorKind = classifyModelError(err)
@@ -185,14 +191,26 @@ func (p *probeModel) ScoreRelevance(ctx context.Context, req llm.RelevanceReques
 	return res, err
 }
 
-// finalProposals devuelve, por texto de trozo, la ÚLTIMA llamada a «preguntar»: la
-// que el procesador usó (si la primera salió inválida, la segunda es su reintento).
-func (p *probeModel) finalProposals() map[string]proposal {
+// finalProposals devuelve, por texto de trozo, la ÚLTIMA llamada a «preguntar» de cada
+// tipo, en el orden en que se pidieron los tipos: la que el procesador usó (si la
+// primera salió inválida, la segunda es su reintento).
+func (p *probeModel) finalProposals() map[string][]proposal {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make(map[string]proposal, len(p.proposals))
+	out := make(map[string][]proposal, len(p.proposals))
 	for _, prop := range p.proposals {
-		out[prop.ChunkText] = prop
+		list := out[prop.ChunkText]
+		replaced := false
+		for i := range list {
+			if list[i].QuestionType == prop.QuestionType {
+				list[i] = prop
+				replaced = true
+			}
+		}
+		if !replaced {
+			list = append(list, prop)
+		}
+		out[prop.ChunkText] = list
 	}
 	return out
 }

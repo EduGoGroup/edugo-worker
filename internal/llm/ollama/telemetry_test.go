@@ -103,12 +103,17 @@ func TestGenerate_KindPerMethod(t *testing.T) {
 	_, _ = p.ExtractIdeas(ctx, llm.ExtractIdeasRequest{})
 	_, _ = p.ScoreRelevance(ctx, llm.RelevanceRequest{})
 	_, _ = p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
-	_, _ = p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
+	for _, qt := range llm.ProposeQuestionTypes() {
+		_, _ = p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: qt})
+	}
+	_, _ = p.VerifyCandidate(ctx, llm.VerifyCandidateRequest{})
 
 	want := []llm.CallKind{
 		llm.CallGenerateAssessment, llm.CallReviewAnswer, llm.CallPrepareQuestion, llm.CallJudgePair,
 		llm.CallCheckCriterion, llm.CallExtractIdeas, llm.CallScoreRelevance,
-		llm.CallDigestSummary, llm.CallDigestIdeas, llm.CallProposeCandidates,
+		llm.CallDigestSummary, llm.CallDigestIdeas,
+		llm.CallProposeMultipleChoice, llm.CallProposeMultipleSelect, llm.CallProposeTrueFalse,
+		llm.CallProposeShortAnswer, llm.CallProposeOpenEnded, llm.CallVerifyCandidate,
 	}
 	calls := log.all()
 	if len(calls) != len(want) {
@@ -130,8 +135,8 @@ func TestGenerate_LengthCutKeepsTextAndBehaviour(t *testing.T) {
 	withObserver := New(Config{BaseURL: srv.URL, Model: "m", OnCall: log.observe})
 	withoutObserver := New(Config{BaseURL: srv.URL, Model: "m"})
 
-	_, errWith := withObserver.ProposeCandidates(context.Background(), llm.ProposeCandidatesInput{})
-	_, errWithout := withoutObserver.ProposeCandidates(context.Background(), llm.ProposeCandidatesInput{})
+	_, errWith := withObserver.ProposeQuestions(context.Background(), llm.ProposeQuestionsInput{QuestionType: "true_false"})
+	_, errWithout := withoutObserver.ProposeQuestions(context.Background(), llm.ProposeQuestionsInput{QuestionType: "true_false"})
 	if errWith == nil || errWithout == nil {
 		t.Fatalf("a cut JSON must fail: with=%v without=%v", errWith, errWithout)
 	}

@@ -32,8 +32,8 @@ func TestKeepAlive_EveryRequestCarriesIt(t *testing.T) {
 				}
 				paths[r.Path]++
 			}
-			if paths["/api/generate"] != 15 || paths["/api/embed"] != 1 {
-				t.Errorf("expected 15 generate and 1 embed requests, got %v", paths)
+			if paths["/api/generate"] != 25 || paths["/api/embed"] != 1 {
+				t.Errorf("expected 25 generate and 1 embed requests, got %v", paths)
 			}
 		})
 	}

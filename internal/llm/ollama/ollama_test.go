@@ -279,8 +279,8 @@ func TestGenerate_RepeatLimit500IsQuality(t *testing.T) {
 	ctx := context.Background()
 
 	calls := map[string]func() error{
-		"ProposeCandidates": func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{})
+		"ProposeQuestions": func() error {
+			_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
 			return err
 		},
 		"DigestChunk": func() error {
@@ -353,7 +353,7 @@ func TestGenerate_SeedOnlyOnMaterialRetry(t *testing.T) {
 	if _, err := p.DigestChunk(ctx, llm.DigestChunkInput{Temperature: &retry}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{Temperature: &retry}); err != nil {
+	if _, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false", Temperature: &retry}); err != nil {
 		t.Fatal(err)
 	}
 	seeded := options(0)
@@ -371,7 +371,10 @@ func TestGenerate_SeedOnlyOnMaterialRetry(t *testing.T) {
 	mark := len(bodies)
 	unseeded := []func() error{
 		func() error { _, err := p.DigestChunk(ctx, llm.DigestChunkInput{}); return err },
-		func() error { _, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{}); return err },
+		func() error {
+			_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
+			return err
+		},
 		func() error { _, err := p.ReviewAnswer(ctx, llm.ReviewRequest{Temperature: &retry}); return err },
 		func() error {
 			_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{Temperature: &retry})

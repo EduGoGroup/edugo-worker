@@ -74,7 +74,7 @@ func (b *bytesRecorder) handler(t *testing.T) http.Handler {
 }
 
 // TestRequestBytes_MatchGolden pins the bytes of every request the Ollama client sends:
-// the ten generation kinds, the temperature (and seed) retries, and embed. Telemetry must
+// every generation kind, the temperature (and seed) retries, and embed. Telemetry must
 // not change a single byte (AR-MINT.2).
 func TestRequestBytes_MatchGolden(t *testing.T) {
 	// Without an observer (today's behaviour) and with one: the bytes are the same.
@@ -234,19 +234,53 @@ func captureRequests(t *testing.T, onCall llm.ModelCallObserver, keepAlive time.
 			_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "texto del trozo", Language: "es", Temperature: &retry})
 			return err
 		}},
-		{"propose_candidates", func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{Artifacts: artifacts, Language: "es"})
-			return err
-		}},
-		{"propose_candidates_retry", func() error {
-			_, err := p.ProposeCandidates(ctx, llm.ProposeCandidatesInput{Artifacts: artifacts, Language: "es", Temperature: &retry})
-			return err
-		}},
-		{"embed", func() error {
-			_, err := emb.Embed(ctx, []string{"uno", "dos"})
-			return err
-		}},
 	}
+	// «Preguntar» por tipo (HU-WORKER.5): five calls, each plain and retry, where the
+	// single call used to be.
+	for _, qt := range llm.ProposeQuestionTypes() {
+		for _, temp := range []*float64{nil, &retry} {
+			name := "propose_" + qt
+			if temp != nil {
+				name += "_retry"
+			}
+			calls = append(calls, struct {
+				name string
+				run  func() error
+			}{name, func() error {
+				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{Artifacts: artifacts, QuestionType: qt, Language: "es", Temperature: temp})
+				return err
+			}})
+		}
+	}
+	// The verifier of each candidate (HU-WORKER.5, D2), plain and retry.
+	verifyReq := llm.VerifyCandidateRequest{
+		Ideas: []string{"idea uno", "idea dos"},
+		Candidate: materialpipeline.CandidatePayloadV1{Version: 1, QuestionType: "multiple_choice", QuestionText: "¿Cuál es la idea uno?",
+			Options: []string{"idea uno", "idea dos", "tema", "otra"}, CorrectAnswer: json.RawMessage(`"idea uno"`)},
+		Language: "es",
+	}
+	for _, temp := range []*float64{nil, &retry} {
+		name := "verify_candidate"
+		if temp != nil {
+			name += "_retry"
+		}
+		req := verifyReq
+		req.Temperature = temp
+		calls = append(calls, struct {
+			name string
+			run  func() error
+		}{name, func() error {
+			_, err := p.VerifyCandidate(ctx, req)
+			return err
+		}})
+	}
+	calls = append(calls, struct {
+		name string
+		run  func() error
+	}{"embed", func() error {
+		_, err := emb.Embed(ctx, []string{"uno", "dos"})
+		return err
+	}})
 	for _, c := range calls {
 		rec.setName(c.name)
 		// The method's own verdict on the stand-in output is not what this test pins.
@@ -256,9 +290,9 @@ func captureRequests(t *testing.T, onCall llm.ModelCallObserver, keepAlive time.
 	rec.mu.Lock()
 	got := rec.captured
 	rec.mu.Unlock()
-	// Fourteen calls, two of them DigestChunk with two requests each.
-	if len(got) != 16 {
-		t.Fatalf("expected 16 requests, got %d", len(got))
+	// Twenty-four calls, two of them DigestChunk with two requests each.
+	if len(got) != 26 {
+		t.Fatalf("expected 26 requests, got %d", len(got))
 	}
 	return got
 }

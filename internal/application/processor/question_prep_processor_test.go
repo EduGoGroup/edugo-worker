@@ -100,8 +100,12 @@ func (m *mockPrepProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput
 	return nil, nil
 }
 
-func (m *mockPrepProvider) ProposeCandidates(_ context.Context, _ llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
+func (m *mockPrepProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 	return nil, nil
+}
+
+func (m *mockPrepProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	return llm.VerifySupported, nil
 }
 
 func (m *mockPrepProvider) Name() string { return "mock-prep" }

@@ -98,3 +98,66 @@ func TestSourceIdeasSubset(t *testing.T) {
 		t.Fatalf("sin source_ideas: %d de %d", ok, total)
 	}
 }
+
+// HU-WORKER.5: las llamadas finales de «preguntar» de un trozo, una por tipo, se cuentan
+// juntas; un tipo agotado queda dicho, y el trozo sin ninguna candidata también.
+func TestApplyProposals_CountsByType(t *testing.T) {
+	newMetrics := func() *caseMetrics {
+		var m caseMetrics
+		m.Generation.ProposedTypes = map[string]int{}
+		m.Generation.DiscardedByContract = []discardedRun{}
+		m.Propose.ExhaustedByType = map[string]int{}
+		return &m
+	}
+	m := newMetrics()
+	cr := chunkRun{Seq: 4, ProposedTypes: map[string]int{}}
+	applyProposals(m, &cr, []proposal{
+		{QuestionType: "multiple_choice", Candidates: []proposedCandidate{{Type: "multiple_choice", Valid: true}}},
+		{QuestionType: "true_false", ErrorKind: errKindInvalidOutput},
+		{QuestionType: "short_answer", Candidates: []proposedCandidate{{Type: "true_false", Valid: true}, {Type: "short_answer", Valid: false, Issues: []string{"x"}}}},
+		{QuestionType: "open_ended", Candidates: []proposedCandidate{}},
+	})
+	if cr.Proposed != 3 || len(cr.ExhaustedTypes) != 1 || cr.ExhaustedTypes[0] != "true_false" {
+		t.Fatalf("chunk: %+v", cr)
+	}
+	if m.Propose.ExhaustedByType["true_false"] != 1 || m.Propose.ChunksWithoutProposed != 0 {
+		t.Fatalf("propose: %+v", m.Propose)
+	}
+	// Una fuera de contrato y una de otro tipo: dos descartes, con su motivo.
+	if d := m.Generation.DiscardedByContract; len(d) != 2 || d[0].ChunkSeq != 4 || d[0].Issues[0] != "tipo distinto del pedido: short_answer" || d[1].Issues[0] != "x" {
+		t.Fatalf("discarded: %+v", d)
+	}
+
+	empty := newMetrics()
+	cr2 := chunkRun{Seq: 5, ProposedTypes: map[string]int{}}
+	applyProposals(empty, &cr2, []proposal{{QuestionType: "open_ended", ErrorKind: errKindInvalidOutput}, {QuestionType: "true_false"}})
+	if empty.Propose.ChunksWithoutProposed != 1 || cr2.Proposed != 0 {
+		t.Fatalf("a chunk without candidates: %+v", empty.Propose)
+	}
+}
+
+// The verifier counts by type, from the last call of each candidate, and keeps the
+// rejected ones whole (HU-WORKER.5, D2).
+func TestApplyVerdicts_CountsByTypeAndKeepsRejected(t *testing.T) {
+	var m caseMetrics
+	m.Propose.Verify = map[string]*verifyCounts{}
+	m.Propose.Rejected = []rejectedRun{}
+	a, b := json.RawMessage(`{"q":"a"}`), json.RawMessage(`{"q":"b"}`)
+	applyVerdicts(&m, []verification{
+		{ChunkText: "t1", QuestionType: "true_false", Payload: a, Verdict: "supported"},
+		{ChunkText: "t1", QuestionType: "short_answer", Payload: b, ErrorKind: errKindInvalidOutput},
+		{ChunkText: "t1", QuestionType: "short_answer", Payload: b, Retry: true, Verdict: "unsupported"},
+		{ChunkText: "t2", QuestionType: "true_false", Payload: a, ErrorKind: errKindInvalidOutput},
+		{ChunkText: "t2", QuestionType: "true_false", Payload: a, Retry: true, ErrorKind: errKindInvalidOutput},
+	}, map[string]int{"t1": 0, "t2": 3}, map[int]int{0: 1, 3: 2})
+
+	if tf := m.Propose.Verify["true_false"]; tf == nil || tf.Verified != 1 || tf.Unverified != 1 || tf.Rejected != 0 {
+		t.Fatalf("true_false: %+v", tf)
+	}
+	if sa := m.Propose.Verify["short_answer"]; sa == nil || sa.Rejected != 1 || sa.Verified != 0 || sa.Unverified != 0 {
+		t.Fatalf("short_answer: %+v", sa)
+	}
+	if r := m.Propose.Rejected; len(r) != 1 || r[0].ChunkSeq != 0 || r[0].Section != 1 || string(r[0].Payload) != `{"q":"b"}` {
+		t.Fatalf("rejected: %+v", r)
+	}
+}

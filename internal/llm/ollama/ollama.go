@@ -302,14 +302,23 @@ func (p *Provider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*l
 	return llm.CombineDigestParts(summaryPart, ideasPart), nil
 }
 
-// ProposeCandidates ejecuta la llamada B ("preguntar") del pipeline (plan 043 F3).
-// Mismo camino: build prompt → generar → ExtractJSON → ParseCandidates. El caller valida
-// cada candidata contra CandidatePayloadV1.
-func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidatesInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	prompt := llm.BuildProposeCandidatesPrompt(in)
+// ProposeQuestions ejecuta UNA llamada de «preguntar» (HU-WORKER.5): un tipo de pregunta,
+// con su tipo de llamada (propose_<tipo>), su tope y su esquema. Mismo camino que antes:
+// build prompt → generar → ExtractJSON → ParseCandidates. El caller consolida los cinco
+// tipos; la forma la revalida el contrato en Go.
+func (p *Provider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	kind, ok := llm.ProposeCallKind(in.QuestionType)
+	if !ok {
+		return nil, fmt.Errorf("tipo de pregunta sin llamada de «preguntar»: %q", in.QuestionType)
+	}
+	// El esquema de su tipo viaja en format: Ollama restringe la forma al generar (D3).
+	schema, err := llm.ProposeSchema(in.QuestionType)
+	if err != nil {
+		return nil, err
+	}
 	// Override opcional de temperatura (jitter del reintento por calidad de la fase B),
 	// con la semilla fija del reintento.
-	gen, err := p.generateWith(ctx, llm.CallProposeCandidates, prompt, p.materialOptions(in.Temperature), jsonFormat)
+	gen, err := p.generateWith(ctx, kind, llm.BuildProposeQuestionsPrompt(in), p.materialOptions(in.Temperature), schema)
 	if err != nil {
 		// Transporte o HTTP: INFRA, sube SIN el sentinel de calidad. Excepciones: el 500
 		// de repetición (ErrRepeatLimit) y el corte por longitud (ErrOutputCapped).
@@ -324,6 +333,18 @@ func (p *Provider) ProposeCandidates(ctx context.Context, in llm.ProposeCandidat
 		return nil, fmt.Errorf("%w: %v", llm.ErrLLMQuality, err)
 	}
 	return candidates, nil
+}
+
+// VerifyCandidate juzga UNA candidata ya consolidada (HU-WORKER.5, D2): si su respuesta
+// marcada sale de las ideas del trozo. Esquema de veredicto en format y las opciones del
+// material (el reintento de calidad trae temperatura y semilla). Una salida sin veredicto
+// válido es un error de calidad; transporte y HTTP suben como INFRA.
+func (p *Provider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	gen, err := p.generateWith(ctx, llm.CallVerifyCandidate, llm.BuildVerifyCandidatePrompt(req), p.materialOptions(req.Temperature), llm.VerifySchema.JSON())
+	if err != nil {
+		return "", err
+	}
+	return llm.DecodeVerifyOutput(gen.text)
 }
 
 // generate ejecuta POST /api/generate con la temperatura por instancia del provider.
