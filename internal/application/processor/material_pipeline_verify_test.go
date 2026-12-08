@@ -9,6 +9,7 @@ import (
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
 // HU-WORKER.5, D2: el verificador de candidatas, con el proveedor doble (ningún modelo).
@@ -123,5 +124,27 @@ func TestVerify_NoCandidates_NoCalls(t *testing.T) {
 
 	if prov.verifyCalls != 0 {
 		t.Fatalf("verify calls %d, want 0", prov.verifyCalls)
+	}
+}
+
+// Lo que el consolidador descartó (fuera de contrato o de otro tipo) no llega al
+// verificador: una llamada por candidata que pasó el contrato, ni una más.
+func TestVerify_DiscardedNeverReachTheVerifier(t *testing.T) {
+	outcomes := oneOfEach()
+	broken := validCandidate()
+	broken.CorrectAnswer = nil
+	// «verdadero o falso» trae una rota y una de otro tipo además de la suya.
+	other := outcomes["short_answer"][0].candidates[0]
+	outcomes["true_false"] = []proposeOutcome{{candidates: append([]materialpipeline.CandidatePayloadV1{broken, other}, outcomes["true_false"][0].candidates...)}}
+	prov := &mockMaterialProvider{digest: validDigest(), proposeByType: outcomes}
+	pipe := runOneChunk(t, prov)
+
+	if prov.verifyCalls != 5 || len(pipe.savedCandidates[0]) != 5 {
+		t.Fatalf("verify calls %d, saved %d; want 5 and 5", prov.verifyCalls, len(pipe.savedCandidates[0]))
+	}
+	for i, req := range prov.verifyRequests {
+		if req.Candidate.QuestionType != allTypes[i] {
+			t.Errorf("call %d judged %q, want %q", i, req.Candidate.QuestionType, allTypes[i])
+		}
 	}
 }
