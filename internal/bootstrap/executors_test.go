@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +15,8 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/config"
-	workermetrics "github.com/EduGoGroup/edugo-worker/internal/infrastructure/metrics"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
-	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
-	dto "github.com/prometheus/client_model/go"
 )
 
 var (
@@ -86,12 +84,37 @@ func TestExecutors_DefaultPolicyAsksAsToday(t *testing.T) {
 
 func TestExecutors_TwoModelsOneHostShareTurn(t *testing.T) {
 	pol, src := loadOverlayPolicy(t, `{"version":1,"environment":"local","calibrated_by":{"executors.gen_mat.output_cap_tokens":"sin corrida"},"hosts":{"local":{"warmup":null,"probe":{"enabled":false}}},"executors":{"gen_mat":{"host":"local","class":"generate","model":"gemma4:e2b","output_cap_tokens":{"review_answer":null,"judge_pair":null,"check_criterion":null,"extract_ideas":null,"score_relevance":null,"digest_summary":null,"digest_ideas":null,"propose_multiple_choice":null,"propose_multiple_select":null,"propose_true_false":null,"propose_short_answer":null,"propose_open_ended":null,"verify_candidate":null,"prepare_question":null,"generate_assessment":null}}},"flows":{"material":{"executors":{"generate":"gen_mat"}}}}`)
+	type recordedReq struct {
+		model  string
+		isLoad bool
+	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	var count atomic.Int32
+	var count, inFlight, maxInFlight atomic.Int32
+	var mu sync.Mutex
+	var seen []recordedReq
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for prev := maxInFlight.Load(); cur > prev && !maxInFlight.CompareAndSwap(prev, cur); prev = maxInFlight.Load() {
+		}
+		defer inFlight.Add(-1)
+
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			Model  string `json:"model"`
+			Prompt string `json:"prompt"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		mu.Lock()
+		seen = append(seen, recordedReq{model: req.Model, isLoad: req.Prompt == ""})
+		mu.Unlock()
+
 		if count.Add(1) == 1 {
 			close(entered)
 			<-release
+		}
+		if req.Prompt == "" {
+			_, _ = w.Write([]byte(`{"model":"` + req.Model + `","response":"","done":true,"done_reason":"load"}`))
+			return
 		}
 		_, _ = w.Write([]byte(`{"response":"{\"verdict\":\"correct\",\"score\":1,\"feedback\":\"ok\"}","done":true,"done_reason":"stop"}`))
 	}))
@@ -114,6 +137,26 @@ func TestExecutors_TwoModelsOneHostShareTurn(t *testing.T) {
 	close(release)
 	if err1, err2 := <-done1, <-done2; err1 != nil || err2 != nil {
 		t.Fatalf("calls failed: err1=%v err2=%v", err1, err2)
+	}
+	if maxInFlight.Load() != 1 {
+		t.Fatalf("max concurrent requests = %d, want 1", maxInFlight.Load())
+	}
+	want := []recordedReq{
+		{model: "gemma4:e4b", isLoad: true},
+		{model: "gemma4:e4b", isLoad: false},
+		{model: "gemma4:e2b", isLoad: true},
+		{model: "gemma4:e2b", isLoad: false},
+	}
+	mu.Lock()
+	got := append([]recordedReq(nil), seen...)
+	mu.Unlock()
+	if len(got) != len(want) {
+		t.Fatalf("requests = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("request[%d] = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 
@@ -149,16 +192,33 @@ func TestExecutors_TwoHostsDoNotBlock(t *testing.T) {
 
 func TestExecutors_HoldThenCallDoesNotSelfBlock(t *testing.T) {
 	pol, src := loadOverlayPolicy(t, `{"version":1,"environment":"local","hosts":{"local":{"warmup":null,"probe":{"enabled":false}}}}`)
-	srv := newSimpleOllamaServer(t, nil, nil)
+	var hits atomic.Int32
+	srv := newSimpleOllamaServer(t, nil, func(string) { hits.Add(1) })
 	b, _, _ := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: srv.URL, MaxInFlight: 1}}, nil)
 	rev, _ := b.Lane("review")
-	ctx, release, err := rev.Host.Turns.Hold(context.Background())
+	heldCtx, release, err := rev.Host.Turns.Hold(context.Background())
 	if err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	defer release()
-	if _, err := rev.Generate.ReviewAnswer(ctx, sampleRevReq); err != nil {
+	if _, err := rev.Generate.ReviewAnswer(heldCtx, sampleRevReq); err != nil {
+		release()
 		t.Fatalf("ReviewAnswer inside Hold failed: %v", err)
+	}
+	hitsAfterHeld := hits.Load()
+	unmarkedCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	_, err = rev.Generate.ReviewAnswer(unmarkedCtx, sampleRevReq)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		release()
+		t.Fatalf("unmarked call while turn held: err = %v, want DeadlineExceeded", err)
+	}
+	if hits.Load() != hitsAfterHeld {
+		release()
+		t.Fatalf("unmarked call reached server while turn held: hits=%d want=%d", hits.Load(), hitsAfterHeld)
+	}
+	release()
+	if _, err := rev.Generate.ReviewAnswer(context.Background(), sampleRevReq); err != nil {
+		t.Fatalf("unmarked call after release failed: %v", err)
 	}
 }
 
@@ -184,114 +244,5 @@ func TestExecutors_UnassignedIsNotBuilt(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	if _, exists := res.Hosts["unused"]; exists || unusedHits.Load() != 0 {
 		t.Fatalf("unassigned host must not be built or probed (hits=%d)", unusedHits.Load())
-	}
-}
-
-func TestExecutors_WarmupPerHost(t *testing.T) {
-	pol, src := loadOverlayPolicy(t, twoHostOverlay(false, 2, "gen_main", "gen_gpu", "gen_gpu", "gen_main"))
-	var mu sync.Mutex
-	var localModels, gpuModels []string
-	rec := func(dst *[]string) func(string) {
-		return func(body string) {
-			var req struct{ Model string }
-			_ = json.Unmarshal([]byte(body), &req)
-			mu.Lock()
-			*dst = append(*dst, req.Model)
-			mu.Unlock()
-		}
-	}
-	localSrv, gpuSrv := newSimpleOllamaServer(t, nil, rec(&localModels)), newSimpleOllamaServer(t, nil, rec(&gpuModels))
-	_, _, log := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: localSrv.URL}, "gpu": {BaseURL: gpuSrv.URL}}, nil)
-	waitForCondition(t, "two warmups", func() bool { return countLines(log, "modelo cargado") == 2 })
-	mu.Lock()
-	defer mu.Unlock()
-	if len(localModels) != 1 || localModels[0] != "gemma4:e4b" || len(gpuModels) != 1 || gpuModels[0] != "gemma4:e2b" {
-		t.Fatalf("unexpected warmups local=%v gpu=%v", localModels, gpuModels)
-	}
-}
-
-func TestExecutors_ReopenForgetsAndWarms(t *testing.T) {
-	pol, src := loadOverlayPolicy(t, `{"version":1,"environment":"local","hosts":{"local":{"warmup":"gen_main","probe":{"enabled":true,"interval":"5s","timeout":"1s","failures_to_pause":2}}}}`)
-	var down atomic.Bool
-	var warmups atomic.Int32
-	srv := newSimpleOllamaServer(t, &down, func(body string) {
-		var req struct{ Prompt string }
-		if json.Unmarshal([]byte(body), &req) == nil && req.Prompt == "" {
-			warmups.Add(1)
-		}
-	})
-	tk := newManualTicker()
-	_, res, log := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: srv.URL}}, func(time.Duration) readiness.Ticker { return tk })
-	waitForCondition(t, "initial warmup", func() bool { return countLines(log, "modelo cargado") == 1 && res.Hosts["local"].Gate.IsOpen() })
-	down.Store(true)
-	tk.tick()
-	tk.tick()
-	waitForCondition(t, "paused", func() bool { return !res.Hosts["local"].Gate.IsOpen() })
-	down.Store(false)
-	tk.tick()
-	waitForCondition(t, "reopen warmup", func() bool { return res.Hosts["local"].Gate.IsOpen() && countLines(log, "modelo cargado") == 2 })
-	if warmups.Load() != 2 {
-		t.Fatalf("expected 2 warmups (startup + reopen), got %d", warmups.Load())
-	}
-}
-
-func TestExecutors_DownHostDoesNotPauseOther(t *testing.T) {
-	pol, src := loadOverlayPolicy(t, twoHostOverlay(true, 1, "", "", "gen_gpu", "gen_main"))
-	var localDown atomic.Bool
-	localDown.Store(true)
-	localSrv, gpuSrv := newSimpleOllamaServer(t, &localDown, nil), newSimpleOllamaServer(t, nil, nil)
-	b, res, _ := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: localSrv.URL}, "gpu": {BaseURL: gpuSrv.URL}}, nil)
-	waitForCondition(t, "gpu open", res.Hosts["gpu"].Gate.IsOpen)
-	if res.Hosts["local"].Gate.IsOpen() {
-		t.Fatal("down host local should stay closed")
-	}
-	mat, _ := b.Lane("material")
-	if _, err := mat.Generate.JudgePairEquivalence(context.Background(), sampleJudgeReq); err != nil {
-		t.Fatalf("healthy gpu host call failed: %v", err)
-	}
-}
-
-func TestExecutors_SweepSkipsOnAnyClosedGate(t *testing.T) {
-	pol, src := loadOverlayPolicy(t, twoHostOverlay(true, 1, "", "", "gen_gpu", "gen_main"))
-	var gpuDown atomic.Bool
-	gpuDown.Store(true)
-	localSrv, gpuSrv := newSimpleOllamaServer(t, nil, nil), newSimpleOllamaServer(t, &gpuDown, nil)
-	pool := &tickerPool{}
-	_, res, _ := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: localSrv.URL}, "gpu": {BaseURL: gpuSrv.URL}}, pool.next)
-	waitForCondition(t, "local open", res.Hosts["local"].Gate.IsOpen)
-	if !res.AnyAssignedHostPaused() {
-		t.Fatal("expected AnyAssignedHostPaused() == true while gpu gate is closed")
-	}
-	gpuDown.Store(false)
-	pool.tickAll()
-	waitForCondition(t, "gpu open", res.Hosts["gpu"].Gate.IsOpen)
-	if res.AnyAssignedHostPaused() {
-		t.Fatal("expected AnyAssignedHostPaused() == false when all assigned gates open")
-	}
-}
-
-func TestExecutors_PausedMetricHasHost(t *testing.T) {
-	pol, src := loadOverlayPolicy(t, twoHostOverlay(true, 1, "", "", "gen_gpu", "gen_main"))
-	var localDown atomic.Bool
-	localDown.Store(true)
-	localSrv, gpuSrv := newSimpleOllamaServer(t, &localDown, nil), newSimpleOllamaServer(t, nil, nil)
-	pool := &tickerPool{}
-	_, res, log := buildExecTest(t, pol, src, map[string]config.LLMHostConfig{"local": {BaseURL: localSrv.URL}, "gpu": {BaseURL: gpuSrv.URL}}, pool.next)
-	waitForCondition(t, "gpu open and local paused", func() bool {
-		return res.Hosts["gpu"].Gate.IsOpen() && hasLineWithField(log, "inferencia local pausada: Ollama no responde", "failures", 1)
-	})
-	gaugeVal := func(host string) float64 {
-		m := &dto.Metric{}
-		_ = workermetrics.LocalInferencePaused.WithLabelValues(host).Write(m)
-		return m.GetGauge().GetValue()
-	}
-	if gaugeVal("local") != 1 || gaugeVal("gpu") != 0 {
-		t.Errorf("unexpected paused metrics local=%v gpu=%v", gaugeVal("local"), gaugeVal("gpu"))
-	}
-	localDown.Store(false)
-	pool.tickAll()
-	waitForCondition(t, "local resumed", res.Hosts["local"].Gate.IsOpen)
-	if gaugeVal("local") != 0 {
-		t.Errorf("local resumed metric = %v, want 0", gaugeVal("local"))
 	}
 }

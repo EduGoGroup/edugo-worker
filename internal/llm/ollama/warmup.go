@@ -53,7 +53,7 @@ func keepAliveValue(d time.Duration) string {
 // model was not loaded; cancelled while waiting for the turn, no request is opened and
 // the error also wraps the context's.
 func (p *Provider) Warmup(ctx context.Context) (call llm.ModelCall, err error) {
-	// The turn is asked with the request built and not yet open (HU-IA.10).
+	// The turn is acquired before building and opening the load request in loadHeld (HU-IA.10).
 	release, err := p.limiter.Acquire(ctx)
 	if err != nil {
 		return llm.ModelCall{}, fmt.Errorf("%w: load request not sent: %w", ErrWarmup, err)

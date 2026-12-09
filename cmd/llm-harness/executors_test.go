@@ -209,6 +209,12 @@ func TestHarness_ModelOverrideIsRecorded(t *testing.T) {
 }
 
 func TestHarness_RetiredEnvStops(t *testing.T) {
+	for _, envVar := range []string{retiredEnvLocalModel, retiredEnvEmbedModel} {
+		t.Setenv(envVar, "")
+		if err := os.Unsetenv(envVar); err != nil {
+			t.Fatalf("Unsetenv(%s): %v", envVar, err)
+		}
+	}
 	if err := checkRetiredEnv(); err != nil {
 		t.Fatalf("expected nil when retired vars unset, got %v", err)
 	}
