@@ -5,11 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 )
+
+func relevanceEng(t *testing.T) RelevanceEngine {
+	t.Helper()
+	tr := ollama.NewTranslator(func(context.Context) error { return nil }, nil)
+	return RelevanceEngine{Engine: testReduceEngine(t), Flow: "material", LocalCause: tr, APICause: tr}
+}
 
 // --- fakes de la pasada 2 ---
 
@@ -75,7 +84,7 @@ func TestRelevance_CentralPeriphericaNoResponde(t *testing.T) {
 		}
 	}}
 
-	pass := NewRelevancePass(store, judge, nil, nil, RelevanceConfig{}, &nopLogger{})
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -110,7 +119,7 @@ func TestRelevance_Idempotent_ScorePresente(t *testing.T) {
 	store := &fakeStore{records: []m2m.CandidateRecord{rec}}
 	judge := &fakeRelevanceJudge{fn: constScore(0.1)}
 
-	pass := NewRelevancePass(store, judge, nil, nil, RelevanceConfig{}, &nopLogger{})
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -133,7 +142,7 @@ func TestRelevance_SkipsTerminal(t *testing.T) {
 	store := &fakeStore{records: []m2m.CandidateRecord{rec}}
 	judge := &fakeRelevanceJudge{fn: constScore(0.9)}
 
-	pass := NewRelevancePass(store, judge, nil, nil, RelevanceConfig{}, &nopLogger{})
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -152,7 +161,7 @@ func TestRelevance_LLMFallaDosVeces_NoDescarta(t *testing.T) {
 		return llm.RelevanceResult{}, errors.New("salida malformada")
 	}}
 
-	pass := NewRelevancePass(store, judge, nil, nil, RelevanceConfig{}, &nopLogger{})
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -185,7 +194,7 @@ func TestRelevance_ReintentoRescata(t *testing.T) {
 		return llm.RelevanceResult{Score: 0.7}, nil
 	}}
 
-	pass := NewRelevancePass(store, judge, nil, nil, RelevanceConfig{}, &nopLogger{})
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -216,7 +225,7 @@ func TestRelevance_LocalOnly_FuerzaLocalEnModoAPI(t *testing.T) {
 	}}
 
 	pass := NewRelevancePass(store, localJudge, apiJudge, resolver,
-		RelevanceConfig{Mode: relevanceModeAPI}, &nopLogger{})
+		relevanceEng(t), RelevanceConfig{Mode: relevanceModeAPI}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -243,7 +252,7 @@ func TestRelevance_ModoAPI_SinResolver_CaeALocal(t *testing.T) {
 	apiJudge := &fakeRelevanceJudge{fn: constScore(0.9)}
 
 	pass := NewRelevancePass(store, localJudge, apiJudge, nil,
-		RelevanceConfig{Mode: relevanceModeAPI}, &nopLogger{})
+		relevanceEng(t), RelevanceConfig{Mode: relevanceModeAPI}, &nopLogger{})
 	rep, err := pass.Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -368,5 +377,60 @@ func TestIdeasForCandidate_AgregadoChicoPasaEntero(t *testing.T) {
 	}
 	if len(ideas) != len(source)+len(aggregate) {
 		t.Fatalf("total = %d, quiero %d (origen + agregado entero)", len(ideas), len(source)+len(aggregate))
+	}
+}
+
+// Fallo de servicio en la candidata k persiste los k-1 scores previos vía UpdateCandidates,
+// devuelve *StepStopError{Effect: flow.ParkFlow}, corta sin llamar más a ScoreRelevance, y
+// al reanudar salta las ya puntuadas.
+func TestRelevance_ServiceFailurePersistsPreviousAndResumes(t *testing.T) {
+	store := &fakeStore{records: []m2m.CandidateRecord{
+		candRecord("c1", 0, "short_answer", "p1", "r", nil, []string{"idea 1"}),
+		candRecord("c2", 1, "short_answer", "p2", "r", nil, []string{"idea 2"}),
+		candRecord("c3", 2, "short_answer", "p3", "r", nil, []string{"idea 3"}),
+		candRecord("c4", 3, "short_answer", "p4", "r", nil, []string{"idea 4"}),
+	}}
+	failOnThird := true
+	var calls []string
+	judge := &fakeRelevanceJudge{fn: func(req llm.RelevanceRequest) (llm.RelevanceResult, error) {
+		calls = append(calls, req.QuestionText)
+		if failOnThird && req.QuestionText == "p3" {
+			return llm.RelevanceResult{}, fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)
+		}
+		return llm.RelevanceResult{Score: 0.85}, nil
+	}}
+
+	pass := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{})
+	_, err := pass.Run(context.Background(), "job-1")
+	var stopErr *StepStopError
+	if !errors.As(err, &stopErr) {
+		t.Fatalf("se esperaba *StepStopError ante caída de servicio, got: %v", err)
+	}
+	if stopErr.Effect != flow.ParkFlow || stopErr.Step != "score_relevance" || stopErr.Cause != flow.CauseService || stopErr.Reason != "score_relevance_service" {
+		t.Fatalf("StepStopError inesperado: %+v", stopErr)
+	}
+	if len(calls) != 3 || calls[0] != "p1" || calls[1] != "p2" || calls[2] != "p3" {
+		t.Fatalf("no debe llamar a ScoreRelevance después de k=3: calls=%v", calls)
+	}
+	sc := scoreByID(store)
+	if sc["c1"] == nil || *sc["c1"] != 0.85 || sc["c2"] == nil || *sc["c2"] != 0.85 {
+		t.Fatalf("los k-1 scores previos debían persistirse en UpdateCandidates antes de aparcar: %v", sc)
+	}
+	if sc["c3"] != nil || sc["c4"] != nil {
+		t.Fatalf("c3 y c4 no debían tener score: %v", sc)
+	}
+
+	// Reanudación: el servicio vuelve; solo se puntúan c3 y c4 (0 llamadas para c1 y c2).
+	failOnThird = false
+	calls = nil
+	rep2, err := pass.Run(context.Background(), "job-1")
+	if err != nil {
+		t.Fatalf("reanudación falló: %v", err)
+	}
+	if len(calls) != 2 || calls[0] != "p3" || calls[1] != "p4" {
+		t.Fatalf("al reanudar debe saltar c1 y c2 ya puntuadas: calls=%v", calls)
+	}
+	if rep2.SkippedScored != 2 || rep2.Scored != 2 {
+		t.Fatalf("reporte inesperado al reanudar: %+v", rep2)
 	}
 }

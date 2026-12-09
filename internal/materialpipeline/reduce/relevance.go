@@ -7,9 +7,18 @@ import (
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/textmatch"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
+
+// RelevanceEngine agrupa el motor de flujo y los traductores de causa para score_relevance.
+type RelevanceEngine struct {
+	Engine     *flow.Engine
+	Flow       flow.Kind
+	LocalCause flow.Translator
+	APICause   flow.Translator
+}
 
 // statusDroppedIrrelevant es el estado terminal de una candidata descartada por la pasada
 // 2 (relevancia bajo umbral) o por la pasada 3 (no valida el contrato import). El contrato
@@ -80,6 +89,7 @@ type RelevancePass struct {
 	localJudge relevanceJudge
 	apiJudge   relevanceJudge
 	chunks     chunkTextResolver // puede ser nil (gancho: ver chunkTextResolver)
+	eng        RelevanceEngine
 	cfg        RelevanceConfig
 	logger     logger.Logger
 }
@@ -88,7 +98,7 @@ type RelevancePass struct {
 // `apiJudge` es el provider por API (puede ser nil si el modo nunca será "api");
 // `chunks` resuelve el chunk_text para el candado verbatim (puede ser nil, ver
 // chunkTextResolver). Aplica los defaults (0.4 / "local" / 25) si la config llega en cero.
-func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge, chunks chunkTextResolver, cfg RelevanceConfig, log logger.Logger) *RelevancePass {
+func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge, chunks chunkTextResolver, eng RelevanceEngine, cfg RelevanceConfig, log logger.Logger) *RelevancePass {
 	if cfg.RelevanceMin == 0 {
 		cfg.RelevanceMin = defaultRelevanceMin
 	}
@@ -106,6 +116,7 @@ func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge,
 		localJudge: localJudge,
 		apiJudge:   apiJudge,
 		chunks:     chunks,
+		eng:        eng,
 		cfg:        cfg,
 		logger:     log,
 	}
@@ -184,10 +195,15 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		// Ideas acotadas para el prompt de ESTA candidata: sus source_ideas (origen) +
 		// muestra global determinista del agregado hasta el tope (ver ideasForCandidate).
 		ideas := ideasForCandidate(payload.SourceIdeas, mainIdeas, r.cfg.RelevanceMaxIdeas)
-		result, calls, ok := r.scoreWithRetry(ctx, judge, *payload, ideas)
-		report.LLMCalls += calls
-		if !ok {
-			r.logger.Warn("relevancia: el juez LLM falló dos veces; score nil (no se descarta)",
+		req := llm.RelevanceRequest{
+			QuestionText: payload.QuestionText,
+			MainIdeas:    ideas,
+			Language:     "es",
+		}
+		result, serr := judge.ScoreRelevance(ctx, req)
+		report.LLMCalls++
+		if serr != nil {
+			r.logger.Warn("relevancia: el juez LLM falló; score nil (no se descarta)",
 				"job_id", jobID, "candidate_id", rec.ID)
 			report.Unscored++
 			continue
@@ -256,26 +272,6 @@ func (r *RelevancePass) resolveChunkText(ctx context.Context, chunkID string) st
 		return ""
 	}
 	return text
-}
-
-// scoreWithRetry llama al juez con UN reintento (D-044.3): una salida malformada o un
-// fallo transitorio se reintenta una vez; si persiste, devuelve ok=false y el caller deja
-// el score nil sin descartar. Devuelve (resultado, nº de llamadas hechas, ok).
-func (r *RelevancePass) scoreWithRetry(ctx context.Context, judge relevanceJudge, payload materialpipeline.CandidatePayloadV1, mainIdeas []string) (llm.RelevanceResult, int, bool) {
-	req := llm.RelevanceRequest{
-		QuestionText: payload.QuestionText,
-		MainIdeas:    mainIdeas,
-		Language:     "es",
-	}
-	result, err := judge.ScoreRelevance(ctx, req)
-	if err == nil {
-		return result, 1, true
-	}
-	result, err = judge.ScoreRelevance(ctx, req)
-	if err == nil {
-		return result, 2, true
-	}
-	return llm.RelevanceResult{}, 2, false
 }
 
 // ideasForCandidate arma la lista de ideas para el prompt de UNA candidata, acotada para
