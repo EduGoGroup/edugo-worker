@@ -193,7 +193,7 @@ func TestFlow_TakeJob409AcksWithoutWriting(t *testing.T) {
 		t.Fatalf("409 en take_job no debía avanzar ni fallar: fail=%+v park=%+v save=%d del=%+v",
 			h.store.failCalls, h.store.parkCalls, h.store.saveChunksCalls, h.store.deliverCalls)
 	}
-	if got := h.log.countMsg("job inexistente o borrado (404), se omite"); got != 0 {
+	if got := h.log.countMsg("el job no se puede leer ni tomar (dato), se omite"); got != 0 {
 		t.Fatalf("409 en take_job no debe loguear aviso 404, got=%d", got)
 	}
 	if len(takeEvents) != 2 || takeEvents[0].Outcome != flow.Passed || takeEvents[1].Outcome != flow.Passed {
@@ -212,7 +212,7 @@ func TestFlow_TakeJob404SkipsWithoutFailing(t *testing.T) {
 		t.Fatalf("404 en take_job no debe llamar FailJob, ParkJob ni DeliverJob: fail=%+v park=%+v del=%+v",
 			h.store.failCalls, h.store.parkCalls, h.store.deliverCalls)
 	}
-	if got := h.log.countMsg("job inexistente o borrado (404), se omite"); got != 1 {
+	if got := h.log.countMsg("el job no se puede leer ni tomar (dato), se omite"); got != 1 {
 		t.Fatalf("warn 404 = %d, quiero 1", got)
 	}
 }

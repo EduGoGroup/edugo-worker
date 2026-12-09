@@ -52,6 +52,7 @@ type (
 
 type fakeStore struct {
 	mu sync.Mutex
+	t  testing.TB // when set, any job write with phase > 1 fails the test
 
 	job         *m2m.PipelineJob
 	getJobCalls int
@@ -109,6 +110,14 @@ func (s *fakeStore) checkJobID(jobID string) error {
 		return fmt.Errorf("unexpected jobID %q, want %q", jobID, s.job.JobID)
 	}
 	return nil
+}
+
+// guardPhase rejects job writes with phase > 1: the worker never writes phase 2 (only
+// DeliverJob moves a job there), and learning's GREATEST would make it stick.
+func (s *fakeStore) guardPhase(op string, phase int16) {
+	if s.t != nil && phase > 1 {
+		s.t.Errorf("%s con phase=%d: el worker nunca escribe phase > 1", op, phase)
+	}
 }
 
 func (s *fakeStore) snapshotJobLocked() *m2m.PipelineJob {
@@ -172,6 +181,7 @@ func (s *fakeStore) GetJob(ctx context.Context, jobID string) (*m2m.PipelineJob,
 }
 
 func (s *fakeStore) UpdateJobStatus(ctx context.Context, jobID string, status string, phase int16, lastError *string) error {
+	s.guardPhase("UpdateJobStatus", phase)
 	s.mu.Lock()
 	if err := s.checkJobID(jobID); err != nil {
 		s.mu.Unlock()
@@ -194,6 +204,7 @@ func (s *fakeStore) UpdateJobStatus(ctx context.Context, jobID string, status st
 }
 
 func (s *fakeStore) ParkJob(ctx context.Context, jobID string, phase int16, reasonCode string) error {
+	s.guardPhase("ParkJob", phase)
 	s.mu.Lock()
 	if err := s.checkJobID(jobID); err != nil {
 		s.mu.Unlock()
@@ -217,6 +228,7 @@ func (s *fakeStore) ParkJob(ctx context.Context, jobID string, phase int16, reas
 }
 
 func (s *fakeStore) FailJob(_ context.Context, jobID string, phase int16, lastError string, reasonCode *string) error {
+	s.guardPhase("FailJob", phase)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkJobID(jobID); err != nil {
@@ -510,6 +522,7 @@ func newTestHarness(t *testing.T, opts ...func(*testHarness, *Config)) *testHarn
 	h := &testHarness{
 		log: log,
 		store: &fakeStore{
+			t:       t,
 			job:     &m2m.PipelineJob{JobID: "job-1", MaterialID: "mat-1", Status: "pending", Phase: 0},
 			fileURL: &m2m.PresignedFile{URL: "https://storage.example/doc.pdf"},
 		},

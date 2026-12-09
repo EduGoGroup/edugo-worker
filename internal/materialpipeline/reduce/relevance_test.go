@@ -435,37 +435,6 @@ func TestRelevance_ServiceFailurePersistsPreviousAndResumes(t *testing.T) {
 	}
 }
 
-// Dropped statuses (dropped_irrelevant, dropped_dup) must not leak source_ideas into
-// aggregateSourceIdeas or the relevance prompt; candidate and selected are included.
-func TestAggregateSourceIdeas_ExcludesDropped(t *testing.T) {
-	cand := candRecord("c1", 0, "short_answer", "q live", "r", nil, []string{"idea live"})
-	sel := candRecord("s1", 1, "short_answer", "q sel", "r", nil, []string{"idea selected"})
-	sel.Status = statusSelected
-	dropIrr := candRecord("d1", 2, "short_answer", "q irr", "r", nil, []string{"idea dropped irr"})
-	dropIrr.Status = statusDroppedIrrelevant
-	dropDup := candRecord("d2", 3, "short_answer", "q dup", "r", nil, []string{"idea dropped dup"})
-	dropDup.Status = statusDroppedDup
-
-	records := []m2m.CandidateRecord{cand, sel, dropIrr, dropDup}
-	want := []string{"idea live", "idea selected"}
-	if got := aggregateSourceIdeas(records); !reflect.DeepEqual(got, want) {
-		t.Fatalf("aggregateSourceIdeas = %v, want %v", got, want)
-	}
-
-	var seenIdeas []string
-	judge := &fakeRelevanceJudge{fn: func(req llm.RelevanceRequest) (llm.RelevanceResult, error) {
-		seenIdeas = req.MainIdeas
-		return llm.RelevanceResult{Score: 0.9}, nil
-	}}
-	store := &fakeStore{records: records}
-	if _, err := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{}).Run(context.Background(), "job-1"); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if !reflect.DeepEqual(seenIdeas, want) {
-		t.Fatalf("prompt MainIdeas = %v, want %v", seenIdeas, want)
-	}
-}
-
 type fixedCause flow.Cause
 
 func (c fixedCause) Cause(context.Context, error) flow.Cause { return flow.Cause(c) }

@@ -139,6 +139,7 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 			return
 		}
 		if cause == flow.CauseData {
+			f.log().Info("el job no se puede releer antes de entregar (dato), se omite", "job_id", jobID)
 			return
 		}
 		rc := "draft_rejected_" + string(cause)
@@ -212,6 +213,7 @@ func (f *Flow) handleDeliverConflict(ctx context.Context, hb *heartbeat, jobID s
 			return
 		}
 		if cause == flow.CauseData {
+			f.log().Info("el job no se puede releer tras el conflicto de entrega (dato), se omite", "job_id", jobID)
 			return
 		}
 		rc := "draft_rejected_" + string(cause)

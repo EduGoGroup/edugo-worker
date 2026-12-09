@@ -361,7 +361,7 @@ func (f *Flow) readJobState(ctx context.Context, jobID string) (*m2m.PipelineJob
 			if res.Err != nil {
 				errMsg = res.Err.Error()
 			}
-			f.log().Warn("job inexistente o borrado (404), se omite", "job_id", jobID, "error", errMsg)
+			f.log().Warn("el job no se puede leer ni tomar (dato), se omite", "job_id", jobID, "error", errMsg)
 			return nil, false
 		}
 		f.settleFailure(ctx, nil, jobID, 0, res.Step, res.Effect, res.Reason, res.Err)
@@ -389,7 +389,7 @@ func (f *Flow) takeJob(ctx context.Context, jobID string, phase int16) bool {
 			if res.Err != nil {
 				errMsg = res.Err.Error()
 			}
-			f.log().Warn("job inexistente o borrado (404), se omite", "job_id", jobID, "error", errMsg)
+			f.log().Warn("el job no se puede leer ni tomar (dato), se omite", "job_id", jobID, "error", errMsg)
 			return false
 		}
 		f.settleFailure(ctx, nil, jobID, phase, res.Step, res.Effect, res.Reason, res.Err)

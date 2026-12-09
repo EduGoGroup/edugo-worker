@@ -115,6 +115,11 @@ func TestFlow_ParkNoticeFailsStillReturnsNil(t *testing.T) {
 	}
 }
 
+// The ollama client's HTTP timeout does not count the wait for an inference turn: a
+// turn wait of 3x that timeout still ends in one summary call, no isolated chunk and a
+// clean delivery. It does not guard that the material rows carry no step timeout (it
+// stays green with one on digest_chunk); that policy shape is guarded by
+// TestEngine_BuildsWithMaterialSpec in internal/bootstrap.
 func TestFlow_TurnWaitExceedingHTTPTimeoutSpendsZeroAttempts(t *testing.T) {
 	srvMock := &mockOllamaServer{seen: map[string]int{}}
 	srv := httptest.NewServer(srvMock.handler(t))

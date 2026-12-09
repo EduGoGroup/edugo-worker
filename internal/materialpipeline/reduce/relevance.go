@@ -196,8 +196,8 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 	}
 	report := RelevanceReport{Candidates: len(records), IdeasFromSource: true}
 
-	// Job ideas = normalized union of source_ideas from live/selected candidates
-	// (main_ideas proxy; see Run doc).
+	// Job ideas = normalized union of source_ideas from every candidate except the ones
+	// the verifier rejected (main_ideas proxy; see Run doc and aggregateSourceIdeas).
 	mainIdeas := aggregateSourceIdeas(records)
 	r.logger.Warn("relevancia: main_ideas del job agregadas de source_ideas (el M2M no expone ChunkArtifacts); revisar en F3",
 		"job_id", jobID, "ideas", len(mainIdeas))
@@ -419,14 +419,17 @@ func uniformSample(items []string, size int) []string {
 	return out
 }
 
-// aggregateSourceIdeas collects the normalized union of source_ideas from live and
-// selected candidates (main_ideas proxy; see Run doc), skipping dropped candidates.
-// Deduplicates via textmatch.Normalize while preserving first-seen raw text and order.
+// aggregateSourceIdeas collects the normalized union of source_ideas from the job's
+// candidates (main_ideas proxy; see Run doc). It skips only the candidates the verifier
+// rejected (dropped_irrelevant without a score), which now reach learning but never fed
+// this aggregate; every other status, dedupe and relevance drops included, enters as it
+// did before. Deduplicates via textmatch.Normalize while preserving first-seen raw text
+// and order.
 func aggregateSourceIdeas(records []m2m.CandidateRecord) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	for i := range records {
-		if records[i].Status != statusCandidate && records[i].Status != statusSelected {
+		if records[i].Status == statusDroppedIrrelevant && records[i].Score == nil {
 			continue
 		}
 		payload, err := materialpipeline.ValidateCandidatePayload(records[i].Payload)
