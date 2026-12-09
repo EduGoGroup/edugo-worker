@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
-	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
@@ -240,10 +240,12 @@ func TestReviewRequests_MatchCapture(t *testing.T) {
 	}
 }
 
-// driveCaptureLane runs one answer through the review lane of today.
+// driveCaptureLane runs one answer through the review flow's lane, with the steps of the
+// engine and the policy's rows (it was the processor's lane when the capture was taken).
 func driveCaptureLane(t *testing.T, p *capturingProvider, ans m2m.PendingAnswer) {
 	t.Helper()
-	_, _ = processor.ReviewAnswerLane(context.Background(), p, ans, captureLogger{})
+	ex := Executor{Mode: "local", Provider: p, Cause: ollama.NewTranslator(nil, nil)}
+	_, _ = ReviewAnswerLane(context.Background(), newTestEngine(t, newFakeClock()), ex, ans, captureLogger{})
 }
 
 type captureLogger struct{}
