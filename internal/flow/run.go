@@ -78,16 +78,6 @@ func Run[In, Out any](ctx context.Context, e *Engine, f Kind, s Step[In, Out], i
 			return parked
 		}
 
-		if !validResult(e, f, res) {
-			return Settled[Out]{
-				Effect:   FailFlow,
-				Step:     stepKind,
-				Reason:   ReasonInvalidResult,
-				Attempts: spent,
-				Err:      ErrInvalidResult,
-			}
-		}
-
 		if e.observer != nil {
 			e.observer(TryEvent{
 				Flow:    f,
@@ -98,6 +88,16 @@ func Run[In, Out any](ctx context.Context, e *Engine, f Kind, s Step[In, Out], i
 				Reason:  res.Reason,
 				Err:     res.Err,
 			})
+		}
+
+		if !validResult(e, f, res) {
+			return Settled[Out]{
+				Effect:   FailFlow,
+				Step:     stepKind,
+				Reason:   ReasonInvalidResult,
+				Attempts: spent,
+				Err:      ErrInvalidResult,
+			}
 		}
 
 		switch res.Outcome {

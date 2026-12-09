@@ -272,4 +272,17 @@ func TestRun_ObserverSeesEveryTry(t *testing.T) {
 	if events[1].Flow != "material" || events[1].Step != "child_deg" || events[1].Try != 2 || events[1].Outcome != flow.Passed || events[1].Cause != "" {
 		t.Fatalf("event[1] mismatch: %+v", events[1])
 	}
+
+	events = nil
+	badErr := errors.New("malformed")
+	badStep := newFakeStep("child_deg", func(context.Context, int, flow.Attempt) flow.Result[string] {
+		return flow.Result[string]{Outcome: flow.Degraded, Cause: flow.CauseQuality, Reason: "undeclared", Err: badErr}
+	})
+	got := flow.Run(context.Background(), eng, "material", badStep, 1)
+	if got.Effect != flow.FailFlow || !errors.Is(got.Err, flow.ErrInvalidResult) {
+		t.Fatalf("malformed Run = %+v, want FailFlow/ErrInvalidResult", got)
+	}
+	if len(events) != 1 || events[0].Try != 1 || events[0].Outcome != flow.Degraded || events[0].Cause != flow.CauseQuality || events[0].Reason != "undeclared" || !errors.Is(events[0].Err, badErr) {
+		t.Fatalf("observer malformed event mismatch: %+v", events)
+	}
 }

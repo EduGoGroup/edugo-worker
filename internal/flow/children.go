@@ -11,7 +11,8 @@ const (
 	ChildDegraded
 	ChildFailed
 	ChildWaiting
-	ChildParked // not final
+	ChildParked     // not final
+	ChildFlowFailed // not final: the flow must fail
 )
 
 // ChildEnd records how a child finished, along with its triggering step, cause, and reason.
@@ -34,13 +35,16 @@ type Tally struct {
 }
 
 // End converts a child-stopping or flow-stopping Settled result into a ChildEnd.
-// Effects that allow the current child to continue (Proceed, DegradeStep, DegradeItem) return false.
+// FailChild maps to ChildFailed, FailFlow maps to ChildFlowFailed, and effects that
+// allow the current child to continue (Proceed, DegradeStep, DegradeItem) return false.
 func (s Settled[T]) End() (ChildEnd, bool) {
 	switch s.Effect {
 	case DegradeChild:
 		return ChildEnd{State: ChildDegraded, Step: s.Step, Cause: s.Cause, Reason: s.Reason}, true
-	case FailChild, FailFlow:
+	case FailChild:
 		return ChildEnd{State: ChildFailed, Step: s.Step, Cause: s.Cause, Reason: s.Reason}, true
+	case FailFlow:
+		return ChildEnd{State: ChildFlowFailed, Step: s.Step, Cause: s.Cause, Reason: s.Reason}, true
 	case HandToPerson:
 		return ChildEnd{State: ChildWaiting, Step: s.Step, Cause: s.Cause, Reason: s.Reason}, true
 	case ParkFlow:
@@ -51,7 +55,9 @@ func (s Settled[T]) End() (ChildEnd, bool) {
 }
 
 // Children runs kids sequentially, persisting each final child state via record before advancing.
-// If a child parks (or recording parks/fails), Children stops immediately without counting that child.
+// If run returns ChildParked or ChildFlowFailed, Children stops immediately without recording or
+// counting that child. After record, only Proceed counts the child and continues; ParkFlow stops
+// with ChildParked and any other effect stops with ChildFlowFailed without counting the child.
 func Children[C any](
 	ctx context.Context,
 	e *Engine,
@@ -63,12 +69,14 @@ func Children[C any](
 	var tally Tally
 	for _, kid := range kids {
 		end := run(ctx, kid)
-		if end.State == ChildParked {
+		if end.State == ChildParked || end.State == ChildFlowFailed {
 			return tally, &end
 		}
 		if record != nil {
 			rec := Run(ctx, e, f, record, Ended[C]{Child: kid, End: end})
-			if rec.Effect == ParkFlow {
+			switch rec.Effect {
+			case Proceed:
+			case ParkFlow:
 				parked := ChildEnd{
 					State:  ChildParked,
 					Step:   rec.Step,
@@ -76,10 +84,9 @@ func Children[C any](
 					Reason: rec.Reason,
 				}
 				return tally, &parked
-			}
-			if rec.Effect == FailFlow || rec.Effect == FailChild {
+			default:
 				failed := ChildEnd{
-					State:  ChildFailed,
+					State:  ChildFlowFailed,
 					Step:   rec.Step,
 					Cause:  rec.Cause,
 					Reason: rec.Reason,
