@@ -22,12 +22,12 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
-// Kind identifica el flujo material→evaluación dentro del motor de flujo.
+// Kind identifies the material->assessment flow inside the flow engine.
 const Kind flow.Kind = "material"
 
 const materialLanguage = "es"
 
-// Pasos del flujo material declarados en default.json.
+// Material flow steps declared in default.json.
 const (
 	StepSchoolSettings        flow.StepKind = "school_settings"
 	StepTakeJob               flow.StepKind = "take_job"
@@ -52,27 +52,35 @@ const (
 	StepDeliver               flow.StepKind = "deliver"
 )
 
-// Razones propias del flujo material que no derivan automáticamente de on_exhausted ni _service.
+// Material-specific reasons that do not derive automatically from on_exhausted or _service.
 const (
-	ReasonTypesMissedQuality  = flow.Reason("types_missed_quality")
-	ReasonTypesMissedTime     = flow.Reason("types_missed_time")
-	ReasonTypesMissedData     = flow.Reason("types_missed_data")
-	ReasonTypesMissedUnknown  = flow.Reason("types_missed_unknown")
-	ReasonTypesMissedMixed    = flow.Reason("types_missed_mixed")
-	ReasonNoCandidatesQuality = flow.Reason("no_candidates_quality")
-	ReasonNoCandidatesTime    = flow.Reason("no_candidates_time")
-	ReasonNoCandidatesData    = flow.Reason("no_candidates_data")
-	ReasonNoCandidatesUnknown = flow.Reason("no_candidates_unknown")
-	ReasonNoCandidatesMixed   = flow.Reason("no_candidates_mixed")
-	ReasonNoValidCandidates   = flow.Reason("no_valid_candidates")
-	ReasonVerifierUnsupported = flow.Reason("verifier_unsupported")
-	ReasonNoSelected          = flow.Reason("no_selected")
+	ReasonTypesMissedQuality            = flow.Reason("types_missed_quality")
+	ReasonTypesMissedTime               = flow.Reason("types_missed_time")
+	ReasonTypesMissedData               = flow.Reason("types_missed_data")
+	ReasonTypesMissedUnknown            = flow.Reason("types_missed_unknown")
+	ReasonTypesMissedMixed              = flow.Reason("types_missed_mixed")
+	ReasonNoCandidatesQuality           = flow.Reason("no_candidates_quality")
+	ReasonNoCandidatesTime              = flow.Reason("no_candidates_time")
+	ReasonNoCandidatesData              = flow.Reason("no_candidates_data")
+	ReasonNoCandidatesUnknown           = flow.Reason("no_candidates_unknown")
+	ReasonNoCandidatesMixed             = flow.Reason("no_candidates_mixed")
+	ReasonNoValidCandidates             = flow.Reason("no_valid_candidates")
+	ReasonVerifierUnsupported           = flow.Reason("verifier_unsupported")
+	ReasonNoSelected                    = flow.Reason("no_selected")
+	ReasonListCandidatesRejectedData    = flow.Reason("list_candidates_rejected_data")
+	ReasonListCandidatesRejectedUnknown = flow.Reason("list_candidates_rejected_unknown")
+	ReasonDedupeRejectedData            = flow.Reason("dedupe_rejected_data")
+	ReasonDedupeRejectedUnknown         = flow.Reason("dedupe_rejected_unknown")
+	ReasonRelevanceRejectedData         = flow.Reason("relevance_rejected_data")
+	ReasonRelevanceRejectedUnknown      = flow.Reason("relevance_rejected_unknown")
+	ReasonQualityRejectedData           = flow.Reason("quality_rejected_data")
+	ReasonQualityRejectedUnknown        = flow.Reason("quality_rejected_unknown")
 )
 
-// ErrMalformedEvent marca un evento material.assessment_requested indecodificable o incompleto.
+// ErrMalformedEvent marks an undecodable or incomplete material.assessment_requested event.
 var ErrMalformedEvent = errors.New("evento material.assessment_requested malformado")
 
-// ProposeStepKind devuelve el StepKind asociado a un question_type de «preguntar».
+// ProposeStepKind returns the StepKind associated with a propose question_type.
 func ProposeStepKind(questionType string) (flow.StepKind, bool) {
 	switch questionType {
 	case assessmentimport.QuestionTypeMultipleChoice:
@@ -90,7 +98,7 @@ func ProposeStepKind(questionType string) (flow.StepKind, bool) {
 	}
 }
 
-// Spec declara los 21 pasos y las razones específicas del flujo material.
+// Spec declares the 21 steps and flow-specific reasons of the material flow.
 func Spec() flow.Spec {
 	return flow.Spec{
 		Flow: Kind,
@@ -107,24 +115,15 @@ func Spec() flow.Spec {
 			ReasonNoCandidatesQuality, ReasonNoCandidatesTime, ReasonNoCandidatesData,
 			ReasonNoCandidatesUnknown, ReasonNoCandidatesMixed,
 			ReasonNoValidCandidates, ReasonVerifierUnsupported, ReasonNoSelected,
+			ReasonListCandidatesRejectedData, ReasonListCandidatesRejectedUnknown,
+			ReasonDedupeRejectedData, ReasonDedupeRejectedUnknown,
+			ReasonRelevanceRejectedData, ReasonRelevanceRejectedUnknown,
+			ReasonQualityRejectedData, ReasonQualityRejectedUnknown,
 		},
 	}
 }
 
-// NewObserver construye un observer del motor que registra eventos relevantes de cada intento.
-func NewObserver(log logger.Logger) flow.Observer {
-	return func(ev flow.TryEvent) {
-		if log == nil {
-			return
-		}
-		if ev.Cause == flow.CauseUnknown {
-			log.Warn(flow.LogUnknownUncaught,
-				"flow", string(ev.Flow), "step", string(ev.Step), "try", ev.Try, "error", ev.Err)
-		}
-	}
-}
-
-// Store abstrae las operaciones M2M sobre el cliente de learning para el carril de materiales.
+// Store abstracts the M2M operations against the learning client for the material lane.
 type Store interface {
 	GetJob(ctx context.Context, jobID string) (*m2m.PipelineJob, error)
 	UpdateJobStatus(ctx context.Context, jobID, status string, phase int16, lastError *string) error
@@ -141,7 +140,7 @@ type Store interface {
 
 var _ Store = (*m2m.LearningPipelineClient)(nil)
 
-// Provider abstrae las llamadas de generación LLM de fase 1 para el flujo material.
+// Provider abstracts phase-1 LLM generation calls for the material flow.
 type Provider interface {
 	DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
 	ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
@@ -150,7 +149,7 @@ type Provider interface {
 
 var _ Provider = (*ollama.Provider)(nil)
 
-// DownloaderFunc descarga el archivo de una URL presignada respetando el límite de bytes.
+// DownloaderFunc downloads a file from a presigned URL respecting maxBytes.
 type DownloaderFunc func(ctx context.Context, url string, maxBytes int64) ([]byte, error)
 
 var _ DownloaderFunc = m2m.DownloadFile
@@ -160,16 +159,43 @@ var _ pdf.Extractor = (interface {
 	ExtractWithMetadata(context.Context, io.Reader) (*pdf.ExtractionResult, error)
 })(nil)
 
-// ReducePasses agrupa las cuatro pasadas del reduce y el cupo de preguntas por defecto.
+// DedupeRunner runs reduce pass 1 (deduplication) for a job.
+type DedupeRunner interface {
+	Run(ctx context.Context, jobID string) (reduce.DedupeReport, error)
+}
+
+// RelevanceRunner runs reduce pass 2 (relevance scoring) for a job.
+type RelevanceRunner interface {
+	Run(ctx context.Context, jobID string) (reduce.RelevanceReport, error)
+}
+
+// QualityRunner runs reduce pass 3 (deterministic quality validation) for a job.
+type QualityRunner interface {
+	Run(ctx context.Context, jobID string) (reduce.QualityReport, error)
+}
+
+// SelectionRunner runs reduce pass 4 (final selection) for a job.
+type SelectionRunner interface {
+	Run(ctx context.Context, jobID string, targetQuestions int) (reduce.SelectionReport, error)
+}
+
+var (
+	_ DedupeRunner    = (*reduce.DedupePass)(nil)
+	_ RelevanceRunner = (*reduce.RelevancePass)(nil)
+	_ QualityRunner   = (*reduce.QualityPass)(nil)
+	_ SelectionRunner = (*reduce.SelectionPass)(nil)
+)
+
+// ReducePasses groups the four reduce passes and the default target question count.
 type ReducePasses struct {
-	Dedupe                 *reduce.DedupePass
-	Relevance              *reduce.RelevancePass
-	Quality                *reduce.QualityPass
-	Selection              *reduce.SelectionPass
+	Dedupe                 DedupeRunner
+	Relevance              RelevanceRunner
+	Quality                QualityRunner
+	Selection              SelectionRunner
 	TargetQuestionsDefault int
 }
 
-// Config agrupa las dependencias necesarias para construir el flujo material.
+// Config holds all dependencies required to construct a material Flow.
 type Config struct {
 	Engine            *flow.Engine
 	Settings          schoolsettings.Reader
@@ -191,17 +217,17 @@ type Config struct {
 	Logger            logger.Logger
 }
 
-// Flow ejecuta el carril material→evaluación gobernado por el motor de flujo.
+// Flow executes the material->assessment lane governed by the flow engine.
 type Flow struct {
 	cfg Config
 }
 
-// New construye un Flow a partir de su configuración.
+// New constructs a Flow from its configuration.
 func New(cfg Config) *Flow {
 	return &Flow{cfg: cfg}
 }
 
-// EventType devuelve el tipo de evento que consume este flujo.
+// EventType returns the event type consumed by this flow.
 func (f *Flow) EventType() string {
 	return events.EventTypeMaterialAssessmentRequested
 }
@@ -237,9 +263,9 @@ func parseMaterialEvent(payload []byte) (events.MaterialAssessmentRequestedEvent
 	return evt, nil
 }
 
-// Process ejecuta el flujo completo para un evento material.assessment_requested.
-// Solo devuelve error para eventos malformados (ErrMalformedEvent); cualquier otro
-// desenlace queda persistido en el job y devuelve nil.
+// Process executes the full flow for a material.assessment_requested event.
+// It returns an error only for malformed events (ErrMalformedEvent); every other
+// outcome is persisted on the job and returns nil.
 func (f *Flow) Process(ctx context.Context, payload []byte) error {
 	evt, err := parseMaterialEvent(payload)
 	if err != nil {
@@ -287,8 +313,12 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 	hb := f.startHeartbeat(ctx, jobID)
 	defer hb.Stop()
 
-	tally := flow.Tally{Done: job.ChunkCounts["done"], Failed: job.ChunkCounts["failed"]}
-	preDegraded := job.Outcome != nil && *job.Outcome == m2m.JobOutcomeDegraded
+	degraded := job.ChunksDegraded
+	healthyDone := job.ChunkCounts["done"] - degraded
+	if healthyDone < 0 {
+		healthyDone = 0
+	}
+	tally := flow.Tally{Done: healthyDone, Degraded: degraded, Failed: job.ChunkCounts["failed"]}
 
 	if job.Phase < 1 || job.ChunkCounts["pending"] > 0 {
 		if totalChunks(job.ChunkCounts) == 0 {
@@ -305,7 +335,7 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 		tally.Done += p1Tally.Done
 		tally.Degraded += p1Tally.Degraded
 		tally.Failed += p1Tally.Failed
-		f.runPhase2(ctx, hb, jobID, stageDedupe, nil, tally, preDegraded)
+		f.runPhase2(ctx, hb, jobID, stageDedupe, nil, tally, false)
 		return nil
 	}
 
@@ -313,32 +343,31 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 	if !ok {
 		return nil
 	}
-	f.runPhase2(ctx, hb, jobID, stage, cands, tally, preDegraded)
+	f.runPhase2(ctx, hb, jobID, stage, cands, tally, false)
 	return nil
 }
 
 func (f *Flow) readJobState(ctx context.Context, jobID string) (*m2m.PipelineJob, bool) {
-	job, err := f.cfg.Store.GetJob(ctx, jobID)
-	if err == nil {
-		return job, true
-	}
-	if ctx.Err() != nil {
-		f.parkJob(ctx, nil, jobID, 0, string(flow.ReasonShutdown))
+	res := flow.Run(ctx, f.cfg.Engine, Kind, stepFunc[struct{}, *m2m.PipelineJob]{
+		kind: StepTakeJob,
+		run: func(stepCtx context.Context, _ struct{}, _ flow.Attempt) flow.Result[*m2m.PipelineJob] {
+			job, err := f.cfg.Store.GetJob(stepCtx, jobID)
+			return flow.FromError(stepCtx, f.cfg.LearningCause, job, err)
+		},
+	}, struct{}{})
+	if res.Effect != flow.Proceed {
+		if res.Cause == flow.CauseData {
+			errMsg := ""
+			if res.Err != nil {
+				errMsg = res.Err.Error()
+			}
+			f.log().Warn("job inexistente o borrado (404), se omite", "job_id", jobID, "error", errMsg)
+			return nil, false
+		}
+		f.settleFailure(ctx, nil, jobID, 0, res.Step, res.Effect, res.Reason, res.Err)
 		return nil, false
 	}
-	cause := f.translateLearning(ctx, err)
-	switch cause {
-	case flow.CauseData:
-		f.log().Warn("job inexistente o borrado (404), se omite", "job_id", jobID, "error", err.Error())
-		return nil, false
-	case flow.CauseService:
-		f.parkJob(ctx, nil, jobID, 0, string(StepTakeJob)+"_service")
-		return nil, false
-	default:
-		rc := "job_not_taken_" + string(cause)
-		f.failJob(ctx, nil, jobID, 0, composeFailureMessage(StepTakeJob, flow.Reason(rc), err), &rc)
-		return nil, false
-	}
+	return res.Value, true
 }
 
 func (f *Flow) takeJob(ctx context.Context, jobID string, phase int16) bool {
@@ -355,6 +384,14 @@ func (f *Flow) takeJob(ctx context.Context, jobID string, phase int16) bool {
 		},
 	}, struct{}{})
 	if res.Effect != flow.Proceed {
+		if res.Cause == flow.CauseData {
+			errMsg := ""
+			if res.Err != nil {
+				errMsg = res.Err.Error()
+			}
+			f.log().Warn("job inexistente o borrado (404), se omite", "job_id", jobID, "error", errMsg)
+			return false
+		}
 		f.settleFailure(ctx, nil, jobID, phase, res.Step, res.Effect, res.Reason, res.Err)
 		return false
 	}

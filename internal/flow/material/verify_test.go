@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -11,6 +12,61 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
+
+type fakeProvider struct {
+	mu           sync.Mutex
+	digestCalls  []llm.DigestChunkInput
+	digestFn     func(ctx context.Context, call int, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
+	proposeCalls []llm.ProposeQuestionsInput
+	proposeFn    func(ctx context.Context, call int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
+	verifyCalls  []llm.VerifyCandidateRequest
+	verifyFn     func(ctx context.Context, call int, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
+}
+
+func (p *fakeProvider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
+	p.mu.Lock()
+	p.digestCalls = append(p.digestCalls, in)
+	call, fn := len(p.digestCalls), p.digestFn
+	p.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, call, in)
+	}
+	return defaultDigest(in.ChunkText), nil
+}
+
+func (p *fakeProvider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+	p.mu.Lock()
+	p.proposeCalls = append(p.proposeCalls, in)
+	call, fn := len(p.proposeCalls), p.proposeFn
+	p.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, call, in)
+	}
+	return defaultCandidateForType(in.QuestionType, in.Artifacts.MainIdeas), nil
+}
+
+func (p *fakeProvider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+	p.mu.Lock()
+	p.verifyCalls = append(p.verifyCalls, req)
+	call, fn := len(p.verifyCalls), p.verifyFn
+	p.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, call, req)
+	}
+	return llm.VerifySupported, nil
+}
+
+func (p *fakeProvider) proposeCallsForType(qt string) []llm.ProposeQuestionsInput {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []llm.ProposeQuestionsInput
+	for _, c := range p.proposeCalls {
+		if c.QuestionType == qt {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 func TestFlow_VerifierRejectedIsRecorded(t *testing.T) {
 	h := newTestHarness(t)
@@ -24,7 +80,7 @@ func TestFlow_VerifierRejectedIsRecorded(t *testing.T) {
 		good.QuestionText = "Pregunta apoyada"
 		bad := defaultCandidateForType("multiple_choice", in.Artifacts.MainIdeas)[0]
 		bad.QuestionText = "Pregunta sin apoyo"
-		// Descartable por el consolidador (tipo distinto al pedido): nunca debe llegar al verificador.
+		// Discardable by the consolidator (type differs from requested): must never reach the verifier.
 		wrongType := defaultCandidateForType("true_false", in.Artifacts.MainIdeas)[0]
 		wrongType.QuestionText = "Pregunta de otro tipo"
 		return []materialpipeline.CandidatePayloadV1{good, wrongType, bad}, nil
@@ -170,8 +226,8 @@ func TestFlow_ServiceInVerifierParksWithoutSaving(t *testing.T) {
 	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("park en verificador debe devolver nil: %v", err)
 	}
-	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].reasonCode != "verify_candidate_service" {
-		t.Fatalf("debía aparcar con verify_candidate_service: %+v", h.store.parkCalls)
+	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].phase != 0 || h.store.parkCalls[0].reasonCode != "verify_candidate_service" {
+		t.Fatalf("debía aparcar en phase 0 con verify_candidate_service: %+v", h.store.parkCalls)
 	}
 	if len(h.store.savedArtifacts) != 0 {
 		t.Fatalf("no debía guardar artefactos antes de aparcar: %+v", h.store.savedArtifacts)

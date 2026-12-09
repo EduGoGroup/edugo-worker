@@ -8,6 +8,8 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 func TestFlow_OnlyMalformedEventReturnsError(t *testing.T) {
@@ -167,4 +169,116 @@ func TestFlow_MessageByJobState(t *testing.T) {
 			t.Fatalf("debía recorrer fase 0, 1 y 2: saveChunks=%d deliver=%d", h.store.saveChunksCalls, len(h.store.deliverCalls))
 		}
 	})
+}
+
+func TestFlow_TakeJob409AcksWithoutWriting(t *testing.T) {
+	var takeEvents []flow.TryEvent
+	h := newTestHarness(t, func(_ *testHarness, cfg *Config) {
+		eng, err := flow.New(policy.Default(), []flow.Spec{Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+			if ev.Step == StepTakeJob {
+				takeEvents = append(takeEvents, ev)
+			}
+		}))
+		if err != nil {
+			t.Fatalf("flow.New: %v", err)
+		}
+		cfg.Engine = eng
+	})
+	h.store.updateErr = m2m.ErrPipelineConflict
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("409 en take_job debe devolver nil: %v", err)
+	}
+	if len(h.store.failCalls) != 0 || len(h.store.parkCalls) != 0 || h.store.saveChunksCalls != 0 || len(h.store.deliverCalls) != 0 {
+		t.Fatalf("409 en take_job no debía avanzar ni fallar: fail=%+v park=%+v save=%d del=%+v",
+			h.store.failCalls, h.store.parkCalls, h.store.saveChunksCalls, h.store.deliverCalls)
+	}
+	if got := h.log.countMsg("job inexistente o borrado (404), se omite"); got != 0 {
+		t.Fatalf("409 en take_job no debe loguear aviso 404, got=%d", got)
+	}
+	if len(takeEvents) != 2 || takeEvents[0].Outcome != flow.Passed || takeEvents[1].Outcome != flow.Passed {
+		t.Fatalf("take_job 409 debe cerrar como Passed (sin Fatal/CauseData): %+v", takeEvents)
+	}
+}
+
+func TestFlow_TakeJob404SkipsWithoutFailing(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.updateErr = fmt.Errorf("%w: pipeline status 404: not found", m2m.ErrLearningPermanent)
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("404 en take_job debe devolver nil: %v", err)
+	}
+	if len(h.store.failCalls) != 0 || len(h.store.parkCalls) != 0 || len(h.store.deliverCalls) != 0 {
+		t.Fatalf("404 en take_job no debe llamar FailJob, ParkJob ni DeliverJob: fail=%+v park=%+v del=%+v",
+			h.store.failCalls, h.store.parkCalls, h.store.deliverCalls)
+	}
+	if got := h.log.countMsg("job inexistente o borrado (404), se omite"); got != 1 {
+		t.Fatalf("warn 404 = %d, quiero 1", got)
+	}
+}
+
+func TestFlow_GetJobUnknownErrorGoesThroughEngine(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.getJobErr = errors.New("error opaco sin traducir")
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("error desconocido en GetJob debe cerrar el job y devolver nil: %v", err)
+	}
+	// take_job has attempts=1 in default.json; flow.Run stops at min(row.Attempts, unknown_cause.attempts) = 1.
+	if h.store.getJobCalls != 1 {
+		t.Fatalf("getJobCalls = %d, quiero 1", h.store.getJobCalls)
+	}
+	if got := h.log.countMsg(flow.LogUnknownUncaught); got != 1 {
+		t.Fatalf("observer debía loguear %q 1 vez, hubo %d", flow.LogUnknownUncaught, got)
+	}
+	if len(h.store.failCalls) != 1 || h.store.failCalls[0].phase != 0 || h.store.failCalls[0].reasonCode == nil || *h.store.failCalls[0].reasonCode != "job_not_taken_unknown" {
+		t.Fatalf("failCalls = %+v, quiero phase=0 reason_code=job_not_taken_unknown", h.store.failCalls)
+	}
+}
+
+func TestFlow_ClosePhase1UpdatesProcessingPhase1BeforePhase2(t *testing.T) {
+	h := newTestHarness(t, func(th *testHarness, cfg *Config) {
+		cfg.HeartbeatInterval = 0
+		setupPendingChunks(th, "c1", "c2")
+	})
+
+	sawClosePhase1 := false
+	savedAtClose, listAtClose, embedAtClose := -1, -1, -1
+	embedSawClose := false
+
+	h.store.onUpdate = func(_ context.Context, _ int, status string, phase int16) error {
+		if status == "processing" && phase == 1 {
+			sawClosePhase1 = true
+			savedAtClose = len(h.store.savedArtifacts)
+			listAtClose = h.store.listCandidatesCalls
+			embedAtClose = h.embedder.calls
+		}
+		return nil
+	}
+	h.embedder.fn = func(_ context.Context, texts []string) ([][]float32, error) {
+		embedSawClose = sawClosePhase1
+		out := make([][]float32, len(texts))
+		for i := range texts {
+			v := make([]float32, 4)
+			v[i%4] = 1
+			out[i] = v
+		}
+		return out, nil
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process falló: %v", err)
+	}
+	if !sawClosePhase1 || savedAtClose != 2 || listAtClose != 0 || embedAtClose != 0 || !embedSawClose {
+		t.Fatalf("close_phase1 fuera de orden: saw=%v savedAtClose=%d listAtClose=%d embedAtClose=%d embedSawClose=%v",
+			sawClosePhase1, savedAtClose, listAtClose, embedAtClose, embedSawClose)
+	}
+	for _, u := range h.store.updateCalls {
+		if u.status == "done" {
+			t.Fatalf("UpdateJobStatus nunca debe escribir done (solo DeliverJob cierra done): %+v", h.store.updateCalls)
+		}
+	}
+	if len(h.store.deliverCalls) != 1 || h.store.job.Status != "done" {
+		t.Fatalf("DeliverJob debía cerrar done: deliver=%+v status=%q", h.store.deliverCalls, h.store.job.Status)
+	}
 }

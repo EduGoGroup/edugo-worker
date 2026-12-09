@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
@@ -17,106 +15,10 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
-
-type logEntry struct {
-	level  string
-	msg    string
-	fields []any
-}
-
-type testLogger struct {
-	mu      sync.Mutex
-	entries []logEntry
-}
-
-func (l *testLogger) record(level, msg string, fields ...any) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.entries = append(l.entries, logEntry{level: level, msg: msg, fields: fields})
-}
-func (l *testLogger) Debug(msg string, kvs ...any) { l.record("debug", msg, kvs...) }
-func (l *testLogger) Info(msg string, kvs ...any)  { l.record("info", msg, kvs...) }
-func (l *testLogger) Warn(msg string, kvs ...any)  { l.record("warn", msg, kvs...) }
-func (l *testLogger) Error(msg string, kvs ...any) { l.record("error", msg, kvs...) }
-func (l *testLogger) Fatal(msg string, kvs ...any) { l.record("fatal", msg, kvs...) }
-func (l *testLogger) Sync() error                  { return nil }
-func (l *testLogger) With(...any) logger.Logger    { return l }
-func (l *testLogger) countMsg(msg string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := 0
-	for _, e := range l.entries {
-		if e.msg == msg {
-			n++
-		}
-	}
-	return n
-}
-
-type fakeSettings struct {
-	mu       sync.Mutex
-	calls    int
-	settings m2m.SchoolSettings
-	err      error
-}
-
-func (s *fakeSettings) GetSettings(context.Context, string) (m2m.SchoolSettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls++
-	return s.settings, s.err
-}
-func (s *fakeSettings) callCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls
-}
-
-type fakeExtractor struct {
-	mu     sync.Mutex
-	calls  int
-	result *pdf.ExtractionResult
-	err    error
-}
-
-func (e *fakeExtractor) Extract(ctx context.Context, r io.Reader) (string, error) {
-	res, err := e.ExtractWithMetadata(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	return res.Text, nil
-}
-func (e *fakeExtractor) ExtractWithMetadata(_ context.Context, r io.Reader) (*pdf.ExtractionResult, error) {
-	_, _ = io.Copy(io.Discard, r)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.calls++
-	return e.result, e.err
-}
-
-type fakeDownloader struct {
-	mu    sync.Mutex
-	calls int
-	data  []byte
-	err   error
-}
-
-func (d *fakeDownloader) fnCall(context.Context, string, int64) ([]byte, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.calls++
-	return d.data, d.err
-}
-func (d *fakeDownloader) callCount() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.calls
-}
 
 type (
 	updateCall struct {
@@ -176,7 +78,7 @@ type fakeStore struct {
 	saveChunksErr   error
 
 	pendingChunks []*m2m.NextChunk
-	pendingIdx    int
+	chunkReasons  map[string]string
 	getNextCalls  int
 	getNextErr    error
 
@@ -196,28 +98,85 @@ type fakeStore struct {
 	chunkTexts     map[string]string
 
 	deliverCalls        []deliverCall
+	deliverAttempts     int
 	deliverAssessmentID string
 	deliverQuestions    int
 	deliverErr          error
 }
 
-func (s *fakeStore) GetJob(ctx context.Context, _ string) (*m2m.PipelineJob, error) {
-	s.mu.Lock()
-	s.getJobCalls++
-	call, cur, fn, err := s.getJobCalls, s.job, s.onGetJob, s.getJobErr
-	s.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, call, cur)
+func (s *fakeStore) checkJobID(jobID string) error {
+	if s.job != nil && s.job.JobID != "" && jobID != s.job.JobID {
+		return fmt.Errorf("unexpected jobID %q, want %q", jobID, s.job.JobID)
 	}
-	if err != nil || cur == nil {
-		return nil, err
-	}
-	cp := *cur
-	return &cp, nil
+	return nil
 }
 
-func (s *fakeStore) UpdateJobStatus(ctx context.Context, _ string, status string, phase int16, lastError *string) error {
+func (s *fakeStore) snapshotJobLocked() *m2m.PipelineJob {
+	if s.job == nil {
+		return nil
+	}
+	cp := *s.job
+	if len(s.pendingChunks) > 0 {
+		counts := make(map[string]int, 3)
+		degraded := 0
+		for _, c := range s.pendingChunks {
+			st := c.Status
+			if st == "" {
+				st = "pending"
+			}
+			counts[st]++
+			if st == "done" && s.chunkReasons[c.ChunkID] != "" {
+				degraded++
+			}
+		}
+		cp.ChunkCounts = counts
+		cp.ChunksDegraded = degraded
+	} else if s.job.ChunkCounts != nil {
+		counts := make(map[string]int, len(s.job.ChunkCounts))
+		for k, v := range s.job.ChunkCounts {
+			counts[k] = v
+		}
+		cp.ChunkCounts = counts
+	}
+	return &cp
+}
+
+func (s *fakeStore) retryFailedJob() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job == nil {
+		return
+	}
+	s.job.Status = "pending"
+	s.job.ReasonCode = nil
+	s.job.LastError = nil
+	s.job.WaitingOn = nil
+}
+
+func (s *fakeStore) GetJob(ctx context.Context, jobID string) (*m2m.PipelineJob, error) {
+	s.mu.Lock()
+	if err := s.checkJobID(jobID); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	s.getJobCalls++
+	call, snap, fn, err := s.getJobCalls, s.snapshotJobLocked(), s.onGetJob, s.getJobErr
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, call, snap)
+	}
+	if err != nil || snap == nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+func (s *fakeStore) UpdateJobStatus(ctx context.Context, jobID string, status string, phase int16, lastError *string) error {
+	s.mu.Lock()
+	if err := s.checkJobID(jobID); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.updateCalls = append(s.updateCalls, updateCall{status: status, phase: phase, lastError: lastError})
 	if s.job != nil && status == "processing" && s.updateErr == nil {
 		s.job.Status = status
@@ -234,11 +193,20 @@ func (s *fakeStore) UpdateJobStatus(ctx context.Context, _ string, status string
 	return err
 }
 
-func (s *fakeStore) ParkJob(ctx context.Context, _ string, phase int16, reasonCode string) error {
+func (s *fakeStore) ParkJob(ctx context.Context, jobID string, phase int16, reasonCode string) error {
 	s.mu.Lock()
+	if err := s.checkJobID(jobID); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.parkCalls = append(s.parkCalls, parkCall{phase: phase, reasonCode: reasonCode, ctxErr: ctx.Err()})
-	if s.job != nil && s.parkErr == nil && phase > s.job.Phase {
-		s.job.Phase = phase
+	if s.job != nil && s.parkErr == nil {
+		s.job.Status = "processing"
+		if phase > s.job.Phase {
+			s.job.Phase = phase
+		}
+		w, rc := m2m.WaitingOnService, reasonCode
+		s.job.WaitingOn, s.job.ReasonCode = &w, &rc
 	}
 	fn, err := s.onPark, s.parkErr
 	s.mu.Unlock()
@@ -248,28 +216,46 @@ func (s *fakeStore) ParkJob(ctx context.Context, _ string, phase int16, reasonCo
 	return err
 }
 
-func (s *fakeStore) FailJob(_ context.Context, _ string, phase int16, lastError string, reasonCode *string) error {
+func (s *fakeStore) FailJob(_ context.Context, jobID string, phase int16, lastError string, reasonCode *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return err
+	}
 	var rc *string
 	if reasonCode != nil {
 		v := *reasonCode
 		rc = &v
 	}
 	s.failCalls = append(s.failCalls, failCall{phase: phase, lastError: lastError, reasonCode: rc})
+	if s.failErr == nil && s.job != nil {
+		if phase > s.job.Phase {
+			s.job.Phase = phase
+		}
+		s.job.Status = "failed"
+		s.job.ReasonCode = rc
+		le := lastError
+		s.job.LastError = &le
+	}
 	return s.failErr
 }
 
-func (s *fakeStore) GetFileURL(context.Context, string) (*m2m.PresignedFile, error) {
+func (s *fakeStore) GetFileURL(_ context.Context, jobID string) (*m2m.PresignedFile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return nil, err
+	}
 	s.getFileURLCalls++
 	return s.fileURL, s.fileURLErr
 }
 
-func (s *fakeStore) SaveChunks(_ context.Context, _ string, chunks []m2m.ChunkInput) error {
+func (s *fakeStore) SaveChunks(_ context.Context, jobID string, chunks []m2m.ChunkInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return err
+	}
 	s.saveChunksCalls++
 	if s.saveChunksErr != nil {
 		return s.saveChunksErr
@@ -278,23 +264,30 @@ func (s *fakeStore) SaveChunks(_ context.Context, _ string, chunks []m2m.ChunkIn
 	if len(s.pendingChunks) == 0 {
 		for _, c := range chunks {
 			s.pendingChunks = append(s.pendingChunks, &m2m.NextChunk{
-				ChunkID: fmt.Sprintf("chunk-%d", c.Seq+1), JobID: "job-1", Seq: c.Seq, ChunkText: c.ChunkText, Status: "pending",
+				ChunkID: fmt.Sprintf("chunk-%d", c.Seq+1), JobID: jobID, Seq: c.Seq, ChunkText: c.ChunkText, Status: "pending",
 			})
 		}
 	}
 	return nil
 }
 
-func (s *fakeStore) GetNextPendingChunk(context.Context, string) (*m2m.NextChunk, error) {
+func (s *fakeStore) GetNextPendingChunk(_ context.Context, jobID string) (*m2m.NextChunk, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return nil, err
+	}
 	s.getNextCalls++
-	if s.getNextErr != nil || s.pendingIdx >= len(s.pendingChunks) {
+	if s.getNextErr != nil {
 		return nil, s.getNextErr
 	}
-	next := s.pendingChunks[s.pendingIdx]
-	s.pendingIdx++
-	return next, nil
+	for _, ch := range s.pendingChunks {
+		if ch.Status == "" || ch.Status == "pending" {
+			cp := *ch
+			return &cp, nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *fakeStore) SaveChunkArtifacts(_ context.Context, chunkID string, summary *string, artifacts json.RawMessage, reasonCode *string, candidates []m2m.CandidatePayload) error {
@@ -307,6 +300,18 @@ func (s *fakeStore) SaveChunkArtifacts(_ context.Context, chunkID string, summar
 		chunkID: chunkID, summary: summary, artifacts: artifacts, reasonCode: reasonCode,
 		candidates: append([]m2m.CandidatePayload(nil), candidates...),
 	})
+	for _, ch := range s.pendingChunks {
+		if ch.ChunkID == chunkID {
+			ch.Status = "done"
+			break
+		}
+	}
+	if reasonCode != nil && *reasonCode != "" {
+		if s.chunkReasons == nil {
+			s.chunkReasons = make(map[string]string)
+		}
+		s.chunkReasons[chunkID] = *reasonCode
+	}
 	seq := len(s.savedArtifacts) - 1
 	for i, c := range candidates {
 		st := c.Status
@@ -326,13 +331,22 @@ func (s *fakeStore) MarkChunkFailed(_ context.Context, chunkID, reason string, r
 	if s.markChunkFailedErr != nil {
 		return s.markChunkFailedErr
 	}
+	for _, ch := range s.pendingChunks {
+		if ch.ChunkID == chunkID {
+			ch.Status = "failed"
+			break
+		}
+	}
 	s.failedChunks = append(s.failedChunks, failedChunkCall{chunkID: chunkID, reason: reason, reasonCode: reasonCode})
 	return nil
 }
 
-func (s *fakeStore) ListCandidates(context.Context, string) ([]m2m.CandidateRecord, error) {
+func (s *fakeStore) ListCandidates(_ context.Context, jobID string) ([]m2m.CandidateRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return nil, err
+	}
 	s.listCandidatesCalls++
 	if s.listCandidatesErr != nil {
 		return nil, s.listCandidatesErr
@@ -372,9 +386,12 @@ func (s *fakeStore) UpdateCandidates(_ context.Context, updates []m2m.CandidateU
 	return len(updates), nil
 }
 
-func (s *fakeStore) GetJobIdeas(context.Context, string) ([]string, error) {
+func (s *fakeStore) GetJobIdeas(_ context.Context, jobID string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkJobID(jobID); err != nil {
+		return nil, err
+	}
 	return append([]string(nil), s.jobIdeas...), s.getJobIdeasErr
 }
 
@@ -384,16 +401,20 @@ func (s *fakeStore) ChunkText(_ context.Context, chunkID string) (string, error)
 	return s.chunkTexts[chunkID], nil
 }
 
-func (s *fakeStore) DeliverJob(_ context.Context, _ string, outcome, reasonCode *string) (string, int, error) {
+func (s *fakeStore) DeliverJob(_ context.Context, jobID string, outcome, reasonCode *string) (string, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.deliverCalls = append(s.deliverCalls, deliverCall{outcome: outcome, reasonCode: reasonCode})
+	if err := s.checkJobID(jobID); err != nil {
+		return "", 0, err
+	}
+	s.deliverAttempts++
 	if s.deliverErr != nil {
 		return "", 0, s.deliverErr
 	}
-	if s.job != nil && (s.job.Status != "processing" || s.job.Phase != 1) {
+	if s.job != nil && (s.job.Status != "processing" || s.job.Phase != 1 || s.job.AssessmentID != nil) {
 		return "", 0, m2m.ErrPipelineConflict
 	}
+	s.deliverCalls = append(s.deliverCalls, deliverCall{outcome: outcome, reasonCode: reasonCode})
 	id, q := s.deliverAssessmentID, s.deliverQuestions
 	if id == "" {
 		id = "assess-1"
@@ -401,62 +422,11 @@ func (s *fakeStore) DeliverJob(_ context.Context, _ string, outcome, reasonCode 
 	if q == 0 {
 		q = 5
 	}
+	if s.job != nil {
+		s.job.Status, s.job.Phase, s.job.AssessmentID = "done", 2, &id
+		s.job.Outcome, s.job.ReasonCode = outcome, reasonCode
+	}
 	return id, q, nil
-}
-
-type fakeProvider struct {
-	mu           sync.Mutex
-	digestCalls  []llm.DigestChunkInput
-	digestFn     func(ctx context.Context, call int, in llm.DigestChunkInput) (*llm.DigestChunkResult, error)
-	proposeCalls []llm.ProposeQuestionsInput
-	proposeFn    func(ctx context.Context, call int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error)
-	verifyCalls  []llm.VerifyCandidateRequest
-	verifyFn     func(ctx context.Context, call int, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error)
-}
-
-func (p *fakeProvider) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
-	p.mu.Lock()
-	p.digestCalls = append(p.digestCalls, in)
-	call, fn := len(p.digestCalls), p.digestFn
-	p.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, call, in)
-	}
-	return defaultDigest(in.ChunkText), nil
-}
-
-func (p *fakeProvider) ProposeQuestions(ctx context.Context, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	p.mu.Lock()
-	p.proposeCalls = append(p.proposeCalls, in)
-	call, fn := len(p.proposeCalls), p.proposeFn
-	p.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, call, in)
-	}
-	return defaultCandidateForType(in.QuestionType, in.Artifacts.MainIdeas), nil
-}
-
-func (p *fakeProvider) VerifyCandidate(ctx context.Context, req llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
-	p.mu.Lock()
-	p.verifyCalls = append(p.verifyCalls, req)
-	call, fn := len(p.verifyCalls), p.verifyFn
-	p.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, call, req)
-	}
-	return llm.VerifySupported, nil
-}
-
-func (p *fakeProvider) proposeCallsForType(qt string) []llm.ProposeQuestionsInput {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []llm.ProposeQuestionsInput
-	for _, c := range p.proposeCalls {
-		if c.QuestionType == qt {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 type fakeEmbedder struct {
@@ -554,7 +524,11 @@ func newTestHarness(t *testing.T, opts ...func(*testHarness, *Config)) *testHarn
 		pair:     &fakePairJudge{},
 		rel:      &fakeRelevanceJudge{},
 	}
-	eng, err := flow.New(policy.Default(), []flow.Spec{Spec()}, flow.WithObserver(NewObserver(log)))
+	eng, err := flow.New(policy.Default(), []flow.Spec{Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+		if ev.Cause == flow.CauseUnknown {
+			log.Warn(flow.LogUnknownUncaught, "flow", string(ev.Flow), "step", string(ev.Step), "try", ev.Try, "error", ev.Err)
+		}
+	}))
 	if err != nil {
 		t.Fatalf("flow.New: %v", err)
 	}
@@ -576,7 +550,7 @@ func newTestHarness(t *testing.T, opts ...func(*testHarness, *Config)) *testHarn
 			Engine: eng, Flow: Kind, EmbedCause: cfg.GenerateCause, JudgeCause: cfg.GenerateCause,
 		}, reduce.Config{}, log),
 		Relevance: reduce.NewRelevancePass(h.store, h.rel, nil, h.store, reduce.RelevanceEngine{
-			Engine: eng, Flow: Kind, LocalCause: cfg.GenerateCause, APICause: cfg.GenerateCause,
+			Engine: eng, Flow: Kind, LocalCause: cfg.GenerateCause, APICause: nil,
 		}, reduce.RelevanceConfig{}, log),
 		Quality:                reduce.NewQualityPass(h.store, log),
 		Selection:              reduce.NewSelectionPass(h.store, h.store, log),

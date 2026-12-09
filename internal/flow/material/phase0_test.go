@@ -3,14 +3,117 @@ package material
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
+	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
+
+type logEntry struct {
+	level  string
+	msg    string
+	fields []any
+}
+
+type testLogger struct {
+	mu      sync.Mutex
+	entries []logEntry
+}
+
+func (l *testLogger) record(level, msg string, fields ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, logEntry{level: level, msg: msg, fields: fields})
+}
+func (l *testLogger) Debug(msg string, kvs ...any) { l.record("debug", msg, kvs...) }
+func (l *testLogger) Info(msg string, kvs ...any)  { l.record("info", msg, kvs...) }
+func (l *testLogger) Warn(msg string, kvs ...any)  { l.record("warn", msg, kvs...) }
+func (l *testLogger) Error(msg string, kvs ...any) { l.record("error", msg, kvs...) }
+func (l *testLogger) Fatal(msg string, kvs ...any) { l.record("fatal", msg, kvs...) }
+func (l *testLogger) Sync() error                  { return nil }
+func (l *testLogger) With(...any) logger.Logger    { return l }
+func (l *testLogger) countMsg(msg string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, e := range l.entries {
+		if e.msg == msg {
+			n++
+		}
+	}
+	return n
+}
+
+type fakeSettings struct {
+	mu       sync.Mutex
+	calls    int
+	settings m2m.SchoolSettings
+	err      error
+}
+
+func (s *fakeSettings) GetSettings(_ context.Context, schoolID string) (m2m.SchoolSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if s.settings.SchoolID != "" && schoolID != s.settings.SchoolID {
+		return m2m.SchoolSettings{}, fmt.Errorf("unexpected schoolID %q, want %q", schoolID, s.settings.SchoolID)
+	}
+	return s.settings, s.err
+}
+func (s *fakeSettings) callCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+type fakeExtractor struct {
+	mu     sync.Mutex
+	calls  int
+	result *pdf.ExtractionResult
+	err    error
+}
+
+func (e *fakeExtractor) Extract(ctx context.Context, r io.Reader) (string, error) {
+	res, err := e.ExtractWithMetadata(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	return res.Text, nil
+}
+
+func (e *fakeExtractor) ExtractWithMetadata(_ context.Context, r io.Reader) (*pdf.ExtractionResult, error) {
+	_, _ = io.Copy(io.Discard, r)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls++
+	return e.result, e.err
+}
+
+type fakeDownloader struct {
+	mu    sync.Mutex
+	calls int
+	data  []byte
+	err   error
+}
+
+func (d *fakeDownloader) fnCall(context.Context, string, int64) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls++
+	return d.data, d.err
+}
+
+func (d *fakeDownloader) callCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
 
 func TestFlow_UnreadablePDFFails(t *testing.T) {
 	cases := []struct {
@@ -89,8 +192,8 @@ func TestFlow_StorageDownParks(t *testing.T) {
 	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("storage caído debe aparcar y devolver nil: %v", err)
 	}
-	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].reasonCode != "fetch_pdf_service" {
-		t.Fatalf("debía aparcar con fetch_pdf_service: %+v", h.store.parkCalls)
+	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].phase != 0 || h.store.parkCalls[0].reasonCode != "fetch_pdf_service" {
+		t.Fatalf("debía aparcar con fetch_pdf_service en phase 0: %+v", h.store.parkCalls)
 	}
 	if len(h.store.failCalls) != 0 {
 		t.Fatalf("no debía llamar FailJob al aparcar: %+v", h.store.failCalls)

@@ -83,7 +83,7 @@ func (f *Flow) parkTimeout() time.Duration {
 	return defaultParkTimeout
 }
 
-// parkJob detiene el latido antes de aparcar el job con contexto desacoplado.
+// parkJob stops the heartbeat before parking the job under a detached context.
 func (f *Flow) parkJob(ctx context.Context, hb *heartbeat, jobID string, phase int16, reasonCode string) {
 	hb.Stop()
 	if reasonCode == "" {
@@ -102,7 +102,7 @@ func (f *Flow) parkJob(ctx context.Context, hb *heartbeat, jobID string, phase i
 	f.log().Info(flow.LogFlowParked, "job_id", jobID, "phase", phase, "reason_code", reasonCode)
 }
 
-// failJob detiene el latido antes de marcar el job como failed con contexto desacoplado.
+// failJob stops the heartbeat before marking the job failed under a detached context.
 func (f *Flow) failJob(ctx context.Context, hb *heartbeat, jobID string, phase int16, lastError string, reasonCode *string) {
 	hb.Stop()
 	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.parkTimeout())

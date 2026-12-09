@@ -27,7 +27,7 @@ type chunkWork struct {
 	payloads      []m2m.CandidatePayload
 }
 
-// runPhase1 ejecuta el bucle de digestión y generación por cada chunk pendiente.
+// runPhase1 runs the digest, propose, and verify loop over each pending chunk.
 func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool, flow.Tally) {
 	var tally flow.Tally
 	recordStep := stepFunc[flow.Ended[*chunkWork], struct{}]{
@@ -152,6 +152,9 @@ func (f *Flow) recordChunk(ctx context.Context, jobID string, work *chunkWork, e
 		err := f.cfg.Store.MarkChunkFailed(ctx, chunk.ChunkID, "chunk aislado: "+rc, &rc)
 		if errors.Is(err, m2m.ErrPipelineConflict) {
 			return flow.Pass(struct{}{})
+		}
+		if err == nil {
+			f.log().Warn("chunk aislado (fase 1)", "job_id", jobID, "chunk_id", chunk.ChunkID, "seq", chunk.Seq, "reason_code", rc)
 		}
 		return flow.FromError(ctx, f.cfg.LearningCause, struct{}{}, err)
 	}

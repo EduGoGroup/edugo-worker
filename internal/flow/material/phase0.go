@@ -11,7 +11,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 )
 
-// runPhase0 ejecuta la fase 0 determinista (fetch_pdf -> extract_chunks -> save_chunks).
+// runPhase0 executes the deterministic phase 0 (fetch_pdf -> extract_chunks -> save_chunks).
 func (f *Flow) runPhase0(ctx context.Context, hb *heartbeat, jobID string) bool {
 	fetchRes := flow.Run(ctx, f.cfg.Engine, Kind, stepFunc[struct{}, []byte]{
 		kind: StepFetchPDF,

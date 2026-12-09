@@ -39,11 +39,11 @@ func (f *Flow) resolvePhase2Stage(ctx context.Context, hb *heartbeat, jobID stri
 		}
 		cause := f.translateLearning(ctx, err)
 		if cause == flow.CauseService {
-			f.parkJob(ctx, hb, jobID, 1, string(StepSelect)+"_service")
+			f.parkJob(ctx, hb, jobID, 1, preservedPhase2ParkReason(reasonCode))
 			return 0, nil, false
 		}
-		rc := "select_rejected_" + string(cause)
-		f.failJob(ctx, hb, jobID, 2, composeFailureMessage(StepSelect, flow.Reason(rc), err), &rc)
+		rc := listCandidatesFailureReason(cause)
+		f.failJob(ctx, hb, jobID, 1, composeFailureMessage(StepSelect, flow.Reason(rc), err), &rc)
 		return 0, nil, false
 	}
 
@@ -109,7 +109,7 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 		}
 		if selectedCount == 0 {
 			rc := string(ReasonNoSelected)
-			f.failJob(ctx, hb, jobID, 2, jobReasonNoSelected, &rc)
+			f.failJob(ctx, hb, jobID, 1, jobReasonNoSelected, &rc)
 			return
 		}
 	}
@@ -132,6 +132,8 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 			return
 		}
 		cause := f.translateLearning(ctx, err)
+		// stageSelect has already succeeded with selectedCount > 0, so parking with
+		// deliver_service safely maps back to the idempotent stageSelect on resume.
 		if cause == flow.CauseService {
 			f.parkJob(ctx, hb, jobID, 1, string(StepDeliver)+"_service")
 			return
@@ -140,7 +142,7 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 			return
 		}
 		rc := "draft_rejected_" + string(cause)
-		f.failJob(ctx, hb, jobID, 2, composeFailureMessage(StepDeliver, flow.Reason(rc), err), &rc)
+		f.failJob(ctx, hb, jobID, 1, composeFailureMessage(StepDeliver, flow.Reason(rc), err), &rc)
 		return
 	}
 	if reJob != nil && (reJob.Status != "processing" || reJob.AssessmentID != nil || reJob.WaitingOn != nil) {
@@ -148,8 +150,13 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 			"job_id", jobID, "status", reJob.Status)
 		return
 	}
-	if reJob != nil && reJob.ChunkCounts["failed"] > tally.Failed {
-		tally.Failed = reJob.ChunkCounts["failed"]
+	if reJob != nil {
+		if reJob.ChunkCounts["failed"] > tally.Failed {
+			tally.Failed = reJob.ChunkCounts["failed"]
+		}
+		if reJob.ChunksDegraded > tally.Degraded {
+			tally.Degraded = reJob.ChunksDegraded
+		}
 	}
 
 	var outcome *string
@@ -157,15 +164,15 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 		o := m2m.JobOutcomeDegraded
 		outcome = &o
 	}
-	var deliverConflict bool
+	var deliverConflictErr error
 	delRes := flow.Run(ctx, f.cfg.Engine, Kind, stepFunc[struct{}, string]{
 		kind: StepDeliver,
 		run: func(stepCtx context.Context, _ struct{}, _ flow.Attempt) flow.Result[string] {
-			deliverConflict = false
+			deliverConflictErr = nil
 			id, _, derr := f.cfg.Store.DeliverJob(stepCtx, jobID, outcome, nil)
 			if derr != nil {
 				if errors.Is(derr, m2m.ErrPipelineConflict) {
-					deliverConflict = true
+					deliverConflictErr = derr
 					return flow.Pass("")
 				}
 				if errors.Is(derr, m2m.ErrNoSelectedCandidates) {
@@ -179,25 +186,48 @@ func (f *Flow) runPhase2(ctx context.Context, hb *heartbeat, jobID string, stage
 	if delRes.Effect != flow.Proceed {
 		if errors.Is(delRes.Err, m2m.ErrNoSelectedCandidates) {
 			rc := string(ReasonNoSelected)
-			f.failJob(ctx, hb, jobID, 2, composeFailureMessage(StepDeliver, ReasonNoSelected, delRes.Err), &rc)
+			f.failJob(ctx, hb, jobID, 1, composeFailureMessage(StepDeliver, ReasonNoSelected, delRes.Err), &rc)
 			return
 		}
 		f.settlePhase2Failure(ctx, hb, jobID, delRes.Step, delRes.Effect, delRes.Reason, delRes.Err)
 		return
 	}
-	if deliverConflict {
-		f.log().Info("entrega omitida por conflicto de estado (409)", "job_id", jobID)
+	if deliverConflictErr != nil {
+		f.handleDeliverConflict(ctx, hb, jobID, deliverConflictErr)
 		return
 	}
 	f.log().Info("fase 2 completa: draft entregado", "job_id", jobID, "assessment_id", delRes.Value)
 }
 
-func (f *Flow) settlePhase2Failure(ctx context.Context, hb *heartbeat, jobID string, step flow.StepKind, effect flow.Effect, reason flow.Reason, err error) {
-	if effect == flow.ParkFlow {
-		f.parkJob(ctx, hb, jobID, 1, string(reason))
+func (f *Flow) handleDeliverConflict(ctx context.Context, hb *heartbeat, jobID string, conflictErr error) {
+	reJob, gerr := f.cfg.Store.GetJob(ctx, jobID)
+	if gerr != nil {
+		if ctx.Err() != nil {
+			f.parkJob(ctx, hb, jobID, 1, string(flow.ReasonShutdown))
+			return
+		}
+		cause := f.translateLearning(ctx, gerr)
+		if cause == flow.CauseService {
+			f.parkJob(ctx, hb, jobID, 1, string(StepDeliver)+"_service")
+			return
+		}
+		if cause == flow.CauseData {
+			return
+		}
+		rc := "draft_rejected_" + string(cause)
+		f.failJob(ctx, hb, jobID, 1, composeFailureMessage(StepDeliver, flow.Reason(rc), gerr), &rc)
 		return
 	}
-	f.settleFailure(ctx, hb, jobID, 2, step, effect, reason, err)
+	if reJob != nil && reJob.Status == "processing" && reJob.AssessmentID == nil && reJob.WaitingOn == nil {
+		rc := "draft_rejected_data"
+		f.failJob(ctx, hb, jobID, 1, composeFailureMessage(StepDeliver, flow.Reason(rc), conflictErr), &rc)
+		return
+	}
+	f.log().Info("entrega omitida por conflicto de estado (409)", "job_id", jobID)
+}
+
+func (f *Flow) settlePhase2Failure(ctx context.Context, hb *heartbeat, jobID string, step flow.StepKind, effect flow.Effect, reason flow.Reason, err error) {
+	f.settleFailure(ctx, hb, jobID, 1, step, effect, reason, err)
 }
 
 func (f *Flow) handleReduceError(ctx context.Context, hb *heartbeat, jobID string, defaultStep flow.StepKind, err error) {
@@ -216,15 +246,44 @@ func (f *Flow) handleReduceError(ctx context.Context, hb *heartbeat, jobID strin
 		return
 	}
 	rc := reduceFailureReason(defaultStep, cause)
-	f.failJob(ctx, hb, jobID, 2, composeFailureMessage(defaultStep, flow.Reason(rc), err), &rc)
+	f.failJob(ctx, hb, jobID, 1, composeFailureMessage(defaultStep, flow.Reason(rc), err), &rc)
+}
+
+func preservedPhase2ParkReason(reasonCode *string) string {
+	if reasonCode != nil {
+		switch *reasonCode {
+		case "embed_service", "judge_pair_service", "score_relevance_service", "select_service", "deliver_service":
+			return *reasonCode
+		}
+	}
+	return string(flow.ReasonShutdown)
+}
+
+func listCandidatesFailureReason(cause flow.Cause) string {
+	if cause == flow.CauseData {
+		return string(ReasonListCandidatesRejectedData)
+	}
+	return string(ReasonListCandidatesRejectedUnknown)
 }
 
 func reduceFailureReason(defaultStep flow.StepKind, cause flow.Cause) string {
+	isData := cause == flow.CauseData
 	switch defaultStep {
 	case StepEmbed:
-		return "embed_exhausted_" + string(cause)
-	case StepScoreRelevance, StepSelect:
-		return "select_rejected_" + string(cause)
+		if isData {
+			return string(ReasonDedupeRejectedData)
+		}
+		return string(ReasonDedupeRejectedUnknown)
+	case StepScoreRelevance:
+		if isData {
+			return string(ReasonRelevanceRejectedData)
+		}
+		return string(ReasonRelevanceRejectedUnknown)
+	case StepSelect:
+		if isData {
+			return string(ReasonQualityRejectedData)
+		}
+		return string(ReasonQualityRejectedUnknown)
 	default:
 		return string(defaultStep) + "_" + string(cause)
 	}

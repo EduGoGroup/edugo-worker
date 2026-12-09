@@ -103,7 +103,7 @@ func newGoldenFlow(t *testing.T, srvURL string, h *testHarness) *Flow {
 				Engine: eng, Flow: Kind, EmbedCause: tr, JudgeCause: tr,
 			}, reduce.Config{}, h.log),
 			Relevance: reduce.NewRelevancePass(h.store, prov, nil, h.store, reduce.RelevanceEngine{
-				Engine: eng, Flow: Kind, LocalCause: tr, APICause: tr,
+				Engine: eng, Flow: Kind, LocalCause: tr, APICause: nil,
 			}, reduce.RelevanceConfig{}, h.log),
 			Quality:                reduce.NewQualityPass(h.store, h.log),
 			Selection:              reduce.NewSelectionPass(h.store, h.store, h.log),
@@ -116,8 +116,8 @@ func newGoldenFlow(t *testing.T, srvURL string, h *testHarness) *Flow {
 func TestFlow_RequestBodiesMatchGolden(t *testing.T) {
 	golden := readGoldenRequests(t)
 
-	// Corrida 1: fase 1 con 2 chunks para capturar digest_chunk (2), digest_chunk_retry (2),
-	// los 5 propose_<tipo> + 5 propose_<tipo>_retry (10), y verify_candidate + verify_candidate_retry (2).
+	// Run 1: phase 1 with 2 chunks to capture digest_chunk (2), digest_chunk_retry (2),
+	// all 5 propose_<type> + 5 propose_<type>_retry (10), and verify_candidate + verify_candidate_retry (2).
 	t.Run("phase1 digest propose verify", func(t *testing.T) {
 		var mu sync.Mutex
 		seen := map[string]int{}
@@ -135,7 +135,7 @@ func TestFlow_RequestBodiesMatchGolden(t *testing.T) {
 				case strings.Contains(prompt, "extraes SOLO sus ideas"):
 					seen["a2"]++
 					if seen["a2"] == 2 {
-						// Falla calidad en try 1 del chunk 2 para disparar digest_chunk_retry (A1+A2 a 0.3 y seed 7919).
+						// Fail quality on try 1 of chunk 2 to trigger digest_chunk_retry (A1+A2 at 0.3 and seed 7919).
 						return 200, `{"response":"not-json","done":true}`
 					}
 				case strings.HasPrefix(prompt, "Eres un generador de preguntas"):
@@ -149,7 +149,7 @@ func TestFlow_RequestBodiesMatchGolden(t *testing.T) {
 							return 200, `{"response":"{\"candidates\":[{\"version\":1,\"question_type\":\"multiple_choice\",\"question_text\":\"¿Cuál es la idea uno?\",\"options\":[\"idea uno\",\"idea dos\",\"tema\",\"otra\"],\"correct_answer\":\"idea uno\",\"source_ideas\":[\"idea uno\"]}]}","done":true}`
 						}
 					} else if seen["prop"]%2 == 1 && seen["prop"] <= 10 {
-						// En chunk 1, try 1 de cada uno de los otros 4 tipos falla calidad para disparar _retry.
+						// On chunk 1, fail try 1 of each of the other 4 types on quality to trigger _retry.
 						return 200, `{"response":"bad","done":true}`
 					}
 				case strings.HasPrefix(prompt, "Eres un verificador de preguntas"):
@@ -204,7 +204,7 @@ func TestFlow_RequestBodiesMatchGolden(t *testing.T) {
 		assertBodyMatches(17, "digest_chunk_retry", 1)
 	})
 
-	// Corrida 2: embed(["uno", "dos"]) y score_relevance (try 1 y retry).
+	// Run 2: embed(["uno", "dos"]) and score_relevance (try 1 and retry).
 	t.Run("phase2 embed and score_relevance", func(t *testing.T) {
 		var scoreCalls int
 		rec := &rawHTTPRecorder{
@@ -232,14 +232,14 @@ func TestFlow_RequestBodiesMatchGolden(t *testing.T) {
 		if err := fl.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 			t.Fatalf("Process falló: %v", err)
 		}
-		if len(rec.captured) < 3 {
-			t.Fatalf("se esperaban ≥3 requests (embed + score try1 + score try2), got %d", len(rec.captured))
+		if len(rec.captured) != 4 {
+			t.Fatalf("se esperaban 4 requests (embed + score c1 try1/try2 + score c2), got %d", len(rec.captured))
 		}
 		if rec.captured[0].Body != golden["embed"][0].Body {
 			t.Errorf("embed difiere del golden:\n got: %s\nwant: %s", rec.captured[0].Body, golden["embed"][0].Body)
 		}
 
-		// Verifica score_relevance exacto con QuestionText="q", MainIdeas=["a"].
+		// Verify exact score_relevance request with QuestionText="q", MainIdeas=["a"].
 		rec.captured = nil
 		scoreCalls = 0
 		h.store.job = &m2m.PipelineJob{JobID: "job-2", MaterialID: "mat-1", Status: "processing", Phase: 1}
@@ -279,12 +279,11 @@ func TestFlow_JudgePairBodiesMatchProvider(t *testing.T) {
 	c1 := makeCandidateRecord("c1", "ch1", 0, "open_ended", "pregunta uno", nil, "a")
 	c1.Embedding = []byte(`[1,0]`)
 	c2 := makeCandidateRecord("c2", "ch1", 1, "open_ended", "pregunta dos", nil, "a")
-	c2.Embedding = []byte(`[1,1]`) // coseno ≈ 0.707 en [0.50, 0.93)
+	c2.Embedding = []byte(`[1,1]`) // cosine ~= 0.707 in [0.50, 0.93)
 	h.store.candidates = []m2m.CandidateRecord{c1, c2}
 
 	fl := newGoldenFlow(t, srv.URL, h)
-	// Evitar que relevance llame /api/generate después de dedupe usando score ya presente? No, si Score!=nil saltaría dedupe.
-	// Así que respondemos score_relevance válido en llamadas 3 y 4 y tomamos las 2 primeras capturas (judge_pair).
+	// Return valid score_relevance on calls 3 and 4 so we can assert the first 2 captured bodies (judge_pair).
 	rec.respond = func(_ string, _ int, prompt string) (int, string) {
 		if strings.Contains(prompt, "CLASIFICAS qué tan relacionada") {
 			return 200, `{"response":"{\"category\":\"central\",\"rationale\":\"ok\"}","done":true}`
@@ -299,12 +298,12 @@ func TestFlow_JudgePairBodiesMatchProvider(t *testing.T) {
 	if err := fl.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("Process falló: %v", err)
 	}
-	if len(rec.captured) < 2 {
-		t.Fatalf("se esperaban ≥2 llamadas de judge_pair, got %d", len(rec.captured))
+	if len(rec.captured) != 4 {
+		t.Fatalf("se esperaban 4 llamadas (2 judge_pair + 2 score_relevance), got %d", len(rec.captured))
 	}
 	flowBodies := []string{rec.captured[0].Body, rec.captured[1].Body}
 
-	// Capturar llamada directa al provider.JudgePairEquivalence con los mismos args.
+	// Capture direct calls to provider.JudgePairEquivalence with the same arguments.
 	rec.captured = nil
 	gen, _ := policy.Default().Assigned("material", policy.ClassGenerate)
 	directProv := ollama.New(ollama.Config{

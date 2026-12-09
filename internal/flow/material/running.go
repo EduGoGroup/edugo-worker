@@ -2,19 +2,19 @@ package material
 
 import "sync"
 
-// Running coordina los jobs activos dentro del mismo proceso para evitar que
-// una segunda entrega concurrente del mismo job pise a la primera.
+// Running coordinates active jobs within the same process so a concurrent
+// duplicate delivery does not overwrite the in-flight execution.
 type Running struct {
 	mu     sync.Mutex
 	active map[string]struct{}
 }
 
-// NewRunning construye un registro vacío de jobs activos en el proceso.
+// NewRunning creates an empty registry of in-process active jobs.
 func NewRunning() *Running {
 	return &Running{active: make(map[string]struct{})}
 }
 
-// TryAcquire intenta reservar jobID como activo en el proceso actual.
+// TryAcquire attempts to claim jobID as active in the current process.
 func (r *Running) TryAcquire(jobID string) bool {
 	if r == nil {
 		return true
@@ -31,7 +31,7 @@ func (r *Running) TryAcquire(jobID string) bool {
 	return true
 }
 
-// Release libera jobID al finalizar la ejecución en el proceso actual.
+// Release unmarks jobID when execution finishes in the current process.
 func (r *Running) Release(jobID string) {
 	if r == nil {
 		return

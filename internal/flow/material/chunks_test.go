@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
@@ -111,6 +113,9 @@ func TestFlow_DigestExhaustedFailsChunk(t *testing.T) {
 	if rc == nil || *rc != "digest_exhausted_quality" {
 		t.Fatalf("reason_code al aislar c1 = %v, quiero digest_exhausted_quality", rc)
 	}
+	if got := h.log.countMsg("chunk aislado (fase 1)"); got != 1 {
+		t.Fatalf("debía loguear chunk aislado (fase 1) una vez, hubo %d", got)
+	}
 	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome == nil || *h.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded {
 		t.Fatalf("c2 debía completar y entregar como degraded: %+v", h.store.deliverCalls)
 	}
@@ -148,8 +153,8 @@ func TestFlow_NoValidCandidatesIsDegraded(t *testing.T) {
 	if c1VerifyCalls != 0 {
 		t.Fatalf("0 candidatas -> 0 llamadas al verificador, calls=%d", c1VerifyCalls)
 	}
-	if len(h.store.savedArtifacts) < 1 {
-		t.Fatal("c1 debía persistirse con SaveChunkArtifacts")
+	if len(h.store.savedArtifacts) != 2 {
+		t.Fatalf("savedArtifacts = %d, quiero 2", len(h.store.savedArtifacts))
 	}
 	c1Saved := h.store.savedArtifacts[0]
 	if c1Saved.chunkID != "c1" || c1Saved.reasonCode == nil || *c1Saved.reasonCode != string(ReasonNoValidCandidates) {
@@ -218,7 +223,30 @@ func TestFlow_UnknownSpendsTryAndIsCounted(t *testing.T) {
 	}
 }
 
-// --- CA-MINT.4: Flow real + ollama.Provider real + httptest ---
+func TestFlow_TimeoutWithProbeDownParks(t *testing.T) {
+	h := newTestHarness(t)
+	h.probeErr = errors.New("probe down")
+	setupPendingChunks(h, "c1")
+
+	h.provider.digestFn = func(_ context.Context, _ int, _ llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
+		return nil, context.DeadlineExceeded
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("timeout con sonda caída debe aparcar y devolver nil: %v", err)
+	}
+	if len(h.provider.digestCalls) != 1 {
+		t.Fatalf("digestCalls = %d, quiero 1", len(h.provider.digestCalls))
+	}
+	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].phase != 0 || h.store.parkCalls[0].reasonCode != "digest_chunk_service" {
+		t.Fatalf("parkCalls = %+v, quiero phase=0 digest_chunk_service", h.store.parkCalls)
+	}
+	if len(h.store.failedChunks) != 0 {
+		t.Fatalf("no debía aislar chunk al aparcar: %+v", h.store.failedChunks)
+	}
+}
+
+// --- CA-MINT.4: Real Flow + real ollama.Provider + httptest ---
 
 var proposeTypePattern = regexp.MustCompile(`"question_type" es SIEMPRE "([a-z_]+)"`)
 
@@ -323,10 +351,10 @@ func runRealOllamaCase(t *testing.T, loops, lengthCuts map[string]map[int]bool) 
 	return srvMock, h
 }
 
-func assertOllamaRetryOptions(t *testing.T, calls []recordedOllamaCall) {
+func assertOllamaRetryOptions(t *testing.T, calls []recordedOllamaCall, wantLen int) {
 	t.Helper()
-	if len(calls) < 2 {
-		t.Fatalf("se esperaban ≥2 llamadas, hubo %d", len(calls))
+	if len(calls) != wantLen {
+		t.Fatalf("se esperaban %d llamadas, hubo %d", wantLen, len(calls))
 	}
 	if _, seeded := calls[0].options["seed"]; seeded || calls[0].options["temperature"] != float64(0) {
 		t.Errorf("1ra llamada debe ir a temp=0 y sin seed: %v", calls[0].options)
@@ -338,11 +366,7 @@ func assertOllamaRetryOptions(t *testing.T, calls []recordedOllamaCall) {
 
 func TestFlow_OllamaRepeatLoop_ProposeRetriesAndContinues(t *testing.T) {
 	srv, h := runRealOllamaCase(t, map[string]map[int]bool{"propose:true_false": {1: true, 2: true}}, nil)
-	calls := srv.ofKind("propose:true_false")
-	if len(calls) != 3 {
-		t.Fatalf("propose:true_false calls = %d, quiero 3", len(calls))
-	}
-	assertOllamaRetryOptions(t, calls)
+	assertOllamaRetryOptions(t, srv.ofKind("propose:true_false"), 3)
 	if len(h.store.failedChunks) != 0 {
 		t.Fatalf("bucle en propose no aísla chunk: %+v", h.store.failedChunks)
 	}
@@ -353,7 +377,7 @@ func TestFlow_OllamaRepeatLoop_ProposeRetriesAndContinues(t *testing.T) {
 
 func TestFlow_OllamaRepeatLoop_DigestIsolatesChunk(t *testing.T) {
 	srv, h := runRealOllamaCase(t, map[string]map[int]bool{"summary": {1: true, 2: true}}, nil)
-	assertOllamaRetryOptions(t, srv.ofKind("summary"))
+	assertOllamaRetryOptions(t, srv.ofKind("summary"), 3)
 	if len(h.store.failedChunks) != 1 || h.store.failedChunks[0].chunkID != "c1" {
 		t.Fatalf("c1 debía aislarse: %+v", h.store.failedChunks)
 	}
@@ -371,10 +395,7 @@ func TestFlow_OllamaLengthCut_SharedBudgetAndNumPredict(t *testing.T) {
 		map[string]map[int]bool{"propose:true_false": {2: true}},
 	)
 	calls := srv.ofKind("propose:true_false")
-	if len(calls) != 3 {
-		t.Fatalf("presupuesto compartido de 2 intentos en c1 + 1 en c2 = 3 llamadas, hubo %d", len(calls))
-	}
-	assertOllamaRetryOptions(t, calls)
+	assertOllamaRetryOptions(t, calls, 3)
 	for i, c := range calls {
 		if c.options["num_predict"] != float64(1024) {
 			t.Errorf("llamada %d num_predict = %v, quiero 1024", i, c.options["num_predict"])
@@ -388,7 +409,7 @@ func TestFlow_OllamaLengthCut_SharedBudgetAndNumPredict(t *testing.T) {
 func TestFlow_OllamaLengthCut_DigestChecksNumPredict(t *testing.T) {
 	srv, h := runRealOllamaCase(t, nil, map[string]map[int]bool{"summary": {1: true, 2: true}})
 	calls := srv.ofKind("summary")
-	assertOllamaRetryOptions(t, calls)
+	assertOllamaRetryOptions(t, calls, 3)
 	for i, c := range calls {
 		if c.options["num_predict"] != float64(512) {
 			t.Errorf("summary %d num_predict = %v, quiero 512", i, c.options["num_predict"])
@@ -397,4 +418,112 @@ func TestFlow_OllamaLengthCut_DigestChecksNumPredict(t *testing.T) {
 	if len(h.store.failedChunks) != 1 || h.store.failedChunks[0].chunkID != "c1" {
 		t.Fatalf("c1 debía aislarse: %+v", h.store.failedChunks)
 	}
+}
+
+func TestFlow_RetryRescuesCandidate(t *testing.T) {
+	srv, h := runRealOllamaCase(t, map[string]map[int]bool{"propose:true_false": {1: true}}, nil)
+	assertOllamaRetryOptions(t, srv.ofKind("propose:true_false"), 3)
+	if len(h.store.failedChunks) != 0 {
+		t.Fatalf("no debía aislar chunks: %+v", h.store.failedChunks)
+	}
+	if len(h.store.savedArtifacts) != 2 || h.store.savedArtifacts[0].reasonCode != nil || h.store.savedArtifacts[1].reasonCode != nil {
+		t.Fatalf("ambos chunks debían quedar sanos (reasonCode=nil): %+v", h.store.savedArtifacts)
+	}
+	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome != nil {
+		t.Fatalf("debía entregar limpio (outcome=nil): %+v", h.store.deliverCalls)
+	}
+}
+
+func TestFlow_DegradedChunkPreservedAcrossResume(t *testing.T) {
+	newResumedFlow := func(t *testing.T, shared *fakeStore) *testHarness {
+		t.Helper()
+		return newTestHarness(t, func(th *testHarness, cfg *Config) {
+			th.store = shared
+			cfg.Store = shared
+		})
+	}
+
+	t.Run("degraded in phase 1 then parked in score_relevance resumes degraded", func(t *testing.T) {
+		h1 := newTestHarness(t)
+		setupPendingChunks(h1, "c1")
+		h1.provider.proposeFn = func(_ context.Context, _ int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+			if in.QuestionType == "multiple_select" {
+				return nil, ollama.ErrRepeatLimit
+			}
+			return defaultCandidateForType(in.QuestionType, in.Artifacts.MainIdeas), nil
+		}
+		h1.rel.fn = func(_ context.Context, _ int, _ llm.RelevanceRequest) (llm.RelevanceResult, error) {
+			return llm.RelevanceResult{}, fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)
+		}
+		if err := h1.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 1: %v", err)
+		}
+		if len(h1.store.parkCalls) != 1 || h1.store.parkCalls[0].reasonCode != "score_relevance_service" || len(h1.store.deliverCalls) != 0 {
+			t.Fatalf("run 1 debía aparcar en score_relevance_service: park=%+v del=%+v", h1.store.parkCalls, h1.store.deliverCalls)
+		}
+
+		h2 := newResumedFlow(t, h1.store)
+		if err := h2.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 2: %v", err)
+		}
+		if len(h1.store.deliverCalls) != 1 || h1.store.deliverCalls[0].outcome == nil || *h1.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded {
+			t.Fatalf("run 2 debía entregar degraded: %+v", h1.store.deliverCalls)
+		}
+	})
+
+	t.Run("chunk 1 degrades then chunk 2 parks mid-phase-1 resumes degraded", func(t *testing.T) {
+		h1 := newTestHarness(t)
+		setupPendingChunks(h1, "c1", "c2")
+		h1.provider.digestFn = func(_ context.Context, _ int, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
+			if strings.Contains(in.ChunkText, "c2") {
+				return nil, fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)
+			}
+			return defaultDigest("c1"), nil
+		}
+		h1.provider.proposeFn = func(_ context.Context, _ int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+			if in.QuestionType == "multiple_select" {
+				return nil, ollama.ErrRepeatLimit
+			}
+			return defaultCandidateForType(in.QuestionType, in.Artifacts.MainIdeas), nil
+		}
+		if err := h1.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 1: %v", err)
+		}
+		if len(h1.store.parkCalls) != 1 || h1.store.parkCalls[0].phase != 0 || h1.store.parkCalls[0].reasonCode != "digest_chunk_service" {
+			t.Fatalf("run 1 debía aparcar en fase 1: %+v", h1.store.parkCalls)
+		}
+
+		h2 := newResumedFlow(t, h1.store)
+		if err := h2.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 2: %v", err)
+		}
+		if len(h1.store.savedArtifacts) != 2 || h1.store.savedArtifacts[1].chunkID != "c2" || h1.store.savedArtifacts[1].reasonCode != nil {
+			t.Fatalf("c2 debía completarse sano tras reanudar: %+v", h1.store.savedArtifacts)
+		}
+		if len(h1.store.deliverCalls) != 1 || h1.store.deliverCalls[0].outcome == nil || *h1.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded {
+			t.Fatalf("run 2 debía entregar degraded por c1: %+v", h1.store.deliverCalls)
+		}
+	})
+
+	t.Run("healthy job parked in score_relevance resumes clean", func(t *testing.T) {
+		h1 := newTestHarness(t)
+		setupPendingChunks(h1, "c1")
+		h1.rel.fn = func(_ context.Context, _ int, _ llm.RelevanceRequest) (llm.RelevanceResult, error) {
+			return llm.RelevanceResult{}, fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)
+		}
+		if err := h1.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 1: %v", err)
+		}
+		if len(h1.store.parkCalls) != 1 || h1.store.parkCalls[0].reasonCode != "score_relevance_service" {
+			t.Fatalf("run 1 debía aparcar en score_relevance_service: %+v", h1.store.parkCalls)
+		}
+
+		h2 := newResumedFlow(t, h1.store)
+		if err := h2.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("run 2: %v", err)
+		}
+		if len(h1.store.deliverCalls) != 1 || h1.store.deliverCalls[0].outcome != nil {
+			t.Fatalf("job sano reanudado debía entregar outcome=nil: %+v", h1.store.deliverCalls)
+		}
+	})
 }

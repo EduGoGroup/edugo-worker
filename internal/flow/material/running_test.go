@@ -36,7 +36,7 @@ func TestRunning_SameProcessSkipsDuplicate(t *testing.T) {
 		close(release)
 		t.Fatal("la primera goroutine no entró a GetJob")
 	}
-	// Segunda entrega concurrente del mismo job en el mismo proceso -> 0 llamadas al store.
+	// Second concurrent delivery of the same job in the same process -> 0 store calls.
 	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("duplicado en el mismo proceso debe devolver nil: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestRunning_SameProcessSkipsDuplicate(t *testing.T) {
 		t.Fatalf("primera ejecución debía tomar y entregar el job: upd=%d deliver=%d", len(h.store.updateCalls), len(h.store.deliverCalls))
 	}
 
-	// Tras liberar Running, un nuevo mensaje vuelve a tomar el job normalmente.
+	// After releasing Running, a subsequent message takes the job normally again.
 	callsBefore := h.store.getJobCalls
 	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("nueva ejecución tras liberar falló: %v", err)
@@ -63,7 +63,7 @@ func TestRunning_SameProcessSkipsDuplicate(t *testing.T) {
 }
 
 func TestRunning_NewProcessTakesJob(t *testing.T) {
-	// Simula un worker nuevo M2 con Running limpio tomando un job dejado en processing sin waiting_on.
+	// Simulates a fresh worker M2 with an empty Running set picking up a processing job without waiting_on.
 	h := newTestHarness(t, func(th *testHarness, cfg *Config) {
 		cfg.Running = NewRunning()
 		th.store.job = &m2m.PipelineJob{

@@ -9,7 +9,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// runVerify ejecuta la verificación por candidata consolidada.
+// runVerify verifies each consolidated candidate against the chunk ideas.
 func (f *Flow) runVerify(ctx context.Context, _ string, _ *m2m.NextChunk, artifacts materialpipeline.ChunkArtifactsV1, cands []materialpipeline.ConsolidatedCandidate) ([]m2m.CandidatePayload, int, *flow.ChildEnd) {
 	if len(cands) == 0 {
 		return nil, 0, nil

@@ -14,7 +14,7 @@ type missedPropose struct {
 	reason flow.Reason
 }
 
-// runPropose ejecuta las cinco llamadas de «preguntar» por tipo y la consolidación en Go.
+// runPropose executes the five per-type propose calls and consolidates candidates in Go.
 func (f *Flow) runPropose(ctx context.Context, _ string, _ *m2m.NextChunk, artifacts materialpipeline.ChunkArtifactsV1) ([]materialpipeline.ConsolidatedCandidate, []missedPropose, *flow.ChildEnd) {
 	types := llm.ProposeQuestionTypes()
 	batches := make([]materialpipeline.ProposedBatch, 0, len(types))

@@ -231,14 +231,22 @@ func TestFlow_ServiceInThirdTypeParksWithoutSaving(t *testing.T) {
 	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("park por servicio debe devolver nil: %v", err)
 	}
-	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].reasonCode != "propose_true_false_service" {
-		t.Fatalf("debía aparcar con propose_true_false_service: %+v", h.store.parkCalls)
+	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].phase != 0 || h.store.parkCalls[0].reasonCode != "propose_true_false_service" {
+		t.Fatalf("debía aparcar en phase 0 con propose_true_false_service: %+v", h.store.parkCalls)
 	}
 	if len(h.store.savedArtifacts) != 0 {
 		t.Fatalf("no debía guardar artefactos antes de aparcar: %+v", h.store.savedArtifacts)
 	}
 	if len(h.store.failedChunks) != 0 {
 		t.Fatalf("el chunk debía quedar pending (sin MarkChunkFailed): %+v", h.store.failedChunks)
+	}
+	if len(h.provider.proposeCalls) != 3 {
+		t.Fatalf("proposeCalls = %d, quiero 3", len(h.provider.proposeCalls))
+	}
+	for _, qt := range []string{"multiple_choice", "multiple_select", "true_false"} {
+		if got := len(h.provider.proposeCallsForType(qt)); got != 1 {
+			t.Fatalf("%s calls = %d, quiero 1", qt, got)
+		}
 	}
 	if len(h.provider.proposeCallsForType("short_answer")) != 0 || len(h.provider.proposeCallsForType("open_ended")) != 0 {
 		t.Fatalf("no debía llamar al 4to/5to tipo tras caer el servicio en el 3ro")
