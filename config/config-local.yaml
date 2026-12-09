@@ -47,16 +47,14 @@ service_jwt:
   client_id: "edugo-worker"
   ttl: "15m"
 
-# LLM local: por defecto Ollama en localhost. Descomenta y ajusta el modelo que
-# tengas instalado para usar el harness (make llm-harness) contra un modelo real.
+# LLM local: por defecto Ollama en localhost. El modelo de cada flujo vive en
+# internal/policy/default.json (executors.*.model) o en config/policy-local.json.
 llm:
-  local:
-    base_url: "http://localhost:11434"
-    # gemma4:e4b (deuda 037, medido 2026-07-18): iguala o mejora a qwen3:1.7b (042)
-    # y gemma3:4b (045) en las baterías prep/review/review-prep del harness — único
-    # modelo para los tres rieles. temperature 0 = greedy determinista (viene de config.yaml).
-    model: "gemma4:e4b"
-    timeout: "120s"
+  hosts:
+    local:
+      base_url: "http://localhost:11434"
+      timeout: "120s"
+      embed_timeout: "60s"
   api:
     provider: "anthropic"
     # api_key: "sk-ant-..."  # normalmente por env LLM_API_KEY

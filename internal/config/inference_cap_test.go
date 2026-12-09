@@ -6,14 +6,18 @@ import (
 )
 
 func TestInferenceCap_Defaults(t *testing.T) {
-	local, api := LLMConfig{}.InferenceCaps()
-	if local != 1 || api != 4 {
-		t.Fatalf("por defecto se esperaba local=1 y api=4, llegó local=%d api=%d", local, api)
+	if got := (LLMHostConfig{}).EffectiveMaxInFlight(); got != 1 {
+		t.Fatalf("default host MaxInFlight = %d, want 1", got)
+	}
+	if got := (LLMAPIConfig{}).EffectiveMaxInFlight(); got != 4 {
+		t.Fatalf("default API MaxInFlight = %d, want 4", got)
 	}
 
-	cfg := LLMConfig{Local: LLMLocalConfig{MaxInFlight: 3}, API: LLMAPIConfig{MaxInFlight: 9}}
-	if local, api = cfg.InferenceCaps(); local != 3 || api != 9 {
-		t.Fatalf("valores configurados: local=%d api=%d", local, api)
+	if got := (LLMHostConfig{MaxInFlight: 3}).EffectiveMaxInFlight(); got != 3 {
+		t.Fatalf("configured host MaxInFlight = %d, want 3", got)
+	}
+	if got := (LLMAPIConfig{MaxInFlight: 9}).EffectiveMaxInFlight(); got != 9 {
+		t.Fatalf("configured API MaxInFlight = %d, want 9", got)
 	}
 }
 
@@ -22,27 +26,28 @@ func TestInferenceCap_Env(t *testing.T) {
 	t.Chdir("../..")
 	t.Setenv("APP_ENV", "local")
 	t.Setenv("RABBITMQ_URL", "amqp://test")
+	clearHostEnv(t)
 
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("Load sin variables: %v", err)
+		t.Fatalf("Load without variables: %v", err)
 	}
-	if local, api := cfg.LLM.InferenceCaps(); local != 1 || api != 4 {
+	if local, api := cfg.LLM.Hosts["local"].EffectiveMaxInFlight(), cfg.LLM.API.EffectiveMaxInFlight(); local != 1 || api != 4 {
 		t.Fatalf("config.yaml: local=%d api=%d", local, api)
 	}
 
 	t.Setenv("LLM_LOCAL_MAX_IN_FLIGHT", "2")
 	t.Setenv("LLM_API_MAX_IN_FLIGHT", "7")
 	if cfg, err = Load(); err != nil {
-		t.Fatalf("Load con variables: %v", err)
+		t.Fatalf("Load with variables: %v", err)
 	}
-	if local, api := cfg.LLM.InferenceCaps(); local != 2 || api != 7 {
-		t.Fatalf("por variable: local=%d api=%d", local, api)
+	if local, api := cfg.LLM.Hosts["local"].EffectiveMaxInFlight(), cfg.LLM.API.EffectiveMaxInFlight(); local != 2 || api != 7 {
+		t.Fatalf("from env: local=%d api=%d", local, api)
 	}
 
 	t.Setenv("LLM_LOCAL_MAX_IN_FLIGHT", "-1")
 	if _, err = Load(); !errors.Is(err, ErrInvalidInferenceCap) {
-		t.Fatalf("un tope negativo no debe arrancar: %v", err)
+		t.Fatalf("negative cap must not start: %v", err)
 	}
 }
 
@@ -51,16 +56,18 @@ func TestInferenceCap_RejectsNegative(t *testing.T) {
 	base.Messaging.RabbitMQ.URL = "amqp://test"
 
 	for name, mutate := range map[string]func(*Config){
-		"local": func(c *Config) { c.LLM.Local.MaxInFlight = -1 },
-		"api":   func(c *Config) { c.LLM.API.MaxInFlight = -3 },
+		"local": func(c *Config) {
+			c.LLM.Hosts = map[string]LLMHostConfig{"local": {MaxInFlight: -1}}
+		},
+		"api": func(c *Config) { c.LLM.API.MaxInFlight = -3 },
 	} {
 		cfg := base
 		mutate(&cfg)
 		if err := cfg.Validate(); !errors.Is(err, ErrInvalidInferenceCap) {
-			t.Fatalf("%s negativo: se esperaba ErrInvalidInferenceCap, llegó %v", name, err)
+			t.Fatalf("negative %s: expected ErrInvalidInferenceCap, got %v", name, err)
 		}
 	}
 	if err := base.Validate(); err != nil {
-		t.Fatalf("cero es el valor por defecto, no un error: %v", err)
+		t.Fatalf("zero is default, not an error: %v", err)
 	}
 }

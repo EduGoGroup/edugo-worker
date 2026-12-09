@@ -87,18 +87,18 @@ service_jwt:
   client_id: "edugo-worker"
   ttl: "15m"
 
-# Providers LLM (plan 039 D-039.3). Credenciales/URL/modelo son de EduGo, NO por
-# escuela; lo por-escuela es solo la política (se lee vía M2M). El worker NO
-# dispara generación/corrección todavía (eso es 040/041): esto deja la infra lista.
+# Providers LLM (plan 039 D-039.3, AR-WORKER.5). Credenciales/URLs son de EduGo, NO por
+# escuela; la política por escuela se lee vía M2M y el modelo de cada flujo vive en
+# los ejecutores de internal/policy / config/policy-*.json.
 llm:
-  local: # provider Ollama (modo "local")
-    base_url: "${LLM_LOCAL_BASE_URL}" # ej. http://localhost:11434
-    model: "${LLM_LOCAL_MODEL}" # ej. gemma4:e4b (único modelo de los 3 rieles, deuda 037)
-    timeout: "120s"
-    temperature: 0 # greedy determinista: la corrección es JSON estructurado, no prosa creativa (045)
-    max_in_flight: 1 # tope de inferencias simultáneas contra Ollama (HU-IA.10); LLM_LOCAL_MAX_IN_FLIGHT
-    keep_alive: "30m" # cuánto guarda Ollama el modelo tras cada petición; manda sobre OLLAMA_KEEP_ALIVE (AR-MINT.3); LLM_LOCAL_KEEP_ALIVE
-    warmup: true # carga el modelo generador al arrancar, en segundo plano (AR-MINT.3); LLM_LOCAL_WARMUP
+  temperature: 0 # greedy determinista: la corrección es JSON estructurado, no prosa creativa (045)
+  hosts:
+    local: # host Ollama por defecto
+      base_url: "${LLM_LOCAL_BASE_URL}" # ej. http://localhost:11434
+      max_in_flight: 1 # tope de inferencias simultáneas contra Ollama (HU-IA.10); LLM_LOCAL_MAX_IN_FLIGHT
+      keep_alive: "30m" # cuánto guarda Ollama el modelo tras cada petición; manda sobre OLLAMA_KEEP_ALIVE (AR-MINT.3); LLM_LOCAL_KEEP_ALIVE
+      timeout: "120s"
+      embed_timeout: "60s"
   api: # provider por API (modo "api": Claude/Gemini)
     provider: "${LLM_API_PROVIDER}" # anthropic | gemini
     api_key: "${LLM_API_KEY}" # Secret Manager en cloud

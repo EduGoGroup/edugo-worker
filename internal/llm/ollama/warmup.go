@@ -53,6 +53,24 @@ func keepAliveValue(d time.Duration) string {
 // model was not loaded; cancelled while waiting for the turn, no request is opened and
 // the error also wraps the context's.
 func (p *Provider) Warmup(ctx context.Context) (call llm.ModelCall, err error) {
+	// The turn is acquired before building and opening the load request in loadHeld (HU-IA.10).
+	release, err := p.limiter.Acquire(ctx)
+	if err != nil {
+		return llm.ModelCall{}, fmt.Errorf("%w: load request not sent: %w", ErrWarmup, err)
+	}
+	defer release()
+
+	call, err = p.loadHeld(ctx)
+	if err == nil && p.loaded != nil {
+		p.loaded.Mark(p.model)
+	}
+	return call, err
+}
+
+// loadHeld performs the load HTTP request assuming the caller already holds the
+// limiter turn. It emits the "warmup" telemetry record and kicks readiness on
+// transport errors without context cancellation.
+func (p *Provider) loadHeld(ctx context.Context) (call llm.ModelCall, err error) {
 	bodyBytes, err := json.Marshal(warmupRequest{Model: p.model, KeepAlive: keepAliveValue(p.keepAlive)})
 	if err != nil {
 		return llm.ModelCall{}, fmt.Errorf("%w: marshaling the load request: %w", ErrWarmup, err)
@@ -63,13 +81,6 @@ func (p *Provider) Warmup(ctx context.Context) (call llm.ModelCall, err error) {
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	// The turn is asked with the request built and not yet open (HU-IA.10).
-	release, err := p.limiter.Acquire(ctx)
-	if err != nil {
-		return llm.ModelCall{}, fmt.Errorf("%w: load request not sent: %w", ErrWarmup, err)
-	}
-	defer release()
-
 	// One record per opened request, inside the turn and before any return; the
 	// deferred emit also sets the returned record.
 	trace := newCallTrace(llm.CallWarmup, p.model, 0)
@@ -78,6 +89,7 @@ func (p *Provider) Warmup(ctx context.Context) (call llm.ModelCall, err error) {
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		trace.failed(0, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return llm.ModelCall{}, fmt.Errorf("%w: load request failed: %w", ErrWarmup, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -85,6 +97,7 @@ func (p *Provider) Warmup(ctx context.Context) (call llm.ModelCall, err error) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		trace.failed(resp.StatusCode, llm.CallErrorTransport)
+		kickReadiness(p.readiness, ctx)
 		return llm.ModelCall{}, fmt.Errorf("%w: reading the load answer: %w", ErrWarmup, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

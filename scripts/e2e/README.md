@@ -76,8 +76,8 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/pause/run.py --cases PZ1,PZ2 --o
 
 - **`PZ1` y `PZ2` siempre corren juntos** (`--cases PZ1,PZ2`; pasar `PZ1` o `PZ2` solo falla con `rc=2`).
   El guion levanta un proxy HTTP en loopback (`LoopbackProxy`) delante del Ollama de trabajo
-  (`EDUGO_PAUSE_UPSTREAM`, por defecto `EDUGO_OLLAMA_URL`) y reinicia el worker con `LLM_LOCAL_BASE_URL` y
-  `LLM_EMBED_BASE_URL` apuntando al proxy; al terminar, devuelve el worker a su configuración anterior.
+  (`EDUGO_PAUSE_UPSTREAM`, por defecto `EDUGO_OLLAMA_URL`) y reinicia el worker con `LLM_LOCAL_BASE_URL`
+  apuntando al proxy; al terminar, devuelve el worker a su configuración anterior.
   - `PZ1` (`sin modelo` en sus afirmaciones): siembra dos intentos en escuela `local` con preparación fijada
     (`prep_mode="offline"`) y sube `ciclo_del_agua.pdf`, cierra el proxy antes de arrancar el worker, espera
     `inferencia local pausada: Ollama no responde`, entrega los dos intentos y pide el PDF, espera 90 s y

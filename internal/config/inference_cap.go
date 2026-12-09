@@ -1,9 +1,6 @@
 package config
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
 // Default caps of inferences in flight (HU-IA.10). Local is what was measured as healthy
 // against one Ollama (one generation at a time); API is a ceiling on spend and requests.
@@ -12,31 +9,21 @@ const (
 	DefaultAPIMaxInFlight   = 4
 )
 
-// ErrInvalidInferenceCap marks a negative llm.*.max_in_flight: the worker does not start.
+// ErrInvalidInferenceCap marks a negative max_in_flight: the worker does not start.
 var ErrInvalidInferenceCap = errors.New("invalid inference cap")
 
-// InferenceCaps returns the caps of inferences in flight of the local model and of the
-// paid provider. Zero or absent means the default.
-func (c LLMConfig) InferenceCaps() (local, api int) {
-	local, api = c.Local.MaxInFlight, c.API.MaxInFlight
-	if local == 0 {
-		local = DefaultLocalMaxInFlight
+// EffectiveMaxInFlight returns the host's concurrency cap, defaulting to DefaultLocalMaxInFlight when zero.
+func (h LLMHostConfig) EffectiveMaxInFlight() int {
+	if h.MaxInFlight == 0 {
+		return DefaultLocalMaxInFlight
 	}
-	if api == 0 {
-		api = DefaultAPIMaxInFlight
-	}
-	return local, api
+	return h.MaxInFlight
 }
 
-// validateInferenceCaps rejects a negative cap with a typed error.
-func (c LLMConfig) validateInferenceCaps() error {
-	if c.Local.MaxInFlight < 0 {
-		return fmt.Errorf("%w: llm.local.max_in_flight=%d (LLM_LOCAL_MAX_IN_FLIGHT) no puede ser negativo",
-			ErrInvalidInferenceCap, c.Local.MaxInFlight)
+// EffectiveMaxInFlight returns the API provider's concurrency cap, defaulting to DefaultAPIMaxInFlight when zero.
+func (c LLMAPIConfig) EffectiveMaxInFlight() int {
+	if c.MaxInFlight == 0 {
+		return DefaultAPIMaxInFlight
 	}
-	if c.API.MaxInFlight < 0 {
-		return fmt.Errorf("%w: llm.api.max_in_flight=%d (LLM_API_MAX_IN_FLIGHT) no puede ser negativo",
-			ErrInvalidInferenceCap, c.API.MaxInFlight)
-	}
-	return nil
+	return c.MaxInFlight
 }

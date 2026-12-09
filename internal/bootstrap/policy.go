@@ -5,15 +5,13 @@ import (
 	"fmt"
 
 	"github.com/EduGoGroup/edugo-worker/internal/config"
-	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 var workerFlows = []string{"material", "review", "prep"}
 
 // LoadPolicy loads the inference policy for env and checks worker startup invariants:
-// row timeouts must not exceed llm.local.timeout, and all three flows must share a single
-// generate executor until AR-WORKER.5 introduces per-lane providers.
+// every referenced host exists in llm.hosts and row timeouts do not exceed their host timeout.
 func LoadPolicy(cfg *config.Config, env string, dirs []string) (policy.Policy, policy.Source, error) {
 	pol, src, err := policy.Load(policy.Request{Env: env, Dirs: dirs})
 	if err != nil {
@@ -31,32 +29,43 @@ func ValidateWorkerPolicy(pol policy.Policy, cfg *config.Config) error {
 		return fmt.Errorf("%w: uninitialized policy", policy.ErrInvalidPolicy)
 	}
 
-	matGen, ok := pol.Assigned("material", policy.ClassGenerate)
-	if !ok {
-		return fmt.Errorf("%w: flows.material.executors.generate missing", policy.ErrInvalidPolicy)
-	}
-	for _, f := range []string{"review", "prep"} {
-		ex, ok := pol.Assigned(f, policy.ClassGenerate)
-		if !ok || ex.Name != matGen.Name {
-			return fmt.Errorf(
-				"%w: flows.%s.executors.generate (%q) differs from flows.material.executors.generate (%q); a single generate executor is required until AR-WORKER.5",
-				policy.ErrInvalidPolicy, f, ex.Name, matGen.Name,
-			)
-		}
-	}
-
 	baseCfg := cfg
 	if baseCfg == nil {
 		baseCfg = &config.Config{}
 	}
-	ceiling := baseCfg.GetLLMConfigWithDefaults().Local.Timeout
+	hostsCfg := baseCfg.GetLLMConfigWithDefaults().Hosts
+
 	for _, f := range workerFlows {
+		genEx, ok := pol.Assigned(f, policy.ClassGenerate)
+		if !ok {
+			return fmt.Errorf("%w: flows.%s.executors.generate missing", policy.ErrInvalidPolicy, f)
+		}
+		if _, exists := hostsCfg[genEx.Host]; !exists {
+			return fmt.Errorf("%w: host %q is missing in llm.hosts", policy.ErrInvalidPolicy, genEx.Host)
+		}
+		if embEx, ok := pol.Assigned(f, policy.ClassEmbed); ok {
+			if _, exists := hostsCfg[embEx.Host]; !exists {
+				return fmt.Errorf("%w: host %q is missing in llm.hosts", policy.ErrInvalidPolicy, embEx.Host)
+			}
+		}
+	}
+	for _, h := range pol.Hosts() {
+		if h.Warmup != "" {
+			if _, exists := hostsCfg[h.Name]; !exists {
+				return fmt.Errorf("%w: host %q is missing in llm.hosts", policy.ErrInvalidPolicy, h.Name)
+			}
+		}
+	}
+
+	for _, f := range workerFlows {
+		genEx, _ := pol.Assigned(f, policy.ClassGenerate)
+		ceiling := hostsCfg[genEx.Host].WithDefaults().Timeout
 		for _, stepName := range pol.FlowSteps(f) {
 			row, ok := pol.Row(f, stepName)
 			if ok && row.Timeout > 0 && row.Timeout > ceiling {
 				return fmt.Errorf(
-					"%w: flows.%s.steps.%s.timeout (%s) exceeds llm.local.timeout (%s)",
-					policy.ErrInvalidPolicy, f, stepName, row.Timeout, ceiling,
+					"%w: flows.%s.steps.%s.timeout (%s) exceeds llm.hosts.%s.timeout (%s)",
+					policy.ErrInvalidPolicy, f, stepName, row.Timeout, genEx.Host, ceiling,
 				)
 			}
 		}
@@ -92,26 +101,4 @@ func (b *ResourceBuilder) effectivePolicy() policy.Policy {
 		return *b.policy
 	}
 	return policy.Default()
-}
-
-func (b *ResourceBuilder) materialOutputCaps() map[llm.CallKind]int {
-	gen, ok := b.effectivePolicy().Assigned("material", policy.ClassGenerate)
-	if !ok {
-		return nil
-	}
-	return gen.OutputCaps
-}
-
-func (b *ResourceBuilder) materialHost() (policy.Host, error) {
-	pol := b.effectivePolicy()
-	gen, ok := pol.Assigned("material", policy.ClassGenerate)
-	if !ok {
-		return policy.Host{}, fmt.Errorf("%w: flows.material.executors.generate missing", policy.ErrInvalidPolicy)
-	}
-	for _, h := range pol.Hosts() {
-		if h.Name == gen.Host {
-			return h, nil
-		}
-	}
-	return policy.Host{}, fmt.Errorf("%w: host %q not found", policy.ErrInvalidPolicy, gen.Host)
 }

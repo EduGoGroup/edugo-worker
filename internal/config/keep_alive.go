@@ -10,9 +10,9 @@ const DefaultLocalKeepAlive = 30 * time.Minute
 // EffectiveKeepAlive is the keep_alive every request to Ollama carries: zero or absent
 // is the default, so the worker never sends 0 (which would unload the model); a
 // negative value is "forever" and stays as it is.
-func (c LLMLocalConfig) EffectiveKeepAlive() time.Duration {
-	if c.KeepAlive == 0 {
+func (h LLMHostConfig) EffectiveKeepAlive() time.Duration {
+	if h.KeepAlive == 0 {
 		return DefaultLocalKeepAlive
 	}
-	return c.KeepAlive
+	return h.KeepAlive
 }

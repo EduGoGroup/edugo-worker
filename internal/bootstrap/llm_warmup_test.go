@@ -58,13 +58,31 @@ func (f *fakeOllama) requests() []string {
 // keeps every line.
 func newWarmupBuilder(t *testing.T, url string, warmup bool) (*ResourceBuilder, *lineLogger) {
 	t.Helper()
+	warmupJSON := "null"
+	if warmup {
+		warmupJSON = `"gen_main"`
+	}
+	pol, src := loadOverlayPolicy(t, `{
+  "version": 1,
+  "environment": "local",
+  "hosts": {
+    "local": {
+      "warmup": `+warmupJSON+`,
+      "probe": { "enabled": false }
+    }
+  },
+  "executors": {
+    "gen_main": { "model": "m" }
+  }
+}`)
 	cfg := &config.Config{}
-	cfg.LLM.Local = config.LLMLocalConfig{BaseURL: url, Model: "m", KeepAlive: 30 * time.Minute, Warmup: warmup}
-	cfg.LLM.Embed = config.LLMEmbedConfig{BaseURL: url, Model: "e"}
+	cfg.LLM.Hosts = map[string]config.LLMHostConfig{
+		"local": {BaseURL: url, KeepAlive: 30 * time.Minute},
+	}
 	log := &lineLogger{}
 	b := NewResourceBuilder(context.Background(), cfg)
 	b.logger = log
-	return b.WithLLMProvider(), log
+	return b.WithPolicy(pol, src).WithExecutors(), log
 }
 
 // waitLine waits for a line with that message and returns it.
@@ -110,10 +128,10 @@ func TestBuild_WarmsUpAndEveryCallCarriesKeepAlive(t *testing.T) {
 	}
 	defer func() { _ = cleanup() }()
 
-	startup := waitLine(t, log, "✅ LLM providers initialized (selección por mode de escuela: local|api)")
+	startup := waitLine(t, log, "✅ Host de inferencia configurado")
 	fields := fieldMap(t, startup.fields)
 	t.Logf("%s %q %v", startup.level, startup.msg, startup.fields)
-	if fields["local_keep_alive"] != "30m0s" || fields["local_warmup"] != true {
+	if fields["keep_alive"] != "30m0s" || fields["warmup"] != "gen_main" {
 		t.Errorf("the startup line must say keep_alive and warmup: %v", fields)
 	}
 
@@ -123,11 +141,16 @@ func TestBuild_WarmsUpAndEveryCallCarriesKeepAlive(t *testing.T) {
 	}
 	t.Logf("%s %q %v", loaded.level, loaded.msg, loaded.fields)
 	lf := fieldMap(t, loaded.fields)
-	if lf["load_duration_ms"] != int64(1500) || lf["model"] != "m" {
+	if lf["load_duration_ms"] != int64(1500) || lf["model"] != "m" ||
+		lf["host"] != "local" || lf["executor"] != "gen_main" || lf["previous"] != "" {
 		t.Errorf("modelo cargado fields: %v", lf)
 	}
 
-	if _, err := b.llmProvider.ReviewAnswer(context.Background(), llm.ReviewRequest{
+	lane, err := b.Lane("review")
+	if err != nil {
+		t.Fatalf("lane review: %v", err)
+	}
+	if _, err := lane.Generate.ReviewAnswer(context.Background(), llm.ReviewRequest{
 		QuestionType: llm.QuestionTypeShortAnswer, QuestionText: "q", ExpectedAnswer: "e", StudentAnswer: "s",
 	}); err != nil {
 		t.Fatalf("review: %v", err)
@@ -165,6 +188,9 @@ func TestBuild_WarmupFailureDoesNotStop(t *testing.T) {
 	}
 	t.Logf("%s %q %v", warn.level, warn.msg, warn.fields)
 	wf := fieldMap(t, warn.fields)
+	if wf["host"] != "local" || wf["executor"] != "gen_main" {
+		t.Errorf("warn host/executor fields: %v", wf)
+	}
 	if text, _ := wf["error"].(string); !strings.Contains(text, "llama runner process has terminated") {
 		t.Errorf("the Warn lost the error text: %v", wf)
 	}
@@ -193,9 +219,9 @@ func TestBuild_WarmupDisabledAndCancelled(t *testing.T) {
 		if err := cleanup(); err != nil {
 			t.Fatalf("cleanup: %v", err)
 		}
-		startup := waitLine(t, log, "✅ LLM providers initialized (selección por mode de escuela: local|api)")
-		if fields := fieldMap(t, startup.fields); fields["local_warmup"] != false {
-			t.Errorf("startup line local_warmup = %v, want false", fields["local_warmup"])
+		startup := waitLine(t, log, "✅ Host de inferencia configurado")
+		if fields := fieldMap(t, startup.fields); fields["warmup"] != "" {
+			t.Errorf("startup line warmup = %v, want empty", fields["warmup"])
 		}
 	})
 
@@ -228,8 +254,14 @@ func TestBuild_WarmupDisabledAndCancelled(t *testing.T) {
 			t.Fatal("the cleanup did not stop the warmup goroutine")
 		}
 		// The goroutine already returned: its last line is written before the cleanup ends.
-		if _, ok := findLine(log, "calentamiento cancelado al apagar"); !ok {
+		cancelled, ok := findLine(log, "calentamiento cancelado al apagar")
+		if !ok {
 			t.Errorf("expected the cancelled warmup line before the cleanup returns")
+		} else {
+			cf := fieldMap(t, cancelled.fields)
+			if cf["host"] != "local" || cf["executor"] != "gen_main" {
+				t.Errorf("cancelled warmup fields: %v", cf)
+			}
 		}
 		if _, ok := findLine(log, "modelo cargado"); ok {
 			t.Errorf("a cancelled warmup must not say the model is loaded")

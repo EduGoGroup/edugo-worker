@@ -37,7 +37,10 @@ type runInfo struct {
 	StartedAt     string `json:"started_at"`
 	FinishedAt    string `json:"finished_at"`
 	Provider      string `json:"provider"`
+	Executor      string `json:"executor,omitempty"`
+	Host          string `json:"host,omitempty"`
 	Model         string `json:"model"`
+	ModelOverride bool   `json:"model_override"`
 	ModelDigest   string `json:"model_digest,omitempty"`
 	OllamaVersion string `json:"ollama_version,omitempty"`
 	// EmbedModel y su digest: solo en los modos que además usan embeddings (el riel de

@@ -291,12 +291,13 @@ func RecordInferenceWait(limiter string, waitSeconds float64) {
 }
 
 // LocalInferencePaused indicates whether local Ollama inference is currently paused
-// because the readiness gate is closed (1=paused, 0=open) (AR-MINT.4).
-var LocalInferencePaused = promauto.NewGauge(
+// because the readiness gate is closed (1=paused, 0=open) for a given host (AR-MINT.4).
+var LocalInferencePaused = promauto.NewGaugeVec(
 	prometheus.GaugeOpts{
 		Name: "worker_local_inference_paused",
 		Help: "Whether local Ollama inference is currently paused (1=paused, 0=open)",
 	},
+	[]string{"host"},
 )
 
 // LaneSubscribed indicates whether a worker lane is currently subscribed to RabbitMQ
@@ -309,13 +310,13 @@ var LaneSubscribed = promauto.NewGaugeVec(
 	[]string{"lane"},
 )
 
-// SetLocalInferencePaused updates the local inference paused gauge.
-func SetLocalInferencePaused(paused bool) {
+// SetLocalInferencePaused updates the local inference paused gauge for the given host.
+func SetLocalInferencePaused(host string, paused bool) {
 	if paused {
-		LocalInferencePaused.Set(1)
+		LocalInferencePaused.WithLabelValues(host).Set(1)
 		return
 	}
-	LocalInferencePaused.Set(0)
+	LocalInferencePaused.WithLabelValues(host).Set(0)
 }
 
 // SetLaneSubscribed updates the subscription status gauge for the given lane.

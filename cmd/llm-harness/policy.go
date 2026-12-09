@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
@@ -32,23 +31,4 @@ func loadHarnessPolicy(env string, clientTimeout time.Duration, dirs []string) (
 		}
 	}
 	return pol, src, nil
-}
-
-// harnessOutputCaps returns the output token caps of the material generate executor
-// (until AR-WORKER.5 adds -executor, all three flows share gen_main).
-func harnessOutputCaps(pol policy.Policy) (map[llm.CallKind]int, error) {
-	matGen, ok := pol.Assigned("material", policy.ClassGenerate)
-	if !ok {
-		return nil, fmt.Errorf("%w: flows.material.executors.generate missing", policy.ErrInvalidPolicy)
-	}
-	for _, f := range []string{"review", "prep"} {
-		ex, ok := pol.Assigned(f, policy.ClassGenerate)
-		if !ok || ex.Name != matGen.Name {
-			return nil, fmt.Errorf(
-				"%w: flows.%s.executors.generate (%q) differs from flows.material.executors.generate (%q); single executor required until AR-WORKER.5",
-				policy.ErrInvalidPolicy, f, ex.Name, matGen.Name,
-			)
-		}
-	}
-	return matGen.OutputCaps, nil
 }
