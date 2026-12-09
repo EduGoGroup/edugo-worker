@@ -483,7 +483,23 @@ func topLevelJSONKeys(t *testing.T, raw string) []string {
 	return keys
 }
 
-func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
+// twoAttempts runs a review call like the review policy row (2 attempts, the 2nd at 0.3).
+func twoAttempts(ctx context.Context, call func(context.Context, *float64) (llm.ReviewResult, error)) (llm.ReviewResult, error) {
+	var temp *float64
+	for try := 1; ; try++ {
+		res, err := call(ctx, temp)
+		if err == nil {
+			res, err = llm.ValidateVerdictOutput(res, llm.BinaryVerdicts)
+		}
+		if err == nil || !errors.Is(err, llm.ErrLLMQuality) || try == 2 {
+			return res, err
+		}
+		retry := llm.InvalidOutputRetryTemperature
+		temp = &retry
+	}
+}
+
+func TestReviewCall_LengthCutIsQuality(t *testing.T) {
 	ctx := context.Background()
 	caps := defaultOutputCaps(t)
 	reviewCap := caps[llm.CallReviewAnswer]
@@ -513,7 +529,7 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 		defer srv.Close()
 
 		p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
-		res, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
+		res, err := twoAttempts(ctx, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
 			return p.ReviewAnswer(ctx, llm.ReviewRequest{
 				QuestionType: llm.QuestionTypeShortAnswer,
 				Temperature:  temp,
@@ -551,14 +567,14 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 		defer srv.Close()
 
 		p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
-		_, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
+		_, err := twoAttempts(ctx, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
 			return p.ReviewAnswer(ctx, llm.ReviewRequest{
 				QuestionType: llm.QuestionTypeShortAnswer,
 				Temperature:  temp,
 			})
 		})
-		if !errors.Is(err, llm.ErrInvalidOutput) {
-			t.Fatalf("dos cortes debían devolver llm.ErrInvalidOutput, salió: %v", err)
+		if !errors.Is(err, llm.ErrLLMQuality) {
+			t.Fatalf("dos cortes debían devolver un error de calidad, salió: %v", err)
 		}
 		if got := n.Load(); got != 2 {
 			t.Fatalf("se esperaban exactamente 2 llamadas, hubo %d", got)

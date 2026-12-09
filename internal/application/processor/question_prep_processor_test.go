@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
+	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
 // --- mocks del carril de preparación ---
@@ -141,7 +144,7 @@ func prepSource(qtype, hash string) m2m.PrepSourceResponse {
 const validListPrep = `{"version":1,"question_type":"short_answer","content_kind":"list",` +
 	`"items":["ecuador","venezuela","colombia"],"items_verbatim":["Ecuador","Venezuela","Colombia"],"unit":null}`
 
-func newPrepProcessor(settings SchoolSettingsReader, learning LearningPrepClient, provider llm.LLMProvider) *QuestionPrepProcessor {
+func newPrepProcessor(settings schoolsettings.Reader, learning LearningPrepClient, provider llm.LLMProvider) *QuestionPrepProcessor {
 	providers := map[string]llm.LLMProvider{}
 	if provider != nil {
 		providers["local"] = provider
@@ -155,7 +158,7 @@ func newPrepProcessor(settings SchoolSettingsReader, learning LearningPrepClient
 // apagada confirma, no llama al modelo y escribe none; si esa escritura falla, el
 // error sale (se reintenta).
 func TestQuestionPrep_ModeOff_WritesNone(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeOff)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeOff)}
 	learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1")}
 	prov := &mockPrepProvider{raw: json.RawMessage(validListPrep)}
 	p := newPrepProcessor(settings, learning, prov)
@@ -177,7 +180,7 @@ func TestQuestionPrep_ModeOff_WritesNone(t *testing.T) {
 }
 
 func TestQuestionPrep_HappyPath_PersistsWithHash(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}
 	learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1")}
 	p := newPrepProcessor(settings, learning, &mockPrepProvider{raw: json.RawMessage(validListPrep)})
 
@@ -196,7 +199,7 @@ func TestQuestionPrep_HappyPath_PersistsWithHash(t *testing.T) {
 }
 
 func TestQuestionPrep_FeedbackConsumed(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}
 	src := prepSource(llm.QuestionTypeShortAnswer, "h1")
 	fb := "Faltó Panamá"
 	src.LLMPrepFeedback = &fb
@@ -212,7 +215,7 @@ func TestQuestionPrep_FeedbackConsumed(t *testing.T) {
 }
 
 func TestQuestionPrep_HashConflict_Acks(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}
 	learning := &mockPrepLearning{
 		source:  prepSource(llm.QuestionTypeShortAnswer, "h1"),
 		saveErr: m2m.ErrPrepHashConflict,
@@ -227,7 +230,7 @@ func TestQuestionPrep_HashConflict_Acks(t *testing.T) {
 const badListPrep = `{"version":1,"question_type":"short_answer","content_kind":"list","items":[],"items_verbatim":[]}`
 
 func localPrep(learning *mockPrepLearning, prov *mockPrepProvider) *QuestionPrepProcessor {
-	return newPrepProcessor(&mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}, learning, prov)
+	return newPrepProcessor(&mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}, learning, prov)
 }
 
 // TestQuestionPrep_InvalidPrep_PermanentMarksFailed (invierte _TransientNoPut): dos
@@ -297,13 +300,13 @@ func TestQuestionPrep_QualityError_CountsAsInvalid(t *testing.T) {
 // TestQuestionPrep_AlreadyReady_SkipsModel: cero llamadas repetidas. Con ready, ni
 // llamada ni escritura, se confirma y queda la línea del salto; también apagada.
 func TestQuestionPrep_AlreadyReady_SkipsModel(t *testing.T) {
-	for _, mode := range []string{reviewModeLocal, reviewModeOff} {
+	for _, mode := range []string{schoolsettings.ReviewModeLocal, schoolsettings.ReviewModeOff} {
 		src := prepSource(llm.QuestionTypeShortAnswer, "h1")
 		src.LLMPrepStatus = m2m.PrepStatusReady
 		learning := &mockPrepLearning{source: src}
 		prov := &mockPrepProvider{raw: json.RawMessage(validListPrep)}
 		log := newCaptureLogger()
-		p := NewQuestionPrepProcessor(&mockSettingsReader{settings: settingsWith(settingKeyReviewMode, mode)},
+		p := NewQuestionPrepProcessor(&mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, mode)},
 			learning, map[string]llm.LLMProvider{"local": prov}, log)
 
 		if err := p.Process(context.Background(), prepEvent("q1", "a1", "created")); err != nil {
@@ -388,7 +391,7 @@ func TestQuestionPrep_NoMarkWithoutSource(t *testing.T) {
 }
 
 func TestQuestionPrep_MalformedEvent_Permanent(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}
 	learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1")}
 	p := newPrepProcessor(settings, learning, &mockPrepProvider{raw: json.RawMessage(validListPrep)})
 
@@ -402,7 +405,7 @@ func TestQuestionPrep_MalformedEvent_Permanent(t *testing.T) {
 }
 
 func TestQuestionPrep_ModeWithoutProvider_Permanent(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, "api")}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, "api")}
 	learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1")}
 	// provider solo tiene "local"; mode=api no tiene provider.
 	p := newPrepProcessor(settings, learning, &mockPrepProvider{raw: json.RawMessage(validListPrep)})
@@ -418,7 +421,7 @@ func TestQuestionPrep_ModeWithoutProvider_Permanent(t *testing.T) {
 }
 
 func TestQuestionPrep_PrepSourceError_Transient(t *testing.T) {
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeLocal)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal)}
 	learning := &mockPrepLearning{sourceErr: errors.New("academic caído")}
 	p := newPrepProcessor(settings, learning, &mockPrepProvider{raw: json.RawMessage(validListPrep)})
 
@@ -436,7 +439,7 @@ func TestQuestionPrep_PrepSourceError_Transient(t *testing.T) {
 // falle. Si none no se pudo escribir, no hay aviso: el mensaje se reintenta.
 func TestQuestionPrep_AIOffReportsNotApplicable(t *testing.T) {
 	for _, reportErr := range []error{nil, errors.New("learning caído")} {
-		settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeOff)}
+		settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeOff)}
 		learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1")}
 		rep := &recordingReporter{err: reportErr}
 		p := newPrepProcessor(settings, learning, &mockPrepProvider{}).WithFailureReporter(rep)
@@ -454,7 +457,7 @@ func TestQuestionPrep_AIOffReportsNotApplicable(t *testing.T) {
 		}
 	}
 
-	settings := &mockSettingsReader{settings: settingsWith(settingKeyReviewMode, reviewModeOff)}
+	settings := &mockSettingsReader{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeOff)}
 	learning := &mockPrepLearning{source: prepSource(llm.QuestionTypeShortAnswer, "h1"), outcomeErr: errors.New("caído")}
 	rep := &recordingReporter{}
 	p := newPrepProcessor(settings, learning, &mockPrepProvider{}).WithFailureReporter(rep)
@@ -464,4 +467,62 @@ func TestQuestionPrep_AIOffReportsNotApplicable(t *testing.T) {
 	if len(rep.reports) != 0 {
 		t.Fatalf("sin none escrito no se avisa: %+v", rep.reports)
 	}
+}
+
+// mockSettingsReader serves fixed school settings (it lived with the review processor).
+type mockSettingsReader struct {
+	settings m2m.SchoolSettings
+	err      error
+	calls    int
+}
+
+func (m *mockSettingsReader) GetSettings(_ context.Context, _ string) (m2m.SchoolSettings, error) {
+	m.calls++
+	if m.err != nil {
+		return m2m.SchoolSettings{}, m.err
+	}
+	return m.settings, nil
+}
+
+func settingsWith(pairs ...string) m2m.SchoolSettings {
+	s := m2m.SchoolSettings{SchoolID: "school-1"}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		s.Settings = append(s.Settings, m2m.ResolvedSetting{Key: pairs[i], Value: pairs[i+1], Source: "school"})
+	}
+	return s
+}
+
+// captureLogger keeps every line's message (it lived with the review metering tests).
+type captureLogger struct {
+	mu   *sync.Mutex
+	msgs *[]string
+}
+
+func newCaptureLogger() *captureLogger { return &captureLogger{mu: &sync.Mutex{}, msgs: &[]string{}} }
+
+func (l *captureLogger) record(msg string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	*l.msgs = append(*l.msgs, msg)
+}
+
+func (l *captureLogger) Debug(msg string, _ ...interface{})  { l.record(msg) }
+func (l *captureLogger) Info(msg string, _ ...interface{})   { l.record(msg) }
+func (l *captureLogger) Warn(msg string, _ ...interface{})   { l.record(msg) }
+func (l *captureLogger) Error(msg string, _ ...interface{})  { l.record(msg) }
+func (l *captureLogger) Fatal(msg string, _ ...interface{})  { l.record(msg) }
+func (l *captureLogger) Sync() error                         { return nil }
+func (l *captureLogger) With(_ ...interface{}) logger.Logger { return l }
+
+// byMsg returns the lines with that message, in order.
+func (l *captureLogger) byMsg(msg string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, m := range *l.msgs {
+		if m == msg {
+			out = append(out, m)
+		}
+	}
+	return out
 }

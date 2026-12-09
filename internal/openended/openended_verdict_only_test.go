@@ -73,7 +73,7 @@ func TestGrade_AcceptsVerdictOnlyOutputs(t *testing.T) {
 		Language: "es",
 	}
 
-	res, err := Grade(context.Background(), p, in)
+	res, err := Grade(context.Background(), providerSteps{p}, in)
 	if err != nil {
 		t.Fatalf("Grade falló con salidas solo verdict: %v", err)
 	}

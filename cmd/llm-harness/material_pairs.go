@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
@@ -161,7 +162,7 @@ func measurePairWithPolicy(
 ) (pairMeasure, error) {
 	store := newMemoryStore("pair-"+p.ID, "")
 	store.seedCandidates(p.A, p.B)
-	eng, err := flow.New(pol, []flow.Spec{material.Spec()})
+	eng, err := flow.New(pol, bootstrap.FlowSpecs())
 	if err != nil {
 		return pairMeasure{}, fmt.Errorf("pareja %q: construyendo motor de flujo: %w", p.ID, err)
 	}

@@ -313,14 +313,17 @@ func (p *Provider) completeAnthropic(ctx context.Context, prompt string) (string
 	}
 
 	var ar anthropicResponse
-	if err := json.Unmarshal(body, &ar); err != nil {
-		return "", fmt.Errorf("parsing anthropic response (status %d): %w", resp.StatusCode, err)
-	}
+	parseErr := json.Unmarshal(body, &ar)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if ar.Error != nil {
-			return "", fmt.Errorf("anthropic error (status %d): %s: %s", resp.StatusCode, ar.Error.Type, ar.Error.Message)
+		if parseErr == nil && ar.Error != nil {
+			return "", &StatusError{Code: resp.StatusCode,
+				Msg: fmt.Sprintf("anthropic error (status %d): %s: %s", resp.StatusCode, ar.Error.Type, ar.Error.Message)}
 		}
-		return "", fmt.Errorf("anthropic returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", &StatusError{Code: resp.StatusCode,
+			Msg: fmt.Sprintf("anthropic returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))}
+	}
+	if parseErr != nil {
+		return "", fmt.Errorf("parsing anthropic response (status %d): %w", resp.StatusCode, parseErr)
 	}
 
 	var sb strings.Builder

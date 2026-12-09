@@ -28,10 +28,26 @@ var ErrLearningPermanent = errors.New("learning respondió error permanente (4xx
 // en el plan 040 F4.
 var ErrClaimConflict = errors.New("intento no reclamable por la IA (candado ajeno vigente o ya completado)")
 
+// ErrAnswerNotReviewable marca el 409 ATTEMPT_ANSWER_NOT_REVIEWABLE de la escritura de
+// la IA: la docente ya calificó la respuesta (o su tipo no lo corrige la IA). Manda la
+// docente: el flujo da la respuesta por hecha sin escribir. Envuelve ErrLearningPermanent.
+var ErrAnswerNotReviewable = fmt.Errorf("%w: la respuesta ya no la revisa la IA", ErrLearningPermanent)
+
+// ErrPointsOutOfRange marca el 400 INVALID_POINTS_AWARDED de la escritura: los puntos que
+// propuso el modelo no caben en la pregunta. Envuelve ErrLearningPermanent.
+var ErrPointsOutOfRange = fmt.Errorf("%w: puntos fuera de rango", ErrLearningPermanent)
+
+// Códigos del cuerpo de error de learning que tienen centinela propio.
+const (
+	codeAnswerNotReviewable = "ATTEMPT_ANSWER_NOT_REVIEWABLE"
+	codeInvalidPoints       = "INVALID_POINTS_AWARDED"
+)
+
 // Rutas de los endpoints M2M en learning (plan 040 F2/F4). Base = api_learning.base_url.
 const (
 	pendingAnswersPathFmt  = "/api/v1/internal/attempts/%s/answers?review=pending"
 	answerReviewPathFmt    = "/api/v1/internal/attempts/%s/answers/%s/review"
+	answerMarkPathFmt      = "/api/v1/internal/attempts/%s/answers/%s/ai-review-reason"
 	finalizeAttemptPathFmt = "/api/v1/internal/attempts/%s/finalize"
 	claimPathFmt           = "/api/v1/internal/attempts/%s/claim"
 	releaseClaimPathFmt    = "/api/v1/internal/attempts/%s/release-claim"
@@ -59,6 +75,11 @@ type PendingAnswer struct {
 	// en su forma canónica. Ausente sin spec. Lo lee el prompt global de la corta
 	// (HU-INF.5); learning lo sirve desde la HU-INF.2.
 	AnswerSpec json.RawMessage `json:"answer_spec,omitempty"`
+
+	// AIReviewReason es la marca de una respuesta que la IA ya no corrige: el motivo
+	// del motor (`review_answer_quality`, `check_criterion_time`…). Vacía si no tiene
+	// marca. El flujo de revisión salta las marcadas (AR-WORKER.1, HU-WORKER.2).
+	AIReviewReason string `json:"ai_review_reason,omitempty"`
 }
 
 // PendingAnswersResponse es la respuesta de GET answers?review=pending. Answers
@@ -152,6 +173,21 @@ func (c *LearningClient) PostAnswerReview(ctx context.Context, attemptID, answer
 		return AnswerReviewResponse{}, err
 	}
 	return out, nil
+}
+
+// MarkAnswerReason marca una respuesta pendiente con el motivo por el que la IA la deja
+// para la docente (204). 404: la respuesta no es del intento; 409: ya no está pending.
+// Ambos son ErrLearningPermanent.
+func (c *LearningClient) MarkAnswerReason(ctx context.Context, attemptID, answerID, reasonCode string) error {
+	if attemptID == "" || answerID == "" {
+		return fmt.Errorf("attempt_id/answer_id vacío")
+	}
+	url := c.baseURL + fmt.Sprintf(answerMarkPathFmt, attemptID, answerID)
+	return c.do(ctx, http.MethodPost, url, answerMarkRequest{ReasonCode: reasonCode}, nil)
+}
+
+type answerMarkRequest struct {
+	ReasonCode string `json:"reason_code"`
 }
 
 // FinalizeAttempt cierra la revisión del intento (flow direct). Idempotente: si ya
@@ -302,7 +338,7 @@ func (c *LearningClient) do(ctx context.Context, method, url string, body any, o
 		// arregla. El resto (5xx, 408, 429) es transitorio.
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
 			resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
-			return fmt.Errorf("%w: %s", ErrLearningPermanent, msg)
+			return fmt.Errorf("%w: %s", permanentSentinel(resp.StatusCode, respBody), msg)
 		}
 		return errors.New(msg)
 	}
@@ -313,4 +349,22 @@ func (c *LearningClient) do(ctx context.Context, method, url string, body any, o
 		}
 	}
 	return nil
+}
+
+// permanentSentinel elige el centinela de un 4xx por el código del cuerpo de learning
+// (`{"code":…}`), no por el texto.
+func permanentSentinel(status int, body []byte) error {
+	var e struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return ErrLearningPermanent
+	}
+	switch {
+	case status == http.StatusConflict && e.Code == codeAnswerNotReviewable:
+		return ErrAnswerNotReviewable
+	case status == http.StatusBadRequest && e.Code == codeInvalidPoints:
+		return ErrPointsOutOfRange
+	}
+	return ErrLearningPermanent
 }

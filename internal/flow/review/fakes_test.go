@@ -49,14 +49,16 @@ func (l recLog) add(level, msg string, kv []any) {
 	*l.entries = append(*l.entries, logEntry{level: level, msg: msg, fields: fields})
 }
 
-func (l recLog) Debug(msg string, kv ...any)    { l.add("debug", msg, kv) }
-func (l recLog) Info(msg string, kv ...any)     { l.add("info", msg, kv) }
-func (l recLog) Warn(msg string, kv ...any)     { l.add("warn", msg, kv) }
-func (l recLog) Error(msg string, kv ...any)    { l.add("error", msg, kv) }
-func (l recLog) Fatal(msg string, kv ...any)    { l.add("fatal", msg, kv) }
-func (l recLog) Sync() error                    { return nil }
-func (l recLog) With(_ ...any) logger.Logger    { return l }
-func (l recLog) byMsg(msg string) []logEntry    { return l.filter(func(e logEntry) bool { return e.msg == msg }) }
+func (l recLog) Debug(msg string, kv ...any) { l.add("debug", msg, kv) }
+func (l recLog) Info(msg string, kv ...any)  { l.add("info", msg, kv) }
+func (l recLog) Warn(msg string, kv ...any)  { l.add("warn", msg, kv) }
+func (l recLog) Error(msg string, kv ...any) { l.add("error", msg, kv) }
+func (l recLog) Fatal(msg string, kv ...any) { l.add("fatal", msg, kv) }
+func (l recLog) Sync() error                 { return nil }
+func (l recLog) With(_ ...any) logger.Logger { return l }
+func (l recLog) byMsg(msg string) []logEntry {
+	return l.filter(func(e logEntry) bool { return e.msg == msg })
+}
 func (l recLog) filter(keep func(logEntry) bool) []logEntry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -388,8 +390,8 @@ type rig struct {
 // rigOption tunes the rig before the flow is built.
 type rigOption func(*rig)
 
-func withSettings(s fakeSettings) rigOption       { return func(r *rig) { r.settings = s } }
-func withExecutor(fn func(*Executor)) rigOption   { return func(r *rig) { fn(&r.executor) } }
+func withSettings(s fakeSettings) rigOption     { return func(r *rig) { r.settings = s } }
+func withExecutor(fn func(*Executor)) rigOption { return func(r *rig) { fn(&r.executor) } }
 func withReviewFlow(reviewFlow string) rigOption {
 	return func(r *rig) {
 		r.settings = fakeSettings{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeLocal,

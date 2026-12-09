@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Rutas del rescate de lo fallado en learning (HU-IA.6). Base = api_learning.base_url.
@@ -30,6 +31,39 @@ const (
 	RescueCauseData    = "data"
 )
 
+// FailureReporter es lo que usan los avisos a learning: *LearningRescueClient la
+// satisface.
+type FailureReporter interface {
+	Report(ctx context.Context, req FailureReportRequest) (FailureReportResponse, error)
+}
+
+// failureReportTimeout es el tope de un aviso, con su contexto propio.
+const failureReportTimeout = 10 * time.Second
+
+// MaxReportErrorBytes es el tope del texto de error que viaja en un aviso.
+const MaxReportErrorBytes = 1024
+
+// SendReport avisa con un contexto propio: la cancelación del mensaje (apagado del
+// worker) no corta el aviso. Lo usan el decorador de la cola y los flujos.
+func SendReport(ctx context.Context, r FailureReporter, req FailureReportRequest) (FailureReportResponse, error) {
+	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureReportTimeout)
+	defer cancel()
+	req.Error = CapUTF8(req.Error, MaxReportErrorBytes)
+	return r.Report(reportCtx, req)
+}
+
+// CapUTF8 acota s a limit bytes sin partir una runa.
+func CapUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // ErrRescueTargetNotFound marca el 404 del aviso: el intento o la pregunta ya no existe.
 // Envuelve ErrLearningPermanent: reintentar no lo arregla.
 var ErrRescueTargetNotFound = fmt.Errorf("%w: el destino del aviso no existe", ErrLearningPermanent)
@@ -41,7 +75,11 @@ type FailureReportRequest struct {
 	TargetID   string `json:"target_id"`
 	Kind       string `json:"kind"`
 	CauseClass string `json:"cause_class,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// CauseDetail es la causa fina (quality, time, service, data, unknown): learning
+	// deriva de ella la clase (service da service; las demás, data) y la guarda en la
+	// fila. Vacía, como antes de la AR-WORKER.1.
+	CauseDetail string `json:"cause_detail,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // FailureReportResponse es la respuesta del aviso: el estado de la fila (retrying,

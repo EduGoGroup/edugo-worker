@@ -1,4 +1,4 @@
-package processor
+package review
 
 import (
 	"context"
@@ -8,25 +8,22 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 )
 
-// La medición de una revisión (HU-IA.2): cuántas llamadas al modelo costó una
-// respuesta, cuánto tardó cada una y qué campos comunes llevan la línea del veredicto
-// y la del fallo. reviewAnswer crea un meteredProvider por respuesta; los carriles
-// (shortanswer, openended, reviewGlobal) lo reciben como un LLMProvider más.
+// La medición de una revisión (HU-IA.2): cuántas llamadas al modelo costó una respuesta,
+// cuánto tardó cada una y qué campos comunes llevan la línea del veredicto y la del
+// fallo. Cada respuesta envuelve su proveedor en un meteredProvider propio.
 
-// Las operaciones del modelo en una revisión: el valor del campo `op` de la línea
-// por llamada.
+// Las operaciones del modelo en una revisión: el valor del campo `op` de la línea por
+// llamada. Coinciden con los pasos del motor que las hacen.
 const (
-	llmOpReviewAnswer   = "review_answer"
-	llmOpJudgePair      = "judge_pair"
-	llmOpCheckCriterion = "check_criterion"
-	llmOpExtractIdeas   = "extract_ideas"
+	llmOpReviewAnswer   = string(StepReviewAnswer)
+	llmOpJudgePair      = string(StepJudgePair)
+	llmOpCheckCriterion = string(StepCheckCriterion)
+	llmOpExtractIdeas   = string(StepExtractIdeas)
 )
 
-// meteredProvider envuelve un LLMProvider para UNA respuesta: cuenta cada llamada
-// hecha por los cuatro métodos de la revisión (también las que fallan y los
-// reintentos) y deja una línea DEBUG por llamada. Los demás métodos pasan al
-// proveedor envuelto sin contarse. Las llamadas de una respuesta no corren en
-// paralelo, así que el contador no necesita candado.
+// meteredProvider envuelve un LLMProvider para UNA respuesta: cuenta cada llamada de los
+// cuatro métodos de la revisión (también las que fallan y los reintentos del motor) y
+// deja una línea DEBUG por llamada. Las llamadas de una respuesta no corren en paralelo.
 type meteredProvider struct {
 	llm.LLMProvider
 	log      logger.Logger
@@ -39,7 +36,7 @@ func newMeteredProvider(inner llm.LLMProvider, log logger.Logger, answerID strin
 }
 
 // observe cuenta una llamada y deja su línea. ok dice si el proveedor respondió sin
-// error; que la salida cumpla su esquema lo decide después quien llama.
+// error; que la salida cumpla su esquema lo decide después el paso.
 func (m *meteredProvider) observe(op string, start time.Time, err error) {
 	m.calls++
 	m.log.Debug("llamada al modelo en revisión",
@@ -75,14 +72,17 @@ func (m *meteredProvider) ExtractIdeas(ctx context.Context, req llm.ExtractIdeas
 	return ideas, err
 }
 
-// reviewLogFields arma los campos que comparten la línea del veredicto y la del
-// fallo: carril, llamadas al modelo y duración. El proveedor solo se nombra si hubo
-// alguna llamada: sin llamada, ningún modelo intervino.
+// reviewLogFields arma los campos que comparten la línea del veredicto y la de la marca:
+// carril, llamadas al modelo, duración y, si la extracción de ideas no aportó, cómo
+// acabó. El proveedor solo se nombra si hubo alguna llamada.
 func reviewLogFields(lane ReviewLaneResult, providerName string) []any {
 	fields := []any{
 		"lane", string(lane.Lane),
 		"llm_calls", lane.LLMCalls,
 		"duration_ms", lane.Duration.Milliseconds(),
+	}
+	if lane.Result.Ideas != "" && lane.Result.Ideas != llm.IdeasUsed {
+		fields = append(fields, "ideas", string(lane.Result.Ideas))
 	}
 	if lane.LLMCalls > 0 {
 		fields = append(fields, "provider", providerName)

@@ -12,6 +12,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/questionprep"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
 // settingKeyPrepMode es la clave de política por escuela que gobierna el carril de
@@ -23,7 +24,7 @@ import (
 // evaluaciones desde material) y `llm.review.mode` (corregir intentos); prep no es
 // generación, es la mitad preparatoria de la corrección, así que review.mode es la
 // más coherente. Mismos valores off|local|api que el carril de revisión.
-const settingKeyPrepMode = settingKeyReviewMode
+const settingKeyPrepMode = schoolsettings.KeyReviewMode
 
 // prepLanguage es el idioma que se pide al LLM para la preparación (regla global).
 const prepLanguage = "es"
@@ -59,7 +60,7 @@ type LearningPrepClient interface {
 // pide UNA llamada de preparación al LLM del modo, valida el artefacto contra el
 // contrato v1 y lo escribe con el source_hash con el que trabajó.
 type QuestionPrepProcessor struct {
-	settings  SchoolSettingsReader
+	settings  schoolsettings.Reader
 	learning  LearningPrepClient
 	providers map[string]llm.LLMProvider
 	logger    logger.Logger
@@ -71,7 +72,7 @@ type QuestionPrepProcessor struct {
 // ("local"/"api") al LLMProvider; un mode sin provider disponible se trata como
 // configuración inválida al procesar.
 func NewQuestionPrepProcessor(
-	settings SchoolSettingsReader,
+	settings schoolsettings.Reader,
 	learning LearningPrepClient,
 	providers map[string]llm.LLMProvider,
 	log logger.Logger,
@@ -124,11 +125,11 @@ func (p *QuestionPrepProcessor) Process(ctx context.Context, payload []byte) err
 	if err != nil {
 		return fmt.Errorf("leyendo settings de escuela %s: %w", src.SchoolID, err)
 	}
-	mode := settingValueOr(settings, settingKeyPrepMode, reviewModeOff)
+	mode := schoolsettings.ValueOr(settings, settingKeyPrepMode, schoolsettings.ReviewModeOff)
 
 	// Corto-circuito: corrección IA apagada ⇒ preparar es trabajo inútil. La
 	// pregunta queda none (HU-IA.4); si esa escritura falla, el mensaje se reintenta.
-	if mode == reviewModeOff {
+	if mode == schoolsettings.ReviewModeOff {
 		if _, err := p.learning.SetPrepOutcome(ctx, questionID, m2m.SetPrepStatusRequest{
 			Status: m2m.PrepStatusNone, SourceHash: src.SourceHash,
 		}); err != nil {
@@ -136,7 +137,7 @@ func (p *QuestionPrepProcessor) Process(ctx context.Context, payload []byte) err
 		}
 		p.logger.Info("preparación apagada para la escuela (llm.review.mode=off), se ignora (ACK)",
 			"question_id", questionID, "school_id", src.SchoolID, "reason", evt.Payload.Reason)
-		reportNotApplicable(ctx, p.failures, p.logger, m2m.RescueTargetQuestion, questionID)
+		ReportNotApplicable(ctx, p.failures, p.logger, m2m.RescueTargetQuestion, questionID)
 		return nil
 	}
 

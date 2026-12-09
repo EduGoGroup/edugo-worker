@@ -484,10 +484,8 @@ func (b *ResourceBuilder) WithInfrastructure() *ResourceBuilder {
 
 // WithProcessors crea el registry de processors y registra los del carril LLM.
 //
-// Plan 040 (F1): el registry deja de estar vacío. Se registra el primer processor
-// post-dieta —AttemptReviewProcessor (event_type attempt.review_requested)— que lee
-// la política de la escuela vía SettingsClient y corta-circuito si la revisión está
-// apagada. Requiere que WithM2MClients haya corrido antes (settingsClient listo).
+// Registers the material and review flows on the engine (HU-WORKER.1 and .2) and the
+// question prep processor. Requires WithM2MClients first (settingsClient ready).
 func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 	if b.err != nil {
 		return b
@@ -527,11 +525,6 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		return b
 	}
 
-	reviewLane, err := b.Lane("review")
-	if err != nil || reviewLane.Generate == nil || reviewLane.Host == nil {
-		b.err = fmt.Errorf("review lane executors required before processors (call WithExecutors first)")
-		return b
-	}
 	prepLane, err := b.Lane("prep")
 	if err != nil || prepLane.Generate == nil {
 		b.err = fmt.Errorf("prep lane executors required before processors (call WithExecutors first)")
@@ -543,21 +536,12 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		return b
 	}
 
-	reviewProviders := map[string]llm.LLMProvider{"local": reviewLane.Generate}
-	reviewTurns := map[string]*inferencecap.Limiter{"local": reviewLane.Host.Turns}
 	prepProviders := map[string]llm.LLMProvider{"local": prepLane.Generate}
 	if b.apiProvider != nil {
-		reviewProviders["api"] = b.apiProvider
 		prepProviders["api"] = b.apiProvider
-	}
-	if b.apiTurns != nil {
-		reviewTurns["api"] = b.apiTurns
 	}
 
 	b.processorRegistry = processor.NewRegistry(b.logger)
-	b.processorRegistry.Register(processor.NewAttemptReviewProcessor(
-		b.settingsClient, b.learningClient, reviewProviders, b.logger).WithInferenceTurns(reviewTurns).
-		WithFailureReporter(b.learningRescueClient))
 	// Carril de preparación (plan 042 F2): comparte registry (enruta por event_type),
 	// pero consume su propia cola (canal por riel, main.go arranca su consumer).
 	b.processorRegistry.Register(processor.NewQuestionPrepProcessor(
@@ -570,6 +554,10 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		return b
 	}
 	if err := b.registerMaterialFlow(); err != nil {
+		b.err = err
+		return b
+	}
+	if err := b.registerReviewFlow(); err != nil {
 		b.err = err
 		return b
 	}

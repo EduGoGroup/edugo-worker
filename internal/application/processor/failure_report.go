@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
-	"unicode/utf8"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
@@ -19,15 +17,11 @@ const (
 	FailureReportFailedLogMessage       = "no se pudo avisar el fallo a learning"
 	NotApplicableReportedLogMessage     = "aviso «no aplica» enviado a learning"
 	NotApplicableReportFailedLogMessage = "no se pudo avisar «no aplica» a learning"
-	failureReportTimeout                = 10 * time.Second
-	maxReportErrorBytes                 = 1024
 )
 
 // FailureReporter es la porción del cliente de rescate que usan el aviso y el «no
 // aplica». *m2m.LearningRescueClient la satisface.
-type FailureReporter interface {
-	Report(ctx context.Context, req m2m.FailureReportRequest) (m2m.FailureReportResponse, error)
-}
+type FailureReporter = m2m.FailureReporter
 
 // MessageProcessor es lo que el handler del consumer llama con cada cuerpo: el
 // registry, o el decorador que lo envuelve.
@@ -85,9 +79,9 @@ func (p *FailureReportingProcessor) Process(ctx context.Context, payload []byte)
 	}
 	req := m2m.FailureReportRequest{
 		TargetType: targetType, TargetID: targetID, Kind: m2m.RescueKindFailure,
-		CauseClass: cause, Error: capUTF8(err.Error(), maxReportErrorBytes),
+		CauseClass: cause, Error: err.Error(),
 	}
-	out, reportErr := sendReport(ctx, p.reporter, req)
+	out, reportErr := m2m.SendReport(ctx, p.reporter, req)
 	if reportErr != nil {
 		p.logger.Warn(FailureReportFailedLogMessage, "target_type", targetType, "target_id", targetID,
 			"cause_class", cause, "error", reportErr.Error())
@@ -96,14 +90,6 @@ func (p *FailureReportingProcessor) Process(ctx context.Context, payload []byte)
 	p.logger.Info(FailureReportedLogMessage, "target_type", targetType, "target_id", targetID,
 		"cause_class", cause, "status", out.Status)
 	return err
-}
-
-// sendReport avisa con un contexto propio: la cancelación del mensaje (apagado del
-// worker) no debe cortar el aviso.
-func sendReport(ctx context.Context, r FailureReporter, req m2m.FailureReportRequest) (m2m.FailureReportResponse, error) {
-	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureReportTimeout)
-	defer cancel()
-	return r.Report(reportCtx, req)
 }
 
 // failureTarget saca el destino del cuerpo: el intento de una revisión o la pregunta de
@@ -128,13 +114,14 @@ func failureTarget(payload []byte) (targetType, targetID string) {
 	return "", ""
 }
 
-// reportNotApplicable avisa «no aplica» (la IA apagada en la escuela, decisión 6). Es de
-// mejor esfuerzo: el llamador confirma el mensaje aunque el aviso falle.
-func reportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logger, targetType, targetID string) {
+// ReportNotApplicable avisa «no aplica» (la IA apagada en la escuela, decisión 6). Es de
+// mejor esfuerzo: el llamador confirma el mensaje aunque el aviso falle. Lo usan la
+// preparación y el flujo de revisión.
+func ReportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logger, targetType, targetID string) {
 	if r == nil {
 		return
 	}
-	out, err := sendReport(ctx, r, m2m.FailureReportRequest{
+	out, err := m2m.SendReport(ctx, r, m2m.FailureReportRequest{
 		TargetType: targetType, TargetID: targetID, Kind: m2m.RescueKindNotApplicable,
 	})
 	if err != nil {
@@ -144,26 +131,8 @@ func reportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logg
 	log.Info(NotApplicableReportedLogMessage, "target_type", targetType, "target_id", targetID, "status", out.Status)
 }
 
-// WithFailureReporter fija a quién se avisa el «no aplica» de la revisión apagada.
-func (p *AttemptReviewProcessor) WithFailureReporter(r FailureReporter) *AttemptReviewProcessor {
-	p.failures = r
-	return p
-}
-
 // WithFailureReporter fija a quién se avisa el «no aplica» de la preparación apagada.
 func (p *QuestionPrepProcessor) WithFailureReporter(r FailureReporter) *QuestionPrepProcessor {
 	p.failures = r
 	return p
-}
-
-// capUTF8 acota s a limit bytes sin partir una runa.
-func capUTF8(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
 }

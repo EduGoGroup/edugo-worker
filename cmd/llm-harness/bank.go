@@ -13,13 +13,18 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
-	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/api"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // El modo bank (AR-INF.1, decisiones 3 y 4): pasa el banco etiquetado de learning
-// por el carril de corrección real del worker (processor.ReviewAnswerLane), una
+// por el carril de corrección real del worker (review.ReviewAnswerLane), una
 // corrida por caso, y saca una tabla por categoría. Mide, no juzga (ADR 0048): no
 // hay PASS/FAIL por caso, no se repite nada y no termina con código != 0 por lo
 // que diga el modelo; sí, si no pudo correr (sin modelo, sin banco, informe de otro
@@ -117,10 +122,17 @@ type bankRunData struct {
 	CallMarkdown string           `json:"call_markdown"`
 }
 
-func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string, timeout time.Duration, calls *callRecorder) {
+func runBank(p llm.LLMProvider, pol policy.Policy, info runInfo, bankPath, detPath, runsDir string, calls *callRecorder) {
 	if strings.TrimSpace(bankPath) == "" || strings.TrimSpace(detPath) == "" {
 		fatalf("el modo bank pide -bank (el banco de learning) y -deterministic (su informe)")
 	}
+	// The case runs as the review flow's child: its steps take attempts, timeouts and the
+	// retry temperature from flows.review of the policy (HU-WORKER.2).
+	eng, err := flow.New(pol, bootstrap.FlowSpecs())
+	if err != nil {
+		fatalf("motor de flujos: %v", err)
+	}
+	cause := bankCause(p)
 	bankRaw, err := os.ReadFile(bankPath)
 	if err != nil {
 		fatalf("leyendo el banco %q: %v", bankPath, err)
@@ -165,10 +177,10 @@ func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string,
 	fmt.Printf("banco    : sha256 %s · %d casos · %d llegan al modelo\n", bankSum, len(bank.Cases), len(toModel))
 	fmt.Printf("worker   : %s (árbol sucio: %v)\n\n", info.WorkerCommit, info.WorkerDirty)
 
-	log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	log := harnessLog()
 	runs := make([]bankCaseRun, 0, len(toModel))
 	for i, c := range toModel {
-		r := runBankCase(p, c, log, timeout, calls)
+		r := runBankCase(eng, p, cause, c, log, calls)
 		runs = append(runs, r)
 		fmt.Printf("[%3d/%3d] %-26s %-15s etiqueta=%-9s veredicto=%-9s %-14s %6dms\n",
 			i+1, len(toModel), c.ID, c.Category, c.Label, orDash(r.Verdict), r.Outcome, r.ElapsedMS)
@@ -204,8 +216,23 @@ func summarizeBankCalls(runs []bankCaseRun) ([]callSummaryRow, string) {
 	return summarizeCalls(perCase...)
 }
 
-// runBankCase pasa UN caso por el carril real, una sola vez.
-func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout time.Duration, calls *callRecorder) bankCaseRun {
+// harnessLog is the review lanes' logger in the harness: warnings and up, to stderr.
+func harnessLog() logger.Logger {
+	return logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+}
+
+// bankCause is the error translator of the bank's provider: Ollama's or the paid API's.
+func bankCause(p llm.LLMProvider) flow.Translator {
+	if _, ok := p.(*ollama.Provider); ok {
+		return ollama.NewTranslator(nil, nil)
+	}
+	return api.NewTranslator()
+}
+
+// runBankCase pasa UN caso por el carril real, una sola vez: como el hijo del flujo de
+// revisión, con los intentos y los plazos de cada paso de la política (sin tope propio
+// del caso: lo pone cada fila).
+func runBankCase(eng *flow.Engine, base llm.LLMProvider, cause flow.Translator, c bankCase, log logger.Logger, calls *callRecorder) bankCaseRun {
 	questionType := llm.QuestionTypeShortAnswer
 	if c.Kind == "long" {
 		questionType = llm.QuestionTypeOpenEnded
@@ -222,11 +249,10 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 		AnswerSpec:     c.AnswerSpec,
 	}
 	audit := &auditProvider{LLMProvider: base}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	start := time.Now()
-	res, err := processor.ReviewAnswerLane(ctx, audit, ans, log)
+	res, err := review.ReviewAnswerLane(context.Background(), eng,
+		review.Executor{Mode: "local", Provider: audit, Cause: cause}, ans, log)
 	elapsed := time.Since(start)
-	cancel()
 
 	r := bankCaseRun{
 		ID: c.ID, Kind: c.Kind, Category: c.Category, Group: c.Group, Label: c.Label,
@@ -264,12 +290,15 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 }
 
 // classifyLaneError separa lo que es del modelo (un veredicto inválido, una salida
-// que no parsea) de lo que no lo es (red, timeout, servidor). El proveedor local no
-// tipa sus errores de parseo (internal/llm, fuera de esta ficha): se reconocen por
-// su texto, «no parseable», y por llm.ErrLLMQuality.
+// que no parsea: la respuesta paró por calidad) de lo que no lo es (red, timeout,
+// servidor). La parada del flujo dice su causa; un error sin parada se reconoce por
+// llm.ErrLLMQuality o por su texto, «no parseable».
 func classifyLaneError(err error) string {
-	if errors.Is(err, processor.ErrInvalidVerdict) || errors.Is(err, llm.ErrLLMQuality) ||
-		strings.Contains(err.Error(), "no parseable") {
+	var stop *review.StopError
+	if errors.As(err, &stop) && stop.End.Cause == flow.CauseQuality {
+		return bankInvalid
+	}
+	if errors.Is(err, llm.ErrLLMQuality) || strings.Contains(err.Error(), "no parseable") {
 		return bankInvalid
 	}
 	return bankProviderError

@@ -173,6 +173,15 @@ func (p Policy) FlowSteps(f string) []string {
 	return names
 }
 
+// Lock returns the claim lock of flow f (only flows.review declares one) and whether it is set.
+func (p Policy) Lock(f string) (time.Duration, bool) {
+	fp, ok := p.flows[f]
+	if !ok || fp.lock <= 0 {
+		return 0, false
+	}
+	return fp.lock, true
+}
+
 // UnknownAttempts returns unknown_cause.attempts.
 func (p Policy) UnknownAttempts() int {
 	return p.unknownAttempts

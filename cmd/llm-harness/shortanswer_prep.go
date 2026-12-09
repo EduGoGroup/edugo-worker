@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 	"github.com/EduGoGroup/edugo-worker/internal/shortanswer"
 )
 
@@ -99,10 +103,16 @@ type reviewPrepRun struct {
 // runReviewPrep corre las dos baterías del carril de corrección con prep: el
 // triturado de short_answer (F3d) y el de open_ended (F4c). Una corrida por caso;
 // no termina con código != 0 por lo que diga el modelo (ADR 0048).
-func runReviewPrep(base llm.LLMProvider, info runInfo, runsDir string, timeout time.Duration) {
-	runs := runShortAnswerPrep(base, timeout)
+func runReviewPrep(base llm.LLMProvider, pol policy.Policy, info runInfo, runsDir string, timeout time.Duration) {
+	// The pair, the extraction and the criterion run as the review flow's steps, with
+	// the attempts, timeouts and retry temperature of flows.review (HU-WORKER.2).
+	eng, err := flow.New(pol, bootstrap.FlowSpecs())
+	if err != nil {
+		fatalf("motor de flujos: %v", err)
+	}
+	runs := runShortAnswerPrep(eng, base)
 	fmt.Printf("\n")
-	runs = append(runs, runOpenEndedPrep(base, timeout)...)
+	runs = append(runs, runOpenEndedPrep(eng, base, timeout)...)
 
 	counts := map[string]int{}
 	for _, r := range runs {
@@ -130,7 +140,7 @@ func measurePrepCase(r *reviewPrepRun, wantVerdict llm.Verdict, err error) {
 
 // runShortAnswerPrep corre la batería del carril triturado (F3d) contra el provider
 // real y mide, por caso, el número de llamadas de par y el veredicto recompuesto.
-func runShortAnswerPrep(base llm.LLMProvider, timeout time.Duration) []reviewPrepRun {
+func runShortAnswerPrep(eng *flow.Engine, base llm.LLMProvider) []reviewPrepRun {
 	fmt.Printf("== llm-harness (review-prep · carril triturado short_answer F3c/F3d) ==\n")
 	fmt.Printf("provider : %s\n", base.Name())
 	fmt.Printf("casos    : %d\n\n", len(saPrepCases))
@@ -138,11 +148,10 @@ func runShortAnswerPrep(base llm.LLMProvider, timeout time.Duration) []reviewPre
 	runs := make([]reviewPrepRun, 0, len(saPrepCases))
 	for _, tc := range saPrepCases {
 		prov := &countingProvider{LLMProvider: base}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		steps := review.NewLaneSteps(eng, review.Executor{Mode: "local", Provider: prov, Cause: bankCause(base)}, tc.name, harnessLog())
 		start := time.Now()
-		res, err := shortanswer.Grade(ctx, prov, tc.in)
+		res, err := shortanswer.Grade(context.Background(), steps, tc.in)
 		elapsed := time.Since(start)
-		cancel()
 
 		r := reviewPrepRun{Battery: "short_answer", Name: tc.name, Verdict: string(res.Verdict), Score: res.Score,
 			Calls: prov.pairCalls, WantCalls: tc.wantPairCalls, ElapsedMS: elapsed.Milliseconds()}

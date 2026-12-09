@@ -6,7 +6,7 @@ y dejan un JSON por caso. Nacieron en la corrida del 2026-11-24 (ecosistema,
 
 | Guion | Casos |
 |---|---|
-| `revision/run.py` | P1 a P3 y P3n (preparación), R1 a R13, R7n, R12n y R12b (revisión) |
+| `revision/run.py` | P1 a P3 y P3n (preparación), R1 a R11, R7n, R12b, R13 y R14n (revisión) |
 | `material/run.py` | M1 a M8 (material → evaluación; M6–M8 delegan en `engine_cases.py`) |
 | `material/engine_cases.py` | M6, M8, M7, M2 y M3 sobre el doble HTTP `ollama_double.py` (sin modelo real) |
 | `concurrency/run.py` | C1 (el tope de inferencias: tres revisiones y dos PDF cortos a la vez) |
@@ -198,7 +198,7 @@ Falla cerrado: lo que no se pudo leer cuenta como problema.
 
 ## La marca y el código de salida
 
-Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, M6, M7, M8 (más M2 cuando corre en `engine_cases.py` sobre `OllamaDouble`), PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
+Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R13, R14n, M3, M6, M7, M8 (más M2 cuando corre en `engine_cases.py` sobre `OllamaDouble`), PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
 Solo esos pueden ser un gate (ADR 0048 del ecosistema: la salida de un modelo se mide, no se prueba).
 
 | `rc` | Qué significa |
@@ -220,17 +220,18 @@ Hoy afirman la conducta corregida.
 |---|---|---|---|
 | P3n (y P3) | `case_p3n`, `case_p3` | El mensaje de una pregunta ya `ready` deja la línea `preparación ya lista, no se repite`, no llama al modelo y no cambia la fila; el 409 por hash viejo sigue | HU-IA.4 |
 | R7n (y R7) | `direct_flow_review` | El candado queda liberado tras finalizar | HU-IA.1 |
-| R12n (y R12) | `review_until_dead_letter` | El mensaje muerto es persistente y lleva `x-error` y `x-dead-reason=max_retries`; siguen las cuatro fallas y `x-retry-count=3` | HU-IA.3 |
 | R13 | `case_r13` | Cada mensaje falla una sola vez y muere al momento: `x-retry-count=0`, `x-dead-reason=permanent`, `x-error` no vacío y persistente; con la IA apagada, la sonda queda `none` | HU-IA.3 y HU-IA.4 |
 
-R12n **para Ollama** si está arriba (y lo vuelve a levantar al terminar); si ya está abajo, no toca nada.
-Si lo que escucha en `:11434` es el Ollama de escritorio, lo mata: se corre con permiso. Un caso sin modelo
-no arranca Ollama al restaurar el entorno.
+R12 y R12n se borraron con la HU-WORKER.2: la revisión corre sobre el motor, el transporte no reintenta
+(`MaxRetries=0`) y un fallo del modelo ya no llega a la cola muerta. R12b, con modelo, se reescribió: para
+Ollama a mitad de un intento de varias abiertas y afirma que el flujo aparca y avisa `service`, que no hay
+ninguna línea de reintento ni nada en la cola muerta, y que el barrido republica y termina el intento sin
+reinyectar. Si lo que escucha en `:11434` es el Ollama de escritorio, lo mata: se corre con permiso. Un caso
+sin modelo no arranca Ollama al restaurar el entorno.
 
 ## Qué deja sembrado
 
-Nada se limpia: cada caso deja su evaluación, su intento y, según el caso, mensajes en colas muertas (R12n,
-R13) o dos jobs `failed` con su motivo, que no bloquean su material (M3). El único SQL que escribe es el de R7 y R7n
+Nada se limpia: cada caso deja su evaluación, su intento y, según el caso, mensajes en colas muertas (R13) o dos jobs `failed` con su motivo, que no bloquean su material (M3). El único SQL que escribe es el de R7 y R7n
 (`llm.review.flow`), que se restaura al terminar el caso.
 
 ## Gate

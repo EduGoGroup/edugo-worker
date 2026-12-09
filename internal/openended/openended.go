@@ -33,15 +33,25 @@ type GradeInput struct {
 	Logger logger.Logger
 }
 
+// Steps son las llamadas al modelo del carril por criterios. El flujo de revisión pasa
+// unas respaldadas por el motor: sus pasos extract_ideas y check_criterion llevan los
+// intentos, la temperatura del reintento y la revalidación del veredicto.
+//   - ExtractIdeas devuelve las ideas; degraded=true dice que la extracción se agotó y el
+//     carril sigue con la respuesta cruda. Un error detiene la corrección.
+//   - CheckCriterion devuelve un veredicto ya revalidado; un error detiene la corrección
+//     y los criterios siguientes no se piden.
+type Steps interface {
+	ExtractIdeas(ctx context.Context, req llm.ExtractIdeasRequest) (ideas []string, degraded bool, err error)
+	CheckCriterion(ctx context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error)
+}
+
 // Grade extrae las ideas del alumno (1 llamada, D-045.9) y luego comprueba cada
-// criterio con una llamada binaria, agregando el resultado de forma determinista. Hace
-// 1 (extracción) + len(Criteria) (una por criterio no vacío) llamadas al provider, más
-// un reintento por cada comprobación cuya salida sea inválida (HU-INF.5). Una
-// comprobación que sigue inválida tras el reintento, o un error del provider, se
-// propaga (el caller reintenta el intento completo, idempotente): nunca cuenta como
-// «no cumple». La extracción es AYUDA: si falla o sale vacía, se cae al juicio contra
-// la respuesta cruda y su error NO se propaga, pero el resultado lo marca (Ideas).
-func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.ReviewResult, error) {
+// criterio con una llamada binaria, agregando el resultado de forma determinista: 1
+// (extracción) + len(Criteria) pasos, en ese orden. La extracción es AYUDA: si se agota
+// o sale vacía, se cae al juicio contra la respuesta cruda y el resultado lo marca
+// (Ideas). Un error de un paso detiene la corrección y se propaga envuelto: nunca
+// cuenta como «no cumple».
+func Grade(ctx context.Context, steps Steps, in GradeInput) (llm.ReviewResult, error) {
 	lang := in.Language
 	if lang == "" {
 		lang = "es"
@@ -49,21 +59,24 @@ func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.Re
 
 	// F4 (D-045.9): descomponer la prosa del alumno en ideas atómicas ANTES de comparar,
 	// para bajarle la dificultad al juicio compuesto que reprobaba el Caso 2 (Go
-	// descompone → el LLM decide chiquito). Fallback seguro: extracción con error o vacía
+	// descompone → el LLM decide chiquito). Fallback seguro: extracción agotada o vacía
 	// ⇒ ideas nil ⇒ CheckCriterion juzga la respuesta cruda como antes de F4.
-	ideas, extractErr := provider.ExtractIdeas(ctx, llm.ExtractIdeasRequest{
+	ideas, degraded, err := steps.ExtractIdeas(ctx, llm.ExtractIdeasRequest{
 		QuestionText:  in.QuestionText,
 		StudentAnswer: in.StudentAnswer,
 		Language:      lang,
 	})
+	if err != nil {
+		return llm.ReviewResult{}, fmt.Errorf("extrayendo ideas: %w", err)
+	}
 	ideasOutcome := llm.IdeasUsed
 	switch {
-	case extractErr != nil:
-		logExtractFallback(in.Logger, "extracción de ideas falló, se corrige con la respuesta cruda", extractErr)
+	case degraded:
+		logExtractFallback(in.Logger, "extracción de ideas falló, se corrige con la respuesta cruda")
 		ideas = nil
 		ideasOutcome = llm.IdeasFailed
 	case len(ideas) == 0:
-		logExtractFallback(in.Logger, "extracción de ideas vacía, se corrige con la respuesta cruda", nil)
+		logExtractFallback(in.Logger, "extracción de ideas vacía, se corrige con la respuesta cruda")
 		ideas = nil
 		ideasOutcome = llm.IdeasEmpty
 	}
@@ -76,16 +89,13 @@ func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.Re
 			continue
 		}
 		total++
-		res, err := llm.CallVerdictWith(ctx, llm.CriterionVerdictSchema, llm.BinaryVerdicts, func(ctx context.Context, temperature *float64) (llm.ReviewResult, error) {
-			return provider.CheckCriterion(ctx, llm.CriterionCheckRequest{
-				QuestionText:   in.QuestionText,
-				ExpectedAnswer: in.ExpectedAnswer,
-				Criterion:      crit,
-				StudentAnswer:  in.StudentAnswer,
-				ExtractedIdeas: ideas,
-				Language:       lang,
-				Temperature:    temperature,
-			})
+		res, err := steps.CheckCriterion(ctx, llm.CriterionCheckRequest{
+			QuestionText:   in.QuestionText,
+			ExpectedAnswer: in.ExpectedAnswer,
+			Criterion:      crit,
+			StudentAnswer:  in.StudentAnswer,
+			ExtractedIdeas: ideas,
+			Language:       lang,
 		})
 		if err != nil {
 			return llm.ReviewResult{}, fmt.Errorf("comprobando criterio %q: %w", crit, err)
@@ -149,12 +159,8 @@ func aggregate(met, total int, unmet []string) llm.ReviewResult {
 // corrección sigue con la respuesta cruda (D-045.9). nil-safe: sin logger no hace nada.
 // El error de extracción NUNCA se propaga como fallo del intento (es AYUDA, no ruta
 // crítica); solo se registra.
-func logExtractFallback(log logger.Logger, msg string, err error) {
+func logExtractFallback(log logger.Logger, msg string) {
 	if log == nil {
-		return
-	}
-	if err != nil {
-		log.Warn(msg, "error", err.Error())
 		return
 	}
 	log.Warn(msg)

@@ -2,9 +2,7 @@ package llm
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -28,7 +26,9 @@ var ErrInvalidOutput = fmt.Errorf("%w: salida fuera de esquema", ErrLLMQuality)
 // InvalidOutputRetryTemperature es la temperatura del único reintento de una salida
 // inválida. A temperatura 0, repetir la misma llamada devuelve lo mismo; el pipeline
 // de material usa el mismo valor en su reintento por calidad. La primera llamada
-// sigue con la temperatura del proveedor (0 en producción, R-048).
+// sigue con la temperatura del proveedor (0 en producción, R-048). En la revisión, el
+// reintento lo hace el motor con la fila de la política (flows.review), que lleva el
+// mismo valor.
 const InvalidOutputRetryTemperature = 0.3
 
 // schemaProp y schemaProps conservan el orden de declaración de las propiedades al
@@ -234,10 +234,14 @@ func DecodeVerdictOutput(out, what string) (ReviewResult, error) {
 // el crudo (Raw), contra el esquema estándar {verdict,score,feedback}; sin él (un doble
 // de prueba), solo el veredicto. Devuelve el resultado con el veredicto en minúsculas.
 func ValidateVerdictOutput(res ReviewResult, allowed []Verdict) (ReviewResult, error) {
-	return validateVerdictWith(res, VerdictSchema(allowed), allowed)
+	return ValidateVerdictWith(res, VerdictSchema(allowed), allowed)
 }
 
-func validateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
+// ValidateVerdictWith revalida un resultado de veredicto contra schema: con el crudo
+// (Raw), contra el esquema; sin él, solo el veredicto. Una salida inválida envuelve
+// ErrInvalidOutput (calidad). La usa el paso del flujo de revisión que hace la llamada:
+// el reintento lo decide el motor, no esta función.
+func ValidateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
 	if len(res.Raw) > 0 {
 		if err := schema.Validate(res.Raw); err != nil {
 			return res, err
@@ -251,37 +255,4 @@ func validateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdic
 		}
 	}
 	return res, fmt.Errorf("%w: veredicto %q no está en %v", ErrInvalidOutput, res.Verdict, allowed)
-}
-
-// CallVerdictWith hace una llamada de veredicto y la revalida contra schema. Si la
-// salida es inválida (no parsea o no cumple el esquema), la repite UNA vez con
-// InvalidOutputRetryTemperature; si sigue inválida, devuelve un error que envuelve
-// ErrInvalidOutput, junto con el último resultado crudo. Un error de transporte (que
-// no envuelve ErrLLMQuality) se devuelve tal cual, sin reintento. call recibe la
-// temperatura de la llamada: nil en la primera (la del proveedor).
-func CallVerdictWith(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
-	res, err := callAndValidate(ctx, schema, allowed, call, nil)
-	if err == nil || !errors.Is(err, ErrLLMQuality) {
-		return res, err
-	}
-	retryTemp := InvalidOutputRetryTemperature
-	res, retryErr := callAndValidate(ctx, schema, allowed, call, &retryTemp)
-	if retryErr == nil || !errors.Is(retryErr, ErrLLMQuality) {
-		return res, retryErr
-	}
-	return res, fmt.Errorf("%w: tras un reintento: %v (primera: %v)", ErrInvalidOutput, retryErr, err)
-}
-
-// CallVerdict envuelve CallVerdictWith con el esquema estándar VerdictSchema(allowed)
-// para el juicio global y el par.
-func CallVerdict(ctx context.Context, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
-	return CallVerdictWith(ctx, VerdictSchema(allowed), allowed, call)
-}
-
-func callAndValidate(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(context.Context, *float64) (ReviewResult, error), temperature *float64) (ReviewResult, error) {
-	res, err := call(ctx, temperature)
-	if err != nil {
-		return res, err
-	}
-	return validateVerdictWith(res, schema, allowed)
 }

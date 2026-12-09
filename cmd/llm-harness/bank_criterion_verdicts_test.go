@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 type criterionVerdictsFakeProvider struct {
@@ -85,7 +88,7 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 			LLMPrep:  json.RawMessage(`{"version":1,"question_type":"open_ended","question_intent":"i","main_ideas":["m"],"criteria":["c1","c2","c3"]}`),
 		}
 
-		r := runBankCase(fake, c, log, 5*time.Second, nil)
+		r := runBankCase(testBankEngine(t), fake, ollama.NewTranslator(nil, nil), c, log, nil)
 		if r.Error != "" {
 			t.Fatalf("runBankCase devolvió error inesperado: %s", r.Error)
 		}
@@ -103,7 +106,9 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 				{Verdict: llm.VerdictCorrect, Raw: json.RawMessage(`{"verdict":"correct"}`)},
 				{},
 			},
-			critErrs: []error{nil, boom},
+			// The engine retries an untranslated error once (unknown_cause.attempts):
+			// both attempts of the 2nd criterion fail.
+			critErrs: []error{nil, boom, boom},
 		}
 		log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(io.Discard, nil)))
 		c := bankCase{
@@ -117,7 +122,7 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 			LLMPrep:  json.RawMessage(`{"version":1,"question_type":"open_ended","question_intent":"i","main_ideas":["m"],"criteria":["c1","c2"]}`),
 		}
 
-		r := runBankCase(fake, c, log, 5*time.Second, nil)
+		r := runBankCase(testBankEngine(t), fake, ollama.NewTranslator(nil, nil), c, log, nil)
 		if r.Error == "" {
 			t.Fatalf("se esperaba error en el caso cuando falla un criterio")
 		}
@@ -126,4 +131,14 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 			t.Fatalf("r.CriterionVerdicts = %v, esperaba %v", r.CriterionVerdicts, want)
 		}
 	})
+}
+
+// testBankEngine is the engine the bank uses, with the default policy.
+func testBankEngine(t *testing.T) *flow.Engine {
+	t.Helper()
+	eng, err := flow.New(policy.Default(), bootstrap.FlowSpecs())
+	if err != nil {
+		t.Fatalf("flow.New: %v", err)
+	}
+	return eng
 }

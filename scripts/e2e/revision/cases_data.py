@@ -180,15 +180,7 @@ CASES = {
             "actors": "science_5b", "prep_mode": "offline",
             "questions": [open_q("abierta", WATER_TEXT + " (R11).", WATER_PARTIAL, WATER_EXPECTED,
                                  WATER_RUBRIC)]},
-    "R12": {"title": "Revisión: el modelo no responde y el rescate lo corrige solo (Ollama parado antes de entregar)",
-            "actors": "science_5b", "prep_mode": "offline",
-            "questions": [open_q("abierta", WATER_TEXT + " (R12).", WATER_PARTIAL, WATER_EXPECTED,
-                                 WATER_RUBRIC)]},
-    "R12n": {"title": "Revisión: el modelo no responde, hasta la cola muerta (sin modelo)",
-             "actors": "science_5b", "prep_mode": "offline",
-             "questions": [open_q("abierta", WATER_TEXT + " (R12n).", WATER_PARTIAL,
-                                  WATER_EXPECTED, WATER_RUBRIC)]},
-    "R12b": {"title": "Revisión (opcional): Ollama parado a mitad de un intento de varias abiertas",
+    "R12b": {"title": "Revisión: Ollama parado a mitad de un intento de varias abiertas, el rescate lo termina",
              "actors": "science_5b", "prep_mode": "offline",
              "questions": [open_q(f"abierta_{i}", f"{WATER_TEXT} (R12b {i}).", WATER_GOOD,
                                   WATER_EXPECTED, WATER_RUBRIC) for i in range(1, 5)]},
@@ -204,10 +196,10 @@ CASES = {
 }
 
 ORDER = ["P1", "P2", "P3", "P3n", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R7n", "R8", "R9", "R10",
-         "R11", "R12", "R12n", "R12b", "R13", "R14n"]
+         "R11", "R12b", "R13", "R14n"]
 
 # The cases whose green does not depend on what a model writes (ADR 0048): the only ones
 # that can be a gate. Every other case is measured. `needs_model` is set on each case.
-NO_MODEL = ("P3n", "R5", "R7n", "R8", "R11", "R12n", "R13", "R14n")
+NO_MODEL = ("P3n", "R5", "R7n", "R8", "R11", "R13", "R14n")
 for _name, _cfg in CASES.items():
     _cfg["needs_model"] = _name not in NO_MODEL

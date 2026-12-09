@@ -281,8 +281,9 @@ func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []
 }
 
 // buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration.
-// The material lane delegates retries to the flow engine, so RabbitMQ never retries
-// (MaxRetries=0) and dead-letters any handler error immediately via WithTransportHooks.
+// The material and review lanes delegate retries to the flow engine, so RabbitMQ never
+// retries (MaxRetries=0) and dead-letters any handler error immediately via
+// WithTransportHooks.
 func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DLQConfig, log logger.Logger) rabbit.ConsumerConfig {
 	laneDLQ := baseDLQ
 	laneDLQ.DLXRoutingKey = spec.dlxKey
@@ -292,7 +293,7 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 		PrefetchCount: prefetchCount,
 		DLQ:           laneDLQ,
 	}
-	if spec.name == "material" {
+	if spec.name == "material" || spec.name == "review" {
 		laneDLQ.MaxRetries = 0
 		consumerCfg.DLQ = laneDLQ
 		return bootstrap.WithTransportHooks(consumerCfg, log)
@@ -306,7 +307,7 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 //   - Declara el exchange `edugo.assessments` (topic, durable) — carril de revisión.
 //   - Declara la cola `edugo.attempt.review_requested` (durable, prioridad + DLX) y la
 //     bindea a `edugo.assessments` con routing key `attempt.review_requested`. Es la cola
-//     que consume el worker hoy (processor AttemptReviewProcessor, registry ya no vacío).
+//     que consume el worker hoy (el flujo de revisión, internal/flow/review).
 //   - Sigue declarando el exchange `edugo.materials` aunque NO consuma su cola: learning
 //     publica ahí y el publisher no declara exchanges; un Rabbit fresco rompería el publish
 //     de material si el worker dejara de declararlo. El plan 041 revive la cola/consumer.

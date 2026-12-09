@@ -9,6 +9,16 @@ import (
 	"github.com/EduGoGroup/edugo-shared/logger"
 )
 
+// EventTypeAttemptReviewRequested es el event_type de la revisión de un intento: lo
+// publica learning y lo consume el flujo de revisión (internal/flow/review). Literal:
+// edugo-shared no tiene su constante (MEJ-18).
+const EventTypeAttemptReviewRequested = "attempt.review_requested"
+
+// ErrMalformedEvent marca un evento que no se puede decodificar o validar. El
+// clasificador lo trata como permanente: reintentar no lo arregla, va a la cola muerta y
+// el decorador avisa de dato si trae el id del destino. Ver classifyError en retry.go.
+var ErrMalformedEvent = errors.New("evento attempt.review_requested malformado")
+
 // ErrUnroutableMessage marca un mensaje que el registry no puede enrutar: JSON roto,
 // sin event_type o con un event_type sin processor. Reintentar no lo arregla: el
 // clasificador lo trata como permanente (ver classifyError en retry.go).

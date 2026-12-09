@@ -83,7 +83,7 @@ type ReviewRequest struct {
 	AnswerSpec *AnswerSpec
 
 	// Temperature, si != nil, fuerza la temperatura SOLO en esta llamada. La usa el
-	// único reintento de una salida inválida (CallVerdict). nil = la del proveedor.
+	// reintento del paso review_answer (flows.review). nil = la del proveedor.
 	Temperature *float64
 }
 

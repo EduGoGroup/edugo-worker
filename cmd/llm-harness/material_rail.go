@@ -241,7 +241,7 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		return res
 	}
 	baseObs := bootstrap.NewFlowObserver(deps.log)
-	eng, err := flow.New(pol, []flow.Spec{material.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+	eng, err := flow.New(pol, bootstrap.FlowSpecs(), flow.WithObserver(func(ev flow.TryEvent) {
 		tryCol.record(ev)
 		baseObs(ev)
 	}))

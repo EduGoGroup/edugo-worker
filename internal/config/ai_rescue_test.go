@@ -52,17 +52,15 @@ func TestAIRescueConfig_Defaults(t *testing.T) {
 		t.Fatalf("por variable: got %+v (%v), want %+v", got, err, want)
 	}
 
-	t.Setenv("AI_RESCUE_MIN_AGE", "10m")
+	t.Setenv("AI_RESCUE_MIN_AGE", "-1m")
 	if _, err = Load(); !errors.Is(err, ErrInvalidAIRescue) {
-		t.Fatalf("una edad mínima que no supera el candado no arranca: %v", err)
+		t.Fatalf("una edad mínima negativa no arranca: %v", err)
 	}
 }
 
 func TestAIRescueConfig_RejectsInvalid(t *testing.T) {
 	for name, cfg := range map[string]AIRescueConfig{
-		"min_age igual al candado":    {MinAge: 10 * time.Minute},
-		"min_age bajo el candado":     {MinAge: 5 * time.Minute},
-		"min_age con fracción":        {MinAge: 10*time.Minute + 500*time.Millisecond},
+		"min_age negativa":            {MinAge: -time.Minute},
 		"intervalo negativo":          {SweepInterval: -time.Second},
 		"reintentos negativos":        {MaxRetries: -1},
 		"espera ilegible":             {RetryBackoff: "2m,diez"},
@@ -75,7 +73,8 @@ func TestAIRescueConfig_RejectsInvalid(t *testing.T) {
 			t.Fatalf("%s: se esperaba ErrInvalidAIRescue, llegó %v", name, err)
 		}
 	}
-	if _, err := (AIRescueConfig{MinAge: 10*time.Minute + time.Second}).Settings(); err != nil {
-		t.Fatalf("10m1s supera el candado: %v", err)
+	// Against the lock it is checked with the policy (bootstrap.ValidateWorkerPolicy).
+	if _, err := (AIRescueConfig{MinAge: 5 * time.Minute}).Settings(); err != nil {
+		t.Fatalf("5m es una edad válida para el bloque: %v", err)
 	}
 }

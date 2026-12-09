@@ -40,13 +40,21 @@ type GradeInput struct {
 	Language string
 }
 
-// llmPairStrategy adapta el LLMProvider del worker a la interfaz textmatch.Strategy
-// (D-045.5): así el juicio semántico es "una estrategia más" (inyectada, DIP) sin que
-// textmatch dependa de infra/red. NO se mete en la cascada del SetMatcher —eso
-// dispararía el LLM por cada candidato de cada ítem—; el worker la invoca a mano en la
-// fase de escalado, una vez por ítem faltante.
+// PairJudge pide al modelo la equivalencia binaria de UN par. El flujo de revisión
+// pasa uno respaldado por el motor: su paso judge_pair lleva los intentos, la
+// temperatura del reintento y la revalidación del veredicto. Un error detiene la
+// corrección y Grade lo devuelve envuelto, sin reinterpretarlo.
+type PairJudge interface {
+	JudgePair(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
+}
+
+// llmPairStrategy adapta el juez de pares a la interfaz textmatch.Strategy (D-045.5):
+// así el juicio semántico es "una estrategia más" (inyectada, DIP) sin que textmatch
+// dependa de infra/red. NO se mete en la cascada del SetMatcher —eso dispararía el LLM
+// por cada candidato de cada ítem—; el worker la invoca a mano en la fase de escalado,
+// una vez por ítem faltante.
 type llmPairStrategy struct {
-	provider     llm.LLMProvider
+	judge        PairJudge
 	questionText string
 	language     string
 }
@@ -54,20 +62,15 @@ type llmPairStrategy struct {
 // Name identifica la estrategia (procedencia en Result.Strategy).
 func (llmPairStrategy) Name() string { return "llm-pair" }
 
-// Compare pide al modelo la equivalencia binaria del par y la mapea a un
-// textmatch.Result: VerdictCorrect ⇒ Match/1.0, VerdictIncorrect ⇒ NoMatch/0.0. La
-// salida se revalida contra su esquema (HU-INF.5): una inválida se reintenta una vez
-// con otra temperatura y, si sigue inválida, es un error, nunca un «no». El error del
-// provider (transitorio) se propaga igual para que el caller reintente el intento.
+// Compare pide al juez la equivalencia binaria del par y la mapea a un
+// textmatch.Result: VerdictCorrect ⇒ Match/1.0, cualquier otro ⇒ NoMatch/0.0. El
+// veredicto ya viene revalidado por el paso; su error se propaga tal cual.
 func (s llmPairStrategy) Compare(ctx context.Context, expected, candidate string) (textmatch.Result, error) {
-	res, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temperature *float64) (llm.ReviewResult, error) {
-		return s.provider.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{
-			QuestionText: s.questionText,
-			Expected:     expected,
-			Candidate:    candidate,
-			Language:     s.language,
-			Temperature:  temperature,
-		})
+	res, err := s.judge.JudgePair(ctx, llm.PairEquivalenceRequest{
+		QuestionText: s.questionText,
+		Expected:     expected,
+		Candidate:    candidate,
+		Language:     s.language,
 	})
 	if err != nil {
 		return textmatch.Result{}, err
@@ -89,8 +92,9 @@ func (s llmPairStrategy) Compare(ctx context.Context, expected, candidate string
 //  3. Recomposición: todos los ítems presentes ⇒ correct/1.0; falta alguno ⇒
 //     incorrect/0.0 con feedback de qué faltó.
 //
-// Un error del provider en un par se propaga (transitorio, el caller reintenta).
-func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.ReviewResult, error) {
+// Un error del juez en un par detiene la corrección y se propaga envuelto: los pares
+// siguientes no se piden.
+func Grade(ctx context.Context, judge PairJudge, in GradeInput) (llm.ReviewResult, error) {
 	lang := in.Language
 	if lang == "" {
 		lang = "es"
@@ -121,7 +125,7 @@ func Grade(ctx context.Context, provider llm.LLMProvider, in GradeInput) (llm.Re
 	}
 	cands := textmatch.GenerateCandidates(leftoverToks, maxItemLen)
 	usedCand := make([]bool, len(leftoverToks))
-	pair := llmPairStrategy{provider: provider, questionText: in.QuestionText, language: lang}
+	pair := llmPairStrategy{judge: judge, questionText: in.QuestionText, language: lang}
 
 	var missing []string // verbatim de los ítems ausentes (para el feedback)
 	for i := range in.Items {

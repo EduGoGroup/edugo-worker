@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/config"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
@@ -57,6 +58,10 @@ func ValidateWorkerPolicy(pol policy.Policy, cfg *config.Config) error {
 		}
 	}
 
+	if err := validateRescueAgainstLock(pol, baseCfg); err != nil {
+		return err
+	}
+
 	for _, f := range workerFlows {
 		genEx, _ := pol.Assigned(f, policy.ClassGenerate)
 		ceiling := hostsCfg[genEx.Host].WithDefaults().Timeout
@@ -69,6 +74,25 @@ func ValidateWorkerPolicy(pol policy.Policy, cfg *config.Config) error {
 				)
 			}
 		}
+	}
+	return nil
+}
+
+// validateRescueAgainstLock checks that the rescue's minimum age exceeds the review lock
+// (flows.review.lock): otherwise the sweep would republish an attempt still under review
+// (learning answers 400). An invalid ai_rescue block is config.Load's error, not this one.
+func validateRescueAgainstLock(pol policy.Policy, cfg *config.Config) error {
+	lock, ok := pol.Lock("review")
+	if !ok {
+		return nil
+	}
+	rescue, err := cfg.AIRescue.Settings()
+	if err != nil {
+		return nil
+	}
+	if rescue.MinAge.Truncate(time.Second) <= lock {
+		return fmt.Errorf("%w: ai_rescue.min_age=%s (AI_RESCUE_MIN_AGE) debe superar los %s del candado (flows.review.lock)",
+			config.ErrInvalidAIRescue, rescue.MinAge, lock)
 	}
 	return nil
 }
