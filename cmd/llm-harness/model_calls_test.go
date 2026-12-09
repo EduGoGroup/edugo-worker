@@ -202,7 +202,7 @@ func TestBankRun_JSONCarriesCallTimings(t *testing.T) {
 	}
 	var runs []bankCaseRun
 	for _, c := range cases {
-		runs = append(runs, runBankCase(testBankEngine(t), p, ollama.NewTranslator(nil, nil), c, quietLog(), rec))
+		runs = append(runs, runBankCase(testBankEngine(t), p, c, quietLog(), rec))
 	}
 	summary, md := summarizeBankCalls(runs)
 	info := runInfo{Mode: "bank", Provider: "local", Model: "m"}

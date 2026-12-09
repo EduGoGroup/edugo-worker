@@ -148,7 +148,7 @@ func runShortAnswerPrep(eng *flow.Engine, base llm.LLMProvider) []reviewPrepRun 
 	runs := make([]reviewPrepRun, 0, len(saPrepCases))
 	for _, tc := range saPrepCases {
 		prov := &countingProvider{LLMProvider: base}
-		steps := review.NewLaneSteps(eng, review.Executor{Mode: "local", Provider: prov, Cause: bankCause(base)}, tc.name, harnessLog())
+		steps := review.NewLaneSteps(eng, laneExecutor(base, prov), tc.name, harnessLog())
 		start := time.Now()
 		res, err := shortanswer.Grade(context.Background(), steps, tc.in)
 		elapsed := time.Since(start)

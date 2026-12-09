@@ -13,7 +13,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
-	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
@@ -88,7 +87,7 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 			LLMPrep:  json.RawMessage(`{"version":1,"question_type":"open_ended","question_intent":"i","main_ideas":["m"],"criteria":["c1","c2","c3"]}`),
 		}
 
-		r := runBankCase(testBankEngine(t), fake, ollama.NewTranslator(nil, nil), c, log, nil)
+		r := runBankCase(testBankEngine(t), fake, c, log, nil)
 		if r.Error != "" {
 			t.Fatalf("runBankCase devolvió error inesperado: %s", r.Error)
 		}
@@ -122,7 +121,7 @@ func TestAuditProvider_RecordsCriterionVerdicts(t *testing.T) {
 			LLMPrep:  json.RawMessage(`{"version":1,"question_type":"open_ended","question_intent":"i","main_ideas":["m"],"criteria":["c1","c2"]}`),
 		}
 
-		r := runBankCase(testBankEngine(t), fake, ollama.NewTranslator(nil, nil), c, log, nil)
+		r := runBankCase(testBankEngine(t), fake, c, log, nil)
 		if r.Error == "" {
 			t.Fatalf("se esperaba error en el caso cuando falla un criterio")
 		}

@@ -116,7 +116,7 @@ func runOpenEndedCriteria(eng *flow.Engine, base llm.LLMProvider) []reviewPrepRu
 	runs := make([]reviewPrepRun, 0, len(oeCriteriaCases))
 	for _, tc := range oeCriteriaCases {
 		prov := &countingProvider{LLMProvider: base}
-		steps := review.NewLaneSteps(eng, review.Executor{Mode: "local", Provider: prov, Cause: bankCause(base)}, tc.name, harnessLog())
+		steps := review.NewLaneSteps(eng, laneExecutor(base, prov), tc.name, harnessLog())
 		start := time.Now()
 		res, err := openended.Grade(context.Background(), steps, tc.in)
 		elapsed := time.Since(start)

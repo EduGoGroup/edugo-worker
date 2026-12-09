@@ -132,7 +132,6 @@ func runBank(p llm.LLMProvider, pol policy.Policy, info runInfo, bankPath, detPa
 	if err != nil {
 		fatalf("motor de flujos: %v", err)
 	}
-	cause := bankCause(p)
 	bankRaw, err := os.ReadFile(bankPath)
 	if err != nil {
 		fatalf("leyendo el banco %q: %v", bankPath, err)
@@ -180,7 +179,7 @@ func runBank(p llm.LLMProvider, pol policy.Policy, info runInfo, bankPath, detPa
 	log := harnessLog()
 	runs := make([]bankCaseRun, 0, len(toModel))
 	for i, c := range toModel {
-		r := runBankCase(eng, p, cause, c, log, calls)
+		r := runBankCase(eng, p, c, log, calls)
 		runs = append(runs, r)
 		fmt.Printf("[%3d/%3d] %-26s %-15s etiqueta=%-9s veredicto=%-9s %-14s %6dms\n",
 			i+1, len(toModel), c.ID, c.Category, c.Label, orDash(r.Verdict), r.Outcome, r.ElapsedMS)
@@ -221,18 +220,20 @@ func harnessLog() logger.Logger {
 	return logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 }
 
-// bankCause is the error translator of the bank's provider: Ollama's or the paid API's.
-func bankCause(p llm.LLMProvider) flow.Translator {
-	if _, ok := p.(*ollama.Provider); ok {
-		return ollama.NewTranslator(nil, nil)
+// laneExecutor is the review executor over prov (base, possibly wrapped to count calls):
+// the mode and the error translator follow base, Ollama's or the paid API's, as in the
+// worker. The harness has no host probe: a timeout stays time.
+func laneExecutor(base, prov llm.LLMProvider) review.Executor {
+	if _, ok := base.(*ollama.Provider); ok {
+		return review.Executor{Mode: "local", Provider: prov, Cause: ollama.NewTranslator(nil, nil)}
 	}
-	return api.NewTranslator()
+	return review.Executor{Mode: "api", Provider: prov, Cause: api.NewTranslator()}
 }
 
 // runBankCase pasa UN caso por el carril real, una sola vez: como el hijo del flujo de
 // revisión, con los intentos y los plazos de cada paso de la política (sin tope propio
 // del caso: lo pone cada fila).
-func runBankCase(eng *flow.Engine, base llm.LLMProvider, cause flow.Translator, c bankCase, log logger.Logger, calls *callRecorder) bankCaseRun {
+func runBankCase(eng *flow.Engine, base llm.LLMProvider, c bankCase, log logger.Logger, calls *callRecorder) bankCaseRun {
 	questionType := llm.QuestionTypeShortAnswer
 	if c.Kind == "long" {
 		questionType = llm.QuestionTypeOpenEnded
@@ -251,7 +252,7 @@ func runBankCase(eng *flow.Engine, base llm.LLMProvider, cause flow.Translator, 
 	audit := &auditProvider{LLMProvider: base}
 	start := time.Now()
 	res, err := review.ReviewAnswerLane(context.Background(), eng,
-		review.Executor{Mode: "local", Provider: audit, Cause: cause}, ans, log)
+		laneExecutor(base, audit), ans, log)
 	elapsed := time.Since(start)
 
 	r := bankCaseRun{
