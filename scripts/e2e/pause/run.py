@@ -371,7 +371,7 @@ def run_pz1_pz2(run_dir, timeout_min=None):
 
         start_worker_with_env(
             case1.tail,
-            extra_env={"LLM_LOCAL_BASE_URL": proxy.url, "LLM_EMBED_BASE_URL": proxy.url},
+            extra_env={"LLM_LOCAL_BASE_URL": proxy.url},
         )
         paused = case1.tail.wait_for((PAUSED_MSG,), 60)
         case1.check(f"el log dice «{PAUSED_MSG}» con el proxy cerrado", True, bool(paused),

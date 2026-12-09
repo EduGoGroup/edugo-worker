@@ -44,7 +44,7 @@ func main() {
 		WithRabbitMQ().
 		WithAuthClient().
 		WithM2MClients().
-		WithLocalReadiness().
+		WithExecutors().
 		WithLLMProvider().
 		WithInfrastructure().
 		WithProcessors().
@@ -208,9 +208,7 @@ func main() {
 	}
 	sweeperCtx, cancelSweeper := context.WithCancel(ctx)
 	sweeperDone, sweeperStarted := rescue.NewSweeper(resources.LearningRescueClient, rescueSettings, resources.Logger).
-		WithSkip(func() bool {
-			return resources.LocalReadiness != nil && !resources.LocalReadiness.IsOpen()
-		}).
+		WithSkip(resources.AnyAssignedHostPaused).
 		Start(sweeperCtx)
 
 	// 8. Configurar graceful shutdown

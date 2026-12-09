@@ -215,3 +215,51 @@ func TestEmbed_TransportErrorKicks(t *testing.T) {
 		t.Fatalf("un error HTTP 500 en embed no debe disparar Kick, hubo %d", got)
 	}
 }
+
+func TestEmbed_MarksLoadedOnlyOnValidResponse(t *testing.T) {
+	var mode int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch mode {
+		case 1:
+			w.WriteHeader(http.StatusInternalServerError)
+		case 2:
+			_, _ = w.Write([]byte(`{invalid-json`))
+		default:
+			_ = json.NewEncoder(w).Encode(embedResponse{Embeddings: [][]float32{{0.1}}})
+		}
+	}))
+	defer srv.Close()
+
+	loaded := NewLoadedModel()
+	e := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "emb-m", Loaded: loaded})
+
+	// Empty batch and errors do not mark.
+	if _, err := e.Embed(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	mode = 1
+	if _, err := e.Embed(context.Background(), []string{"a"}); err == nil {
+		t.Fatal("expected 500 error")
+	}
+	mode = 2
+	if _, err := e.Embed(context.Background(), []string{"a"}); err == nil {
+		t.Fatal("expected decode error")
+	}
+	loaded.mu.Lock()
+	gotBefore := loaded.model
+	loaded.mu.Unlock()
+	if gotBefore != "" {
+		t.Fatalf("expected empty loaded model after errors, got %q", gotBefore)
+	}
+
+	mode = 0
+	if _, err := e.Embed(context.Background(), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded.mu.Lock()
+	gotAfter := loaded.model
+	loaded.mu.Unlock()
+	if gotAfter != "emb-m" {
+		t.Fatalf("expected loaded model emb-m, got %q", gotAfter)
+	}
+}

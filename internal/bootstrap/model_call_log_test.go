@@ -61,7 +61,7 @@ func TestObserveModelCall_LogsOneLine(t *testing.T) {
 	}
 
 	log := &lineLogger{}
-	observeModelCall(log)(base)
+	observeModelCall(log, "gen_main", "local")(base)
 	if len(log.lines) != 1 {
 		t.Fatalf("expected one line, got %d", len(log.lines))
 	}
@@ -71,6 +71,7 @@ func TestObserveModelCall_LogsOneLine(t *testing.T) {
 	}
 	got := fieldMap(t, line.fields)
 	want := map[string]any{
+		"executor": "gen_main", "host": "local",
 		"kind": "review_answer", "model": "gemma4:e4b", "status": 200,
 		"prompt_eval_count": 812, "prompt_eval_cached_count": 640, "eval_count": 42,
 		"load_duration_ms": int64(120), "prompt_eval_duration_ms": int64(300), "eval_duration_ms": int64(900),
@@ -110,7 +111,7 @@ func TestObserveModelCall_LogsOneLine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sub := &lineLogger{}
-			observeModelCall(sub)(tc.call)
+			observeModelCall(sub, "gen_main", "local")(tc.call)
 			if len(sub.lines) != 1 || sub.lines[0].level != tc.level {
 				t.Fatalf("expected one %s line, got %+v", tc.level, sub.lines)
 			}

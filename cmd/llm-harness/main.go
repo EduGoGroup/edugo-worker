@@ -33,14 +33,14 @@
 // (sin modelo, sin banco, sin poder guardar). Cada corrida se guarda como fichero
 // nuevo en cmd/llm-harness/testdata/runs/ (runlog.go), sin pisar las anteriores.
 //
-// El modelo local sale de -model o, si no se dice, de LLM_LOCAL_MODEL (el de
-// producción). Sin modelo dicho no arranca: no hay modelo por defecto.
+// El modelo local sale del executor elegido en la política (o de -model para
+// probar un modelo puntual conservando output_cap_tokens del executor).
 //
 // Uso:
 //
 //	go run ./cmd/llm-harness -mode generate -provider ollama -model qwen3:1.7b -questions 3
 //	go run ./cmd/llm-harness -mode review   -provider ollama -model qwen3:1.7b
-//	LLM_LOCAL_MODEL=gemma4:e2b-it-qat go run ./cmd/llm-harness -mode bank \
+//	go run ./cmd/llm-harness -mode bank -executor gen_main \
 //	    -bank ../edugo-api-learning/internal/core/domain/testdata/answer_bank.json \
 //	    -deterministic /ruta/al/informe.json
 //	go run ./cmd/llm-harness -mode generate -provider api -api-provider anthropic \
@@ -92,7 +92,10 @@ func main() {
 	timeout := flag.Duration("timeout", 120*time.Second, "timeout de la generación")
 
 	ollamaURL := flag.String("ollama-url", "http://localhost:11434", "base URL de Ollama")
-	ollamaModel := flag.String("model", os.Getenv("LLM_LOCAL_MODEL"), "modelo de Ollama (default env LLM_LOCAL_MODEL; sin modelo dicho, el arnés no arranca)")
+	ollamaModel := flag.String("model", "", "modelo de Ollama (vacío = usa el modelo del executor resuelto; si se pasa, sobreescribe el modelo conservando output_cap_tokens)")
+	executorFlag := flag.String("executor", "", "executor de generación de la política (vacío = el asignado al flujo del modo)")
+	var hostFlags hostURLFlag
+	flag.Var(&hostFlags, "host", "URL de un host de la política en formato nombre=URL (repetible)")
 	keepAlive := flag.Duration("keep-alive", config.DefaultLocalKeepAlive, "keep_alive de cada petición a Ollama, como el del worker (AR-MINT.3; negativo = para siempre)")
 	warmup := flag.Bool("warmup", false, "carga el modelo generador antes del primer caso; la carga va a la cabecera (AR-MINT.3)")
 
@@ -119,16 +122,15 @@ func main() {
 	policyEnv := flag.String("policy-env", "local", "ambiente de la política de inferencia (config/policy-<env>.json sobre el embebido)")
 
 	flag.Parse()
+	if err := checkRetiredEnv(); err != nil {
+		fatalf("%v", err)
+	}
 	// 0 es el valor por defecto, como en el worker: el arnés nunca manda 0 (AR-MINT.3).
 	if *keepAlive == 0 {
 		*keepAlive = config.DefaultLocalKeepAlive
 	}
 
 	pol, polSrc, err := loadHarnessPolicy(*policyEnv, *timeout, nil)
-	if err != nil {
-		fatalf("política de inferencia inválida: %v", err)
-	}
-	outputCaps, err := harnessOutputCaps(pol)
 	if err != nil {
 		fatalf("política de inferencia inválida: %v", err)
 	}
@@ -140,11 +142,20 @@ func main() {
 		return
 	}
 
+	isLocal := *provider == "local" || *provider == "ollama"
+	var resolved resolvedExecutors
+	if isLocal {
+		resolved, err = resolveHarnessExecutors(pol, *mode, *executorFlag, *ollamaModel, *embedModel, *ollamaURL, hostFlags)
+		if err != nil {
+			fatalf("resolviendo ejecutores: %v", err)
+		}
+	}
+
 	// Los modos del riel de material comprueban sus datos ANTES de mirar si hay
 	// modelo: un PDF que falta o una sección que no aparece paran el arnés aquí.
 	var mat materialSetup
 	if *mode == "material" || *mode == "material-pairs" {
-		mat = prepareMaterialMode(*mode, *provider, *materialCasesPath, *materialInputsCSV, *materialPairsPath, *embedModel, *timeout)
+		mat = prepareMaterialMode(*mode, *provider, *materialCasesPath, *materialInputsCSV, *materialPairsPath, resolved, *timeout)
 	}
 
 	content := sampleMaterial
@@ -159,19 +170,20 @@ func main() {
 	// La telemetría por llamada (AR-MINT.2, decisión 8): solo en bank y material.
 	var calls *callRecorder
 	if *mode == "bank" || *mode == "material" {
-		psURL := ""
-		if *provider == "local" || *provider == "ollama" {
-			psURL = *ollamaURL
+		var psURLs []string
+		if isLocal {
+			psURLs = resolved.psURLs()
 		}
-		calls = newCallRecorder(psURL)
+		calls = newCallRecorder(psURLs...)
 	}
 
 	p, err := buildProvider(*provider, providerFlags{
 		onCall:      calls.observer(),
 		keepAlive:   *keepAlive,
-		outputCaps:  outputCaps,
-		ollamaURL:   *ollamaURL,
-		ollamaModel: *ollamaModel,
+		outputCaps:  resolved.OutputCaps,
+		loaded:      resolved.GenLoaded,
+		ollamaURL:   resolved.GenURL,
+		ollamaModel: resolved.Model,
 		timeout:     *timeout,
 		apiProvider: *apiProvider,
 		apiKey:      *apiKey,
@@ -182,31 +194,35 @@ func main() {
 		fatalf("construyendo provider: %v", err)
 	}
 
-	// Sin modelo dicho no hay medida (AR-INF.1, decisión 8): no se cae a un modelo
-	// por defecto. Con el provider local, antes de medir se comprueba que Ollama
-	// responde y que el modelo está instalado.
+	// Con el provider local, antes de medir se comprueba que Ollama responde y que
+	// el modelo del executor resuelto (o -model) está instalado.
 	modelName := *apiModel
 	var mi modelInfo
 	if *mode == "bank" && *provider == "api" && !flagSet("api-model") {
 		// El banco no sale a una API externa con un modelo que nadie eligió.
 		fatalf("el modo bank con -provider api pide -api-model dicho")
 	}
-	if *provider == "local" || *provider == "ollama" {
-		modelName = *ollamaModel
+	if isLocal {
+		modelName = resolved.Model
 		if strings.TrimSpace(modelName) == "" {
-			fatalf("sin modelo: pasa -model o define LLM_LOCAL_MODEL")
+			fatalf("sin modelo: pasa -model o asigna un modelo al executor en la política")
 		}
-		mi, err = preflightOllama(*ollamaURL, modelName, 15*time.Second)
+		mi, err = preflightOllama(resolved.GenURL, modelName, 15*time.Second)
 		if err != nil {
 			fatalf("comprobación previa: %v", err)
 		}
 	}
 	info := newRunInfo(*mode, *provider, modelName, mi)
 	info.Policy = &polSrc
+	if isLocal {
+		info.Executor = resolved.Executor
+		info.Host = resolved.Host
+		info.ModelOverride = resolved.ModelOverride
+	}
 	warmupHeader(&info, p, calls, *keepAlive, *warmup, *timeout)
 	var deps railDeps
 	if *mode == "material" || *mode == "material-pairs" {
-		deps = mat.connect(p, &info, *ollamaURL, calls, *keepAlive)
+		deps = mat.connect(p, &info, calls, *keepAlive)
 	}
 
 	switch *mode {
@@ -240,6 +256,8 @@ type materialSetup struct {
 	log          logger.Logger
 	embedModel   string
 	embedTimeout time.Duration
+	embedURL     string
+	embedLoaded  *ollama.LoadedModel
 	params       materialParams
 	cases        []preparedCase
 	casesSum     string
@@ -249,21 +267,19 @@ type materialSetup struct {
 
 // prepareMaterialMode lee la configuración de producción sin entorno y comprueba
 // los datos del modo. Cualquier fallo aquí es del arnés: termina con código != 0.
-func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath, embedModel string, timeout time.Duration) materialSetup {
+func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath string, resolved resolvedExecutors, timeout time.Duration) materialSetup {
 	// La fase 1 y el juez de duplicadas van solo con el proveedor local (ADR 0036).
 	if provider != "local" && provider != "ollama" {
 		fatalf("el modo %s solo corre con el proveedor local (ADR 0036)", mode)
 	}
 	empty := &config.Config{}
-	llmCfg := empty.GetLLMConfigWithDefaults()
 	m := materialSetup{
 		cfg:          empty.GetMaterialPipelineConfigWithDefaults(),
 		log:          logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
-		embedModel:   llmCfg.Embed.Model,
-		embedTimeout: llmCfg.Embed.Timeout,
-	}
-	if strings.TrimSpace(embedModel) != "" {
-		m.embedModel = embedModel
+		embedModel:   resolved.EmbedModel,
+		embedTimeout: resolved.EmbedTimeout,
+		embedURL:     resolved.EmbedURL,
+		embedLoaded:  resolved.EmbedLoaded,
 	}
 	m.params = newMaterialParams(m.cfg, timeout, m.embedTimeout)
 
@@ -293,12 +309,12 @@ func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath, embedM
 
 // connect comprueba el modelo de embeddings (el generador ya se comprobó), lo deja
 // en la cabecera de la corrida y arma las dependencias del riel.
-func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL string, calls *callRecorder, keepAlive time.Duration) railDeps {
+func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, calls *callRecorder, keepAlive time.Duration) railDeps {
 	model, ok := p.(railModel)
 	if !ok {
 		fatalf("el proveedor %s no implementa las llamadas del riel de material", p.Name())
 	}
-	emi, err := preflightOllama(ollamaURL, m.embedModel, 15*time.Second)
+	emi, err := preflightOllama(m.embedURL, m.embedModel, 15*time.Second)
 	if err != nil {
 		fatalf("comprobación previa del modelo de embeddings: %v", err)
 	}
@@ -307,8 +323,12 @@ func (m materialSetup) connect(p llm.LLMProvider, info *runInfo, ollamaURL strin
 	return railDeps{
 		model: model,
 		embedder: ollama.NewEmbedder(ollama.EmbedConfig{
-			BaseURL: ollamaURL, Model: m.embedModel, Timeout: m.embedTimeout, OnCall: calls.observer(),
+			BaseURL:   m.embedURL,
+			Model:     m.embedModel,
+			Timeout:   m.embedTimeout,
+			OnCall:    calls.observer(),
 			KeepAlive: keepAlive,
+			Loaded:    m.embedLoaded,
 		}),
 		cfg:   m.cfg,
 		log:   m.log,
@@ -388,6 +408,7 @@ type providerFlags struct {
 	// keepAlive es el keep_alive de cada petición a Ollama (AR-MINT.3).
 	keepAlive   time.Duration
 	outputCaps  map[llm.CallKind]int
+	loaded      *ollama.LoadedModel
 	ollamaURL   string
 	ollamaModel string
 	timeout     time.Duration
@@ -410,6 +431,7 @@ func buildProvider(kind string, f providerFlags) (llm.LLMProvider, error) {
 			OnCall:     f.onCall,
 			KeepAlive:  f.keepAlive,
 			OutputCaps: f.outputCaps,
+			Loaded:     f.loaded,
 		}), nil
 	case "api":
 		return llmapi.New(llmapi.Config{

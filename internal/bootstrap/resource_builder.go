@@ -42,14 +42,25 @@ type Resources struct {
 	LearningPrepClient     *m2m.LearningPrepClient
 	LearningPipelineClient *m2m.LearningPipelineClient
 	LearningRescueClient   *m2m.LearningRescueClient
-	LLMProvider            llm.LLMProvider
-	Embedder               llm.Embedder
-	LocalReadiness         *readiness.Gate
+	Hosts                  map[string]*HostRuntime
 	LifecycleManager       *lifecycle.Manager
 	ProcessorRegistry      *processor.Registry
 	MetricsServer          *httpInfra.MetricsServer
 	HealthChecker          *health.Checker
 	SharedMetrics          *sharedMetrics.Metrics
+}
+
+// AnyAssignedHostPaused reports whether any active inference host currently has a closed readiness gate.
+func (r *Resources) AnyAssignedHostPaused() bool {
+	if r == nil {
+		return false
+	}
+	for _, h := range r.Hosts {
+		if h != nil && h.Gate != nil && !h.Gate.IsOpen() {
+			return true
+		}
+	}
+	return false
 }
 
 // ResourceBuilder construye Resources de forma incremental usando el patrón Builder
@@ -75,13 +86,13 @@ type ResourceBuilder struct {
 	learningPipelineClient *m2m.LearningPipelineClient
 	learningRescueClient   *m2m.LearningRescueClient
 	policy                 *policy.Policy
-	llmProvider            llm.LLMProvider
-	llmProviders           map[string]llm.LLMProvider
-	embedder               llm.Embedder
-	inferenceTurns         map[string]*inferencecap.Limiter
-	localReadiness         *readiness.Gate
-	localReopen            *localReopenState
-	localGateCtx           context.Context
+	hostRuntimes           map[string]*HostRuntime
+	genExecutors           map[string]*ollama.Provider
+	embedExecutors         map[string]*ollama.EmbedProvider
+	lanes                  map[string]LaneExecutors
+	apiProvider            llm.LLMProvider
+	apiTurns               *inferencecap.Limiter
+	newGateTicker          func(time.Duration) readiness.Ticker
 	processorRegistry      *processor.Registry
 	metricsServer          *httpInfra.MetricsServer
 	healthChecker          *health.Checker
@@ -361,8 +372,8 @@ const (
 // rescueClientTimeout es el tope de cada llamada del rescate (aviso o barrido).
 const rescueClientTimeout = 30 * time.Second
 
-// WithLLMProvider construye el provider LLM según la configuración y la política
-// de inferencia; la config se inyecta al constructor (el provider NUNCA lee env).
+// WithLLMProvider construye el provider LLM por API y su limitador de concurrencia;
+// la config se inyecta al constructor (el provider NUNCA lee env).
 func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	if b.err != nil {
 		return b
@@ -373,78 +384,20 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	}
 
 	llmCfg := b.config.GetLLMConfigWithDefaults()
-
-	// Tope de inferencias simultáneas (HU-IA.10): un limitador para Ollama (generación
-	// y embeddings) y otro para el proveedor de pago. Cada cliente pide su turno justo
-	// antes de abrir la petición; la revisión lo toma por mensaje.
-	localCap, apiCap := llmCfg.InferenceCaps()
-	localTurns := inferencecap.New("local", localCap, b.observeInferenceWait)
-	var localReadinessKicker ollama.ReadinessKicker
-	if b.localReadiness != nil {
-		localTurns.WithGate(b.localReadiness)
-		localReadinessKicker = b.localReadiness
-	}
-	apiTurns := inferencecap.New("api", apiCap, b.observeInferenceWait)
-	b.inferenceTurns = map[string]*inferencecap.Limiter{"local": localTurns, "api": apiTurns}
-
-	// Provider local (Ollama). Es también el default histórico expuesto en
-	// Resources.LLMProvider.
-	localProvider := ollama.New(ollama.Config{
-		BaseURL:     llmCfg.Local.BaseURL,
-		Model:       llmCfg.Local.Model,
-		Timeout:     llmCfg.Local.Timeout,
-		Temperature: llmCfg.Local.Temperature,
-		Limiter:     localTurns,
-		Readiness:   localReadinessKicker,
-		OnCall:      observeModelCall(b.logger),
-		KeepAlive:   llmCfg.Local.EffectiveKeepAlive(),
-		OutputCaps:  b.materialOutputCaps(),
-	})
-	b.llmProvider = localProvider
-
-	// Mapa de providers por mode del carril de revisión (plan 040 F2): el processor
-	// selecciona "local" u "api" según la política de la escuela. El provider por API
-	// se construye best-effort: si la config no permite construirlo (proveedor no
-	// soportado), se omite la clave "api" y el processor errará claro solo si una
-	// escuela pide mode=api sin provider disponible —sin romper el carril local—.
-	b.llmProviders = map[string]llm.LLMProvider{"local": localProvider}
-	if apiProvider, err := buildAPIProvider(llmCfg.API, apiTurns); err != nil {
+	b.apiTurns = inferencecap.New("api", llmCfg.API.EffectiveMaxInFlight(), b.observeInferenceWait)
+	if apiProvider, err := buildAPIProvider(llmCfg.API, b.apiTurns); err != nil {
 		b.logger.Warn("provider LLM por API no disponible (mode=api fallará hasta corregir config)",
 			"error", err.Error(), "api_provider", llmCfg.API.Provider)
+		b.apiProvider = nil
 	} else {
-		b.llmProviders["api"] = apiProvider
+		b.apiProvider = apiProvider
 	}
 
-	// Cliente de embeddings local (plan 044 D-044.1). Pieza separada del provider LLM:
-	// el reduce (F1c) lo consumirá para medir significado antes de gastar LLM. Aquí solo
-	// se construye y se expone en Resources; el cableado a un processor es de F1c.
-	b.embedder = ollama.NewEmbedder(ollama.EmbedConfig{
-		BaseURL:   llmCfg.Embed.BaseURL,
-		Model:     llmCfg.Embed.Model,
-		Timeout:   llmCfg.Embed.Timeout,
-		Limiter:   localTurns,
-		Readiness: localReadinessKicker,
-		OnCall:    observeModelCall(b.logger),
-		KeepAlive: llmCfg.Local.EffectiveKeepAlive(),
-	})
-
-	b.logger.Info("✅ tope de inferencias simultáneas",
-		"local_max_in_flight", localTurns.Capacity(), "api_max_in_flight", apiTurns.Capacity())
-
-	b.logger.Info("✅ LLM providers initialized (selección por mode de escuela: local|api)",
-		"local_provider", localProvider.Name(),
-		"local_base_url", llmCfg.Local.BaseURL,
+	b.logger.Info("✅ Provider LLM por API configurado",
 		"api_provider", llmCfg.API.Provider,
-		"api_available", b.llmProviders["api"] != nil,
-		"embed_model", llmCfg.Embed.Model,
-		"embed_base_url", llmCfg.Embed.BaseURL,
-		"local_keep_alive", keepAliveLabel(llmCfg.Local.EffectiveKeepAlive()),
-		"local_warmup", llmCfg.Local.Warmup,
+		"api_available", b.apiProvider != nil,
+		"api_max_in_flight", b.apiTurns.Capacity(),
 	)
-	if llmCfg.Local.Warmup {
-		b.startLocalWarmup(localProvider)
-		b.registerLocalReopenWarmup(localProvider)
-	}
 	return b
 }
 
@@ -561,8 +514,8 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		b.err = fmt.Errorf("learning rescue client required before processors (call WithM2MClients first)")
 		return b
 	}
-	if len(b.llmProviders) == 0 {
-		b.err = fmt.Errorf("LLM providers required before processors (call WithLLMProvider first)")
+	if len(b.lanes) == 0 {
+		b.err = fmt.Errorf("executors required before processors (call WithExecutors first)")
 		return b
 	}
 	// Carril de materiales (plan 043 F3c): deps propias del riel.
@@ -574,22 +527,42 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		b.err = fmt.Errorf("PDF extractor required before processors (call WithInfrastructure first)")
 		return b
 	}
-	// Candado ADR 0036 §4: el carril de materiales usa SOLO el provider LOCAL, cableado
-	// por código; jamás elige provider por settings.
-	localProvider := b.llmProviders["local"]
-	if localProvider == nil {
-		b.err = fmt.Errorf("local LLM provider required before processors (call WithLLMProvider first)")
+
+	reviewLane, err := b.Lane("review")
+	if err != nil || reviewLane.Generate == nil || reviewLane.Host == nil {
+		b.err = fmt.Errorf("review lane executors required before processors (call WithExecutors first)")
 		return b
+	}
+	prepLane, err := b.Lane("prep")
+	if err != nil || prepLane.Generate == nil {
+		b.err = fmt.Errorf("prep lane executors required before processors (call WithExecutors first)")
+		return b
+	}
+	materialLane, err := b.Lane("material")
+	if err != nil || materialLane.Generate == nil || materialLane.Embed == nil {
+		b.err = fmt.Errorf("material lane executors required before processors (call WithExecutors first)")
+		return b
+	}
+
+	reviewProviders := map[string]llm.LLMProvider{"local": reviewLane.Generate}
+	reviewTurns := map[string]*inferencecap.Limiter{"local": reviewLane.Host.Turns}
+	prepProviders := map[string]llm.LLMProvider{"local": prepLane.Generate}
+	if b.apiProvider != nil {
+		reviewProviders["api"] = b.apiProvider
+		prepProviders["api"] = b.apiProvider
+	}
+	if b.apiTurns != nil {
+		reviewTurns["api"] = b.apiTurns
 	}
 
 	b.processorRegistry = processor.NewRegistry(b.logger)
 	b.processorRegistry.Register(processor.NewAttemptReviewProcessor(
-		b.settingsClient, b.learningClient, b.llmProviders, b.logger).WithInferenceTurns(b.inferenceTurns).
+		b.settingsClient, b.learningClient, reviewProviders, b.logger).WithInferenceTurns(reviewTurns).
 		WithFailureReporter(b.learningRescueClient))
 	// Carril de preparación (plan 042 F2): comparte registry (enruta por event_type),
 	// pero consume su propia cola (canal por riel, main.go arranca su consumer).
 	b.processorRegistry.Register(processor.NewQuestionPrepProcessor(
-		b.settingsClient, b.learningPrepClient, b.llmProviders, b.logger).
+		b.settingsClient, b.learningPrepClient, prepProviders, b.logger).
 		WithFailureReporter(b.learningRescueClient))
 
 	// Carril material→evaluación (plan 043 F3c): compone la fase 0 determinista + el loop
@@ -605,14 +578,14 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 	// Fase 2 del carril (reduce, plan 044 F3c): las cuatro pasadas destilan las candidatas
 	// sobregeneradas de la fase 1 hasta el draft. Se cablean con Resources —embedder,
 	// providers local/api, cliente M2M, config del riel— y se inyectan al processor.
-	reduceDeps, ok := b.buildReduceDeps(localProvider, mpCfg)
+	reduceDeps, ok := b.buildReduceDeps(materialLane, mpCfg)
 	if !ok {
 		return b // b.err ya fijado por buildReduceDeps
 	}
 	b.processorRegistry.Register(processor.NewMaterialPipelineProcessor(
 		b.settingsClient,
 		b.learningPipelineClient,
-		localProvider,
+		materialLane.Generate,
 		b.pdfExtractor,
 		m2m.DownloadFile,
 		chunkCfg,
@@ -672,18 +645,13 @@ func (r *cachingChunkTextResolver) ChunkText(ctx context.Context, chunkID string
 // pasada 1 no evalúa el candado verbatim, así que jamás sale por API); la relevancia recibe
 // local + api (opcional) y decide por candidata (IsLocalOnly manda). Devuelve ok=false y
 // fija b.err si el provider local no expone ScoreRelevance.
-func (b *ResourceBuilder) buildReduceDeps(localProvider llm.LLMProvider, mpCfg config.MaterialPipelineConfig) (processor.ReduceDeps, bool) {
-	// La relevancia necesita ScoreRelevance (fuera de llm.LLMProvider): assert del local.
-	localScorer, ok := localProvider.(relevanceScorer)
-	if !ok {
-		b.err = fmt.Errorf("el provider LLM local no implementa ScoreRelevance (reduce fase 2, D-044.3)")
-		return processor.ReduceDeps{}, false
-	}
+func (b *ResourceBuilder) buildReduceDeps(materialLane LaneExecutors, mpCfg config.MaterialPipelineConfig) (processor.ReduceDeps, bool) {
+	var localScorer relevanceScorer = materialLane.Generate
 	// El provider por API es opcional (RelevanceMode="api"); si falta o no puntúa, la
 	// relevancia cae a local por candidata sin romper el carril.
 	var apiScorer relevanceScorer
-	if api := b.llmProviders["api"]; api != nil {
-		if s, ok := api.(relevanceScorer); ok {
+	if b.apiProvider != nil {
+		if s, ok := b.apiProvider.(relevanceScorer); ok {
 			apiScorer = s
 		} else {
 			b.logger.Warn("provider LLM por API no implementa ScoreRelevance; relevancia mode=api caerá a local")
@@ -702,7 +670,7 @@ func (b *ResourceBuilder) buildReduceDeps(localProvider llm.LLMProvider, mpCfg c
 
 	return processor.ReduceDeps{
 		// Juez del dedupe = local por código (candado D-044.4): la pasada 1 no filtra verbatim.
-		Dedupe:                 reduce.NewDedupePass(b.learningPipelineClient, b.embedder, localProvider, dedupeCfg, b.logger),
+		Dedupe:                 reduce.NewDedupePass(b.learningPipelineClient, materialLane.Embed, materialLane.Generate, dedupeCfg, b.logger),
 		Relevance:              reduce.NewRelevancePass(b.learningPipelineClient, localScorer, apiScorer, chunkResolver, relevanceCfg, b.logger),
 		Quality:                reduce.NewQualityPass(b.learningPipelineClient, b.logger),
 		Selection:              reduce.NewSelectionPass(b.learningPipelineClient, b.learningPipelineClient, b.logger),
@@ -831,9 +799,7 @@ func (b *ResourceBuilder) Build() (*Resources, func() error, error) {
 		LearningPrepClient:     b.learningPrepClient,
 		LearningPipelineClient: b.learningPipelineClient,
 		LearningRescueClient:   b.learningRescueClient,
-		LLMProvider:            b.llmProvider,
-		Embedder:               b.embedder,
-		LocalReadiness:         b.localReadiness,
+		Hosts:                  b.hostRuntimes,
 		LifecycleManager:       b.lifecycleManager,
 		ProcessorRegistry:      b.processorRegistry,
 		MetricsServer:          b.metricsServer,

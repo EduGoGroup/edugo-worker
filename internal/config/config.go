@@ -254,46 +254,14 @@ type ServiceJWTConfig struct {
 	TTL      time.Duration `mapstructure:"ttl"`
 }
 
-// LLMConfig agrupa la configuración de los providers LLM (plan 039 D-039.3). Las
-// credenciales/URL/modelo son de EduGo (NO por escuela); lo por-escuela es solo
-// la política, que se lee vía M2M. Estos valores se inyectan al constructor del
-// provider —el provider NUNCA lee env directo—.
+// LLMConfig agrupa la configuración de los providers LLM (plan 039 D-039.3, AR-WORKER.5).
+// Las credenciales/URLs son de EduGo (NO por escuela); la política por escuela se lee
+// vía M2M. Estos valores se inyectan al constructor del provider —el provider NUNCA
+// lee env directo—.
 type LLMConfig struct {
-	Local LLMLocalConfig `mapstructure:"local"`
-	API   LLMAPIConfig   `mapstructure:"api"`
-	Embed LLMEmbedConfig `mapstructure:"embed"`
-}
-
-// LLMEmbedConfig configura el cliente de embeddings local (Ollama, plan 044 D-044.1).
-// Pieza SEPARADA del provider LLM: modelo de embeddings chico y dedicado, endpoint
-// distinto (/api/embed). Sin temperatura (embeder es determinista). Env:
-// LLM_EMBED_BASE_URL, LLM_EMBED_MODEL, LLM_EMBED_TIMEOUT.
-type LLMEmbedConfig struct {
-	BaseURL string        `mapstructure:"base_url"`
-	Model   string        `mapstructure:"model"`
-	Timeout time.Duration `mapstructure:"timeout"`
-}
-
-// LLMLocalConfig configura el provider local (Ollama). Env: LLM_LOCAL_BASE_URL,
-// LLM_LOCAL_MODEL.
-type LLMLocalConfig struct {
-	BaseURL string        `mapstructure:"base_url"`
-	Model   string        `mapstructure:"model"`
-	Timeout time.Duration `mapstructure:"timeout"`
-	// Temperature del muestreo local. Default 0 (greedy determinista): la
-	// corrección pide JSON estructurado, no prosa creativa, y el determinismo la
-	// hace reproducible. Env: LLM_LOCAL_TEMPERATURE.
-	Temperature float64 `mapstructure:"temperature"`
-	// MaxInFlight caps the inferences in flight against the local model (HU-IA.10).
-	// Zero is the default (1). Env: LLM_LOCAL_MAX_IN_FLIGHT.
-	MaxInFlight int `mapstructure:"max_in_flight"`
-	// KeepAlive is how long Ollama keeps the models loaded after each request; it goes
-	// in every request and rules over OLLAMA_KEEP_ALIVE (AR-MINT.3). Zero or absent is
-	// DefaultLocalKeepAlive; negative is "forever". Env: LLM_LOCAL_KEEP_ALIVE.
-	KeepAlive time.Duration `mapstructure:"keep_alive"`
-	// Warmup loads the generation model at startup, in the background (AR-MINT.3).
-	// Env: LLM_LOCAL_WARMUP.
-	Warmup bool `mapstructure:"warmup"`
+	Temperature float64                  `mapstructure:"temperature"`
+	Hosts       map[string]LLMHostConfig `mapstructure:"hosts"`
+	API         LLMAPIConfig             `mapstructure:"api"`
 }
 
 // LLMAPIConfig configura el provider por API (Claude/Gemini). Env:
@@ -315,7 +283,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("RABBITMQ_URL is required")
 	}
 	// NLP.APIKey es opcional - si no está, usamos SmartFallback
-	if err := c.LLM.validateInferenceCaps(); err != nil {
+	if err := c.LLM.Validate(); err != nil {
 		return err
 	}
 	if _, err := c.Messaging.RabbitMQ.Resubscribe.Settings(); err != nil {
@@ -510,12 +478,6 @@ func (c *Config) GetServiceJWTConfigWithDefaults() ServiceJWTConfig {
 // GetLLMConfigWithDefaults retorna la config LLM con defaults conservadores.
 func (c *Config) GetLLMConfigWithDefaults() LLMConfig {
 	cfg := c.LLM
-	if cfg.Local.BaseURL == "" {
-		cfg.Local.BaseURL = "http://localhost:11434"
-	}
-	if cfg.Local.Timeout == 0 {
-		cfg.Local.Timeout = 120 * time.Second
-	}
 	if cfg.API.Provider == "" {
 		cfg.API.Provider = "anthropic"
 	}
@@ -525,19 +487,7 @@ func (c *Config) GetLLMConfigWithDefaults() LLMConfig {
 	if cfg.API.MaxTokens == 0 {
 		cfg.API.MaxTokens = 4096
 	}
-	// Embeddings local (plan 044 D-044.1): mismo host de Ollama por defecto; el modelo
-	// de embeddings arranca en embeddinggemma, elegido por el harness F1b midiendo pares
-	// reales en español (discrimina mejor que nomic-embed-text con los umbrales 0.93/0.50).
-	// Se puede cambiar por env (LLM_EMBED_MODEL).
-	if cfg.Embed.BaseURL == "" {
-		cfg.Embed.BaseURL = "http://localhost:11434"
-	}
-	if cfg.Embed.Model == "" {
-		cfg.Embed.Model = "embeddinggemma"
-	}
-	if cfg.Embed.Timeout == 0 {
-		cfg.Embed.Timeout = 60 * time.Second
-	}
+	cfg.Hosts = cfg.resolvedHosts()
 	return cfg
 }
 

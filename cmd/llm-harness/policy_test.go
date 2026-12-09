@@ -23,7 +23,7 @@ func TestHarness_SamePolicyAsWorker(t *testing.T) {
 	dirs := []string{"../../config"}
 	timeout := 120 * time.Second
 	cfg := &config.Config{}
-	cfg.LLM.Local.Timeout = timeout
+	cfg.LLM.Hosts = map[string]config.LLMHostConfig{"local": {BaseURL: "http://localhost:11434", Timeout: timeout}}
 
 	for _, env := range []string{"local", "cloud"} {
 		t.Run(env, func(t *testing.T) {
@@ -39,12 +39,12 @@ func TestHarness_SamePolicyAsWorker(t *testing.T) {
 				t.Fatalf("source mismatch for %s: harness=%+v worker=%+v", env, hSrc, wSrc)
 			}
 			wGen, _ := wPol.Assigned("material", policy.ClassGenerate)
-			hCaps, err := harnessOutputCaps(hPol)
+			hGen, err := resolveHarnessExecutor(hPol, "material", "")
 			if err != nil {
-				t.Fatalf("harnessOutputCaps: %v", err)
+				t.Fatalf("resolveHarnessExecutor: %v", err)
 			}
-			if !maps.Equal(hCaps, wGen.OutputCaps) {
-				t.Fatalf("output caps mismatch: harness=%v worker=%v", hCaps, wGen.OutputCaps)
+			if !maps.Equal(hGen.OutputCaps, wGen.OutputCaps) {
+				t.Fatalf("output caps mismatch: harness=%v worker=%v", hGen.OutputCaps, wGen.OutputCaps)
 			}
 		})
 	}
@@ -80,10 +80,11 @@ func TestHarness_RunInfoRecordsPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadHarnessPolicy: %v", err)
 	}
-	caps, err := harnessOutputCaps(pol)
+	genExec, err := resolveHarnessExecutor(pol, "material", "")
 	if err != nil {
-		t.Fatalf("harnessOutputCaps: %v", err)
+		t.Fatalf("resolveHarnessExecutor: %v", err)
 	}
+	caps := genExec.OutputCaps
 
 	var gotOpts map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -57,18 +57,14 @@ func Load() (*Config, error) {
 			// Selección final (plan 044 D-044.5): cupo de preguntas cuando el job no expone
 			// target_questions por M2M.
 			"material_pipeline.target_questions_default": "MATERIAL_PIPELINE_TARGET_QUESTIONS_DEFAULT",
-			// LLM (plan 039 D-039.3): credenciales/URL/modelo de EduGo, no por escuela.
-			"llm.local.base_url": "LLM_LOCAL_BASE_URL",
-			"llm.local.model":    "LLM_LOCAL_MODEL",
-			"llm.api.provider":   "LLM_API_PROVIDER",
-			"llm.api.api_key":    "LLM_API_KEY",
-			"llm.api.model":      "LLM_API_MODEL",
-			// Tope de inferencias simultáneas por limitador (HU-IA.10).
-			"llm.local.max_in_flight": "LLM_LOCAL_MAX_IN_FLIGHT",
-			"llm.api.max_in_flight":   "LLM_API_MAX_IN_FLIGHT",
-			// keep_alive de Ollama y calentamiento al arrancar (AR-MINT.3).
-			"llm.local.keep_alive": "LLM_LOCAL_KEEP_ALIVE",
-			"llm.local.warmup":     "LLM_LOCAL_WARMUP",
+			// LLM (plan 039 D-039.3, AR-WORKER.5): hosts locales y credenciales API de EduGo.
+			"llm.hosts.local.base_url":      "LLM_LOCAL_BASE_URL",
+			"llm.hosts.local.max_in_flight": "LLM_LOCAL_MAX_IN_FLIGHT",
+			"llm.hosts.local.keep_alive":    "LLM_LOCAL_KEEP_ALIVE",
+			"llm.api.provider":              "LLM_API_PROVIDER",
+			"llm.api.api_key":               "LLM_API_KEY",
+			"llm.api.model":                 "LLM_API_MODEL",
+			"llm.api.max_in_flight":         "LLM_API_MAX_IN_FLIGHT",
 			// Re-suscripción de carriles RabbitMQ (AR-MINT.4).
 			"messaging.rabbitmq.resubscribe.initial_delay": "RABBITMQ_RESUBSCRIBE_INITIAL_DELAY",
 			"messaging.rabbitmq.resubscribe.max_delay":     "RABBITMQ_RESUBSCRIBE_MAX_DELAY",
@@ -79,16 +75,15 @@ func Load() (*Config, error) {
 			"ai_rescue.max_retries":             "AI_RESCUE_MAX_RETRIES",
 			"ai_rescue.retry_backoff":           "AI_RESCUE_RETRY_BACKOFF",
 			"ai_rescue.job_pending_stale_after": "AI_RESCUE_JOB_PENDING_STALE_AFTER",
-			// Embeddings local (plan 044 D-044.1): host/modelo/timeout del cliente Ollama
-			// de embeddings, separado del provider LLM.
-			"llm.embed.base_url": "LLM_EMBED_BASE_URL",
-			"llm.embed.model":    "LLM_EMBED_MODEL",
-			"llm.embed.timeout":  "LLM_EMBED_TIMEOUT",
 		}),
 	)
 
 	if err := loader.Load(&cfg); err != nil {
 		return nil, fmt.Errorf("error loading worker config: %w", err)
+	}
+
+	if err := cfg.LLM.applyEnvHosts(os.Environ()); err != nil {
+		return nil, err
 	}
 
 	// Derive logging.env from APP_ENV so logs are labeled with the correct environment

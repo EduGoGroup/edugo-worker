@@ -153,3 +153,26 @@ func TestGenerate_SlowCallNeverPauses(t *testing.T) {
 		t.Fatal("una llamada lenta no debe cerrar la puerta si /api/version responde")
 	}
 }
+
+func TestPreload_TransportErrorKicksReadiness(t *testing.T) {
+	closed := httptest.NewServer(nil)
+	closed.Close()
+
+	kicker := &spyKicker{}
+	p := New(Config{BaseURL: closed.URL, Model: "m", Loaded: NewLoadedModel(), Readiness: kicker})
+	if err := p.EnsureLoaded(context.Background()); err == nil {
+		t.Fatal("se esperaba error contra puerto cerrado")
+	}
+	if got := kicker.kicks.Load(); got != 1 {
+		t.Fatalf("se esperaba 1 Kick por error de transporte en precarga, hubo %d", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.EnsureLoaded(ctx); err == nil {
+		t.Fatal("se esperaba error con contexto cancelado")
+	}
+	if got := kicker.kicks.Load(); got != 1 {
+		t.Fatalf("un contexto cancelado no debe disparar Kick en precarga, hubo %d", got)
+	}
+}

@@ -48,11 +48,26 @@ type modelCallRun struct {
 type callRecorder struct {
 	mu    sync.Mutex
 	calls []llm.ModelCall
-	// psURL es la base de Ollama para /api/ps; vacía con el proveedor de pago.
-	psURL string
+	// psURLs son las bases de Ollama para /api/ps; vacías con el proveedor de pago.
+	psURLs []string
 }
 
-func newCallRecorder(psURL string) *callRecorder { return &callRecorder{psURL: psURL} }
+func newCallRecorder(psURLs ...string) *callRecorder {
+	var clean []string
+	seen := make(map[string]struct{}, len(psURLs))
+	for _, raw := range psURLs {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			continue
+		}
+		if _, ok := seen[u]; ok {
+			continue
+		}
+		seen[u] = struct{}{}
+		clean = append(clean, u)
+	}
+	return &callRecorder{psURLs: clean}
+}
 
 // observer es el OnCall que se le da al cliente: nil si no hay recorder (un método de
 // un puntero nil sería una función no nil).
@@ -325,13 +340,20 @@ func fetchOllamaPS(baseURL string, timeout time.Duration) ([]ollamaPSModel, erro
 // ollamaPS es lo de /api/ps al terminar la corrida, para la cabecera. Si falla, la
 // corrida se guarda igual, sin el campo, y se dice por stderr.
 func (r *callRecorder) ollamaPS() []ollamaPSModel {
-	if r == nil || r.psURL == "" {
+	if r == nil || len(r.psURLs) == 0 {
 		return nil
 	}
-	models, err := fetchOllamaPS(r.psURL, 15*time.Second)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "aviso: /api/ps no respondió, la corrida se guarda sin ollama_ps: %v\n", err)
+	var all []ollamaPSModel
+	for _, u := range r.psURLs {
+		models, err := fetchOllamaPS(u, 15*time.Second)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aviso: /api/ps en %s no respondió, se omite ese host: %v\n", u, err)
+			continue
+		}
+		all = append(all, models...)
+	}
+	if len(all) == 0 {
 		return nil
 	}
-	return models
+	return all
 }

@@ -159,3 +159,47 @@ func TestWarmup_FailuresAreTyped(t *testing.T) {
 		})
 	}
 }
+
+func TestWarmup_MarksLoadedAndKicksReadiness(t *testing.T) {
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(loadAnswer))
+	}))
+	defer srv.Close()
+
+	loaded := NewLoadedModel()
+	kicker := &spyKicker{}
+	p := New(Config{BaseURL: srv.URL, Model: "m", Loaded: loaded, Readiness: kicker})
+
+	fail.Store(true)
+	if _, err := p.Warmup(context.Background()); err == nil {
+		t.Fatal("expected Warmup error on 500")
+	}
+	if kicker.kicks.Load() != 0 {
+		t.Fatalf("500 warmup must not kick readiness, got %d", kicker.kicks.Load())
+	}
+
+	fail.Store(false)
+	if _, err := p.Warmup(context.Background()); err != nil {
+		t.Fatalf("Warmup: %v", err)
+	}
+	// Model was marked by Warmup, so EnsureLoaded must not send another request.
+	fail.Store(true)
+	if err := p.EnsureLoaded(context.Background()); err != nil {
+		t.Fatalf("expected EnsureLoaded no-op after Warmup marked model, got %v", err)
+	}
+
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	pClosed := New(Config{BaseURL: closed.URL, Model: "m", Readiness: kicker})
+	if _, err := pClosed.Warmup(context.Background()); err == nil {
+		t.Fatal("expected error against closed port")
+	}
+	if kicker.kicks.Load() != 1 {
+		t.Fatalf("expected 1 kick on transport error, got %d", kicker.kicks.Load())
+	}
+}

@@ -16,9 +16,10 @@ const coldLoadThreshold = time.Second
 // Ollama's names (AR-MINT.2). Never the prompt nor the output: they carry student text.
 // Debug by default; Info on a load of 1 s or more, a done_reason that came and is not
 // "stop", a non-2xx status or any failed request.
-func observeModelCall(log logger.Logger) llm.ModelCallObserver {
+func observeModelCall(log logger.Logger, executor, host string) llm.ModelCallObserver {
 	return func(c llm.ModelCall) {
 		fields := []any{
+			"executor", executor, "host", host,
 			"kind", string(c.Kind), "model", c.Model, "status", c.Status,
 			"prompt_eval_count", c.PromptEvalCount,
 		}

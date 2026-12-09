@@ -58,46 +58,32 @@ Ejemplos:
 - `database.postgres.host` → `EDUGO_WORKER_DATABASE_POSTGRES_HOST`
 - `logging.level` → `EDUGO_WORKER_LOGGING_LEVEL`
 
-## Tope de inferencias simultáneas (HU-IA.10)
+## Hosts Ollama y tope de inferencias simultáneas (HU-IA.10, AR-WORKER.5)
 
-Cuántas llamadas puede tener el worker en vuelo contra cada modelo. El turno se pide justo antes de abrir
-la petición, así que la espera no cuenta en el timeout de la llamada. Una revisión toma el turno para todo
-su mensaje, antes del candado; el material, la preparación y los embeddings lo piden por llamada.
+Los hosts de Ollama viven en `llm.hosts.<host>` (`local` por defecto, más cualquier host adicional como `gpu` vía YAML o `EDUGO_WORKER_LLM_HOSTS_<HOST>_*`) junto a la temperatura global `llm.temperature` (`0`, greedy determinista). El modelo de cada flujo no se configura aquí: vive en los ejecutores de la política (`internal/policy/default.json` y `config/policy-<ambiente>.json`).
 
-| Clave | Variable | Por defecto | Qué limita |
+Cada host declara:
+
+| Clave | Variable (`local` / `<HOST>`) | Por defecto | Qué fija |
 |---|---|---|---|
-| `llm.local.max_in_flight` | `LLM_LOCAL_MAX_IN_FLIGHT` | 1 | Generación y embeddings contra Ollama |
-| `llm.api.max_in_flight` | `LLM_API_MAX_IN_FLIGHT` | 4 | Peticiones al proveedor de pago |
+| `llm.hosts.<host>.base_url` | `LLM_LOCAL_BASE_URL` / `EDUGO_WORKER_LLM_HOSTS_<HOST>_BASE_URL` | `http://localhost:11434` | URL base de Ollama (única por host tras normalizar `/` final; `ErrInvalidLLMHost` si se repite o el nombre no cumple `^[a-z][a-z0-9_]{0,19}$` ni `"api"`) |
+| `llm.hosts.<host>.max_in_flight` | `LLM_LOCAL_MAX_IN_FLIGHT` / `EDUGO_WORKER_LLM_HOSTS_<HOST>_MAX_IN_FLIGHT` | `1` | Generación y embeddings contra ese host Ollama |
+| `llm.hosts.<host>.keep_alive` | `LLM_LOCAL_KEEP_ALIVE` / `EDUGO_WORKER_LLM_HOSTS_<HOST>_KEEP_ALIVE` | `30m` | Cuánto guarda Ollama el modelo tras cada petición |
+| `llm.hosts.<host>.timeout` | `EDUGO_WORKER_LLM_HOSTS_<HOST>_TIMEOUT` | `120s` | Timeout HTTP por llamada de generación |
+| `llm.hosts.<host>.embed_timeout` | `EDUGO_WORKER_LLM_HOSTS_<HOST>_EMBED_TIMEOUT` | `60s` | Timeout HTTP por llamada a `/api/embed` |
+| `llm.api.max_in_flight` | `LLM_API_MAX_IN_FLIGHT` | `4` | Peticiones al proveedor de pago |
 
-- `0` o ausente es el valor por defecto; un valor negativo no arranca (`ErrInvalidInferenceCap`).
-- El 1 local es lo medido como sano con `OLLAMA_NUM_PARALLEL=1`. Si se sube ese valor en Ollama, se sube
-  este con él; el código no cambia.
-- El tope es por proceso: dos instancias del worker no lo comparten.
+- **Regla D5 — Un host de Ollama es de un solo worker**: cada host en `llm.hosts.<host>` administra su propio tope `max_in_flight` y su propia sonda dentro del proceso; dos instancias del worker no comparten el limitador, y dos nombres de host dentro de un mismo worker no pueden compartir la misma URL.
+- `0` o ausente es el valor por defecto; un valor negativo en `max_in_flight` no arranca (`ErrInvalidInferenceCap`), y un `timeout` o `embed_timeout` negativo tampoco (`ErrInvalidLLMHost`).
+- El 1 local es lo medido como sano con `OLLAMA_NUM_PARALLEL=1`. Si se sube ese valor en Ollama, se sube este con él; el código no cambia.
 - `prefetch_count` no cambia: el tope ya impide saturar el modelo.
-- La espera de cada turno sale en el log (`turno de inferencia tomado`, con `wait_ms`) y en el histograma
-  `worker_inference_wait_seconds`, con la etiqueta `limiter` (`local` o `api`).
+- La espera de cada turno sale en el log (`turno de inferencia tomado`, con `wait_ms`) y en el histograma `worker_inference_wait_seconds`, con la etiqueta `limiter` (el nombre del host o `api`).
 
-## `keep_alive` y calentamiento al arrancar (AR-MINT.3)
+## `keep_alive` y calentamiento al arrancar (AR-MINT.3, AR-WORKER.5)
 
-| Clave | Variable | Por defecto | Qué fija |
-|---|---|---|---|
-| `llm.local.keep_alive` | `LLM_LOCAL_KEEP_ALIVE` | `30m` | Cuánto guarda Ollama el modelo tras cada petición |
-| `llm.local.warmup` | `LLM_LOCAL_WARMUP` | `true` (en `config.yaml`) | Si el worker carga el modelo generador al arrancar |
-
-- Toda petición del worker a Ollama (`/api/generate` y `/api/embed`) lleva `keep_alive` con unidad
-  (`"30m0s"`), y ese valor **manda sobre el `OLLAMA_KEEP_ALIVE` del servidor**. Uno solo para el
-  generador y los embeddings.
-- `0` o ausente es el valor por defecto (`config.DefaultLocalKeepAlive`): el worker nunca manda 0, que
-  descargaría el modelo. Un negativo (`-1m`) es «para siempre», y la línea de arranque lo dice. Un valor
-  sin unidad (`-1`) no arranca: el cargador no lo lee como duración.
-- Con el calentamiento encendido, el worker pide a Ollama que cargue el modelo generador (un prompt vacío,
-  sin generar), en segundo plano y con su turno del tope local: las primeras llamadas esperan la carga en
-  la fila, fuera de su reloj de 120 s. Un intento. Sale «modelo cargado» con `load_duration_ms`, o
-  «calentamiento fallido; el worker sigue» con el error: el worker no muere por esto, y la primera
-  llamada de verdad carga el modelo como antes. El de embeddings no se calienta.
-- Si el worker apunta al Ollama de la Mac (`localhost`, el valor por defecto de `llm.local.base_url`), la
-  Mac carga el modelo cada vez que arranca el worker y lo guarda 30 minutos. Para no cargarlo:
-  `LLM_LOCAL_WARMUP=false`.
+- Toda petición del worker a Ollama (`/api/generate` y `/api/embed`) lleva `keep_alive` con unidad (`"30m0s"`), y ese valor **manda sobre el `OLLAMA_KEEP_ALIVE` del servidor**. Uno solo por host para el generador y los embeddings.
+- `0` o ausente es el valor por defecto (`config.DefaultLocalKeepAlive`): el worker nunca manda 0, que descargaría el modelo. Un negativo (`-1m`) es «para siempre», y la línea de arranque lo dice. Un valor sin unidad (`-1`) no arranca: el cargador no lo lee como duración.
+- El calentamiento al arrancar ya no es una bandera global del YAML: se configura por host en la política (`hosts.<host>.warmup` en `config/policy-<ambiente>.json`) nombrando el ejecutor a calentar (por ejemplo `"gen_main"`, o `null` para desactivarlo). Con el calentamiento encendido, el worker pide a Ollama que cargue ese modelo en segundo plano y con su turno del tope del host: las primeras llamadas esperan la carga en la fila, fuera de su reloj de `timeout`. Un intento; si falla sigue arrancando sin morir.
 
 ## Política de inferencia, sonda de Ollama y re-suscripción de carriles (AR-MINT.4, AR-WORKER.3)
 
@@ -120,8 +106,7 @@ se ajusta únicamente en `hosts.<host>.probe` de `config/policy-<ambiente>.json`
 | `messaging.rabbitmq.resubscribe.initial_delay` | `RABBITMQ_RESUBSCRIBE_INITIAL_DELAY` | `1s` | Espera inicial para re-suscribir un carril tras cierre de canal |
 | `messaging.rabbitmq.resubscribe.max_delay` | `RABBITMQ_RESUBSCRIBE_MAX_DELAY` | `30s` | Tope del backoff exponencial de re-suscripción |
 
-- La sonda verifica tanto `llm.local.base_url` como `llm.embed.base_url` (deduplicados si apuntan al mismo
-  host). No arranca con duraciones menores de `1s`, `timeout >= interval`, `failures_to_pause < 1` o
+- La sonda verifica la `base_url` de cada host declarado en `llm.hosts.<host>` según su bloque `hosts.<host>.probe`. No arranca con duraciones menores de `1s`, `timeout >= interval`, `failures_to_pause < 1` o
   `max_delay < initial_delay` (`ErrInvalidPolicy` / `ErrInvalidResubscribe`).
 - En entornos sin Ollama (solo modo `api`), `"probe": { "enabled": false }` en `config/policy-<ambiente>.json`
   deja la puerta desactivada.

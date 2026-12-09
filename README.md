@@ -169,10 +169,10 @@ SERVICE_JWT_SECRET=<secret-hs256>          # vacío en local => M2M no operativo
 API_ACADEMIC_BASE_URL=http://localhost:8060  # lectura de settings de escuela (política LLM)
 API_LEARNING_BASE_URL=http://localhost:8065  # stub, lo consume el plan 040
 
-# LLM local (modo "local" = Ollama). Credenciales/URL/modelo son de EduGo, NO por
-# escuela (D-039.3): lo por-escuela es solo la política (se lee vía M2M).
+# LLM local (Ollama): hosts en `llm.hosts.<host>` y temperatura global en `llm.temperature` (default 0).
+# El modelo de cada flujo se define en la política (`internal/policy/default.json` / `config/policy-*.json`).
 LLM_LOCAL_BASE_URL=http://localhost:11434
-LLM_LOCAL_MODEL=gemma4:e4b                  # único modelo de los 3 rieles (deuda 037, medido 2026-07-18)
+# Hosts adicionales (ej. gpu): EDUGO_WORKER_LLM_HOSTS_GPU_BASE_URL=http://ollama-gpu:11434
 
 # LLM por API (modo "api" = Claude/Gemini). La API key en cloud va en Secret Manager.
 LLM_API_PROVIDER=anthropic                  # anthropic (completo) | gemini (stub)
@@ -196,7 +196,7 @@ modelo real y **mide, no juzga** (ADR 0048 del ecosistema):
 - **Cada corrida se guarda** como fichero nuevo en `cmd/llm-harness/testdata/runs/`,
   con la fecha UTC en el nombre, el modelo y su digest, y el commit del worker. Nunca
   pisa una anterior.
-- **El modelo** sale de `-model` o de `LLM_LOCAL_MODEL`. Sin modelo dicho no arranca.
+- **El modelo y el host** salen de la política (`-executor` / `-policy-env`) o de `-host` y `-model`. Sin modelo resuelto no arranca.
   Antes de medir comprueba que Ollama responde y que el modelo está instalado. No
   descarga nada.
 
@@ -223,8 +223,10 @@ fijo en la zona gris (el juez solo). Cuenta por categoría lo que coincide con l
 duplicadas que se escapan, las falsas duplicadas y las salidas inválidas.
 
 ```bash
-LLM_LOCAL_MODEL=gemma4:e4b make llm-harness ARGS="-mode material"
-LLM_LOCAL_MODEL=gemma4:e4b make llm-harness ARGS="-mode material-pairs"
+make llm-harness ARGS="-mode material"
+make llm-harness ARGS="-mode material-pairs"
+# Con ejecutor, host o modelo explícitos:
+make llm-harness ARGS="-mode material -executor gen_main -host local -model gemma4:e4b"
 ```
 
 Para medir otro PDF sin tocar los casos congelados: `-material-inputs ruta/al.pdf` (sin
@@ -248,7 +250,7 @@ done
 ```
 
 Desde la HU-INF.5 el «antes» y el «después» se miden con los dos modelos, `gemma4:e2b-it-qat`
-y `gemma4:e4b` (el de `LLM_LOCAL_MODEL`), con `-timeout 300s` por caso (no los 120 s de
+y `gemma4:e4b` (el configurado en `executors.gen_main.model` de la política), con `-timeout 300s` por caso (no los 120 s de
 producción). El banco lee el `answer_spec` de cada caso, como lo sirve el `GET` de pendientes.
 La tabla separa las vacías resueltas por regla (sin modelo) de las que no hicieron ninguna
 llamada (una lista resuelta sin modelo), cuenta los reintentos de una salida inválida, las

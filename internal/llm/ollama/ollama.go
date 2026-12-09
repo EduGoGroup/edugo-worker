@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
@@ -74,19 +77,26 @@ type Config struct {
 	Readiness ReadinessKicker
 	// OutputCaps holds the per-CallKind output token caps (options.num_predict) from policy; nil means no caps.
 	OutputCaps map[llm.CallKind]int
+	// Loaded tracks the currently loaded model on a shared Ollama host so model switches pre-load inside the turn.
+	Loaded *LoadedModel
+	// TimeoutsToService sets the consecutive timeout threshold reported by TimeoutsToService.
+	TimeoutsToService int
 }
 
 // Provider es la implementación Ollama de llm.LLMProvider.
 type Provider struct {
-	baseURL     string
-	model       string
-	temperature float64
-	httpClient  *http.Client
-	limiter     *inferencecap.Limiter
-	onCall      llm.ModelCallObserver
-	keepAlive   time.Duration
-	readiness   ReadinessKicker
-	outputCaps  map[llm.CallKind]int
+	baseURL           string
+	model             string
+	temperature       float64
+	httpClient        *http.Client
+	limiter           *inferencecap.Limiter
+	onCall            llm.ModelCallObserver
+	keepAlive         time.Duration
+	readiness         ReadinessKicker
+	outputCaps        map[llm.CallKind]int
+	loaded            *LoadedModel
+	timeoutsToService int
+	timedOutInARow    atomic.Int32
 }
 
 // New construye el provider Ollama a partir de su config.
@@ -96,20 +106,28 @@ func New(cfg Config) *Provider {
 		timeout = 120 * time.Second
 	}
 	return &Provider{
-		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
-		model:       cfg.Model,
-		temperature: cfg.Temperature,
-		httpClient:  &http.Client{Timeout: timeout},
-		limiter:     cfg.Limiter,
-		onCall:      cfg.OnCall,
-		keepAlive:   cfg.KeepAlive,
-		readiness:   cfg.Readiness,
-		outputCaps:  cloneOutputCaps(cfg.OutputCaps),
+		baseURL:           strings.TrimRight(cfg.BaseURL, "/"),
+		model:             cfg.Model,
+		temperature:       cfg.Temperature,
+		httpClient:        &http.Client{Timeout: timeout},
+		limiter:           cfg.Limiter,
+		onCall:            cfg.OnCall,
+		keepAlive:         cfg.KeepAlive,
+		readiness:         cfg.Readiness,
+		outputCaps:        cloneOutputCaps(cfg.OutputCaps),
+		loaded:            cfg.Loaded,
+		timeoutsToService: cfg.TimeoutsToService,
 	}
 }
 
 // Name identifica al provider.
 func (p *Provider) Name() string { return "ollama:" + p.model }
+
+// TimedOutInARow returns the number of consecutive calls that timed out without an HTTP response.
+func (p *Provider) TimedOutInARow() int { return int(p.timedOutInARow.Load()) }
+
+// TimeoutsToService returns the configured consecutive timeout threshold.
+func (p *Provider) TimeoutsToService() int { return p.timeoutsToService }
 
 // generateRequest es el body de POST /api/generate. Format es "json" (fuerza a
 // Ollama a emitir JSON válido) o, en las llamadas del carril de revisión, el JSON
@@ -420,15 +438,21 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 	}
 	defer release()
 
+	// Pre-load inside the turn and outside the call's trace/timeout; a pre-load
+	// error is logged and does not abort the generation call.
+	_ = p.ensureLoadedHeld(ctx)
+
 	// The record runs inside the turn and before any return, errors included; its
-	// clock starts after the wait.
+	// clock starts after the wait and after any model pre-load.
 	trace := newCallTrace(kind, p.model, options.Temperature)
 	defer func() { out.call = trace.emit(p.onCall) }()
 
+	ctxAliveBeforeDo := ctx.Err() == nil
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		trace.failed(0, llm.CallErrorTransport)
 		kickReadiness(p.readiness, ctx)
+		p.recordTransportTimeout(ctxAliveBeforeDo, err)
 		return generation{}, fmt.Errorf("ollama request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -437,7 +461,12 @@ func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt s
 	if err != nil {
 		trace.failed(resp.StatusCode, llm.CallErrorTransport)
 		kickReadiness(p.readiness, ctx)
+		p.recordTransportTimeout(ctxAliveBeforeDo, err)
 		return generation{}, fmt.Errorf("reading ollama response: %w", err)
+	}
+	p.timedOutInARow.Store(0)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && p.loaded != nil {
+		p.loaded.Mark(p.model)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		text := strings.TrimSpace(string(body))
@@ -468,4 +497,15 @@ func kickReadiness(k ReadinessKicker, ctx context.Context) {
 	if k != nil && ctx.Err() == nil {
 		k.Kick()
 	}
+}
+
+func (p *Provider) recordTransportTimeout(ctxAliveBeforeDo bool, err error) {
+	if ctxAliveBeforeDo && !errors.Is(err, context.Canceled) && (errors.Is(err, context.DeadlineExceeded) || isNetTimeout(err)) {
+		p.timedOutInARow.Add(1)
+	}
+}
+
+func isNetTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }

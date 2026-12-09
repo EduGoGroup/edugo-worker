@@ -36,6 +36,8 @@ type EmbedConfig struct {
 	KeepAlive time.Duration
 	// Readiness recibe un Kick() ante fallos de transporte sin cancelación del contexto.
 	Readiness ReadinessKicker
+	// Loaded tracks the currently loaded model on a shared Ollama host.
+	Loaded *LoadedModel
 }
 
 // EmbedProvider es la implementación Ollama de llm.Embedder. Pega a POST
@@ -48,6 +50,7 @@ type EmbedProvider struct {
 	onCall     llm.ModelCallObserver
 	keepAlive  time.Duration
 	readiness  ReadinessKicker
+	loaded     *LoadedModel
 }
 
 // NewEmbedder construye el cliente de embeddings Ollama a partir de su config.
@@ -64,6 +67,7 @@ func NewEmbedder(cfg EmbedConfig) *EmbedProvider {
 		onCall:     cfg.OnCall,
 		keepAlive:  cfg.KeepAlive,
 		readiness:  cfg.Readiness,
+		loaded:     cfg.Loaded,
 	}
 }
 
@@ -141,6 +145,7 @@ func (p *EmbedProvider) Embed(ctx context.Context, texts []string) ([][]float32,
 		return nil, fmt.Errorf("parsing ollama embed response: %w", err)
 	}
 	trace.embedded(resp.StatusCode, er.embedMetrics)
+	p.loaded.Mark(p.model)
 	if len(er.Embeddings) != len(texts) {
 		return nil, fmt.Errorf("ollama embed returned %d vectors for %d texts", len(er.Embeddings), len(texts))
 	}

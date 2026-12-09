@@ -281,17 +281,23 @@ func TestInferenceWait_Observed(t *testing.T) {
 }
 
 func TestLocalPaused_Gauge(t *testing.T) {
-	readScalar := func() float64 {
-		metric := &dto.Metric{}
-		require.NoError(t, LocalInferencePaused.Write(metric))
-		return metric.Gauge.GetValue()
-	}
+	SetLocalInferencePaused("local", true)
+	SetLocalInferencePaused("gpu", false)
 
-	SetLocalInferencePaused(true)
-	assert.Equal(t, 1.0, readScalar(), "pausado debe fijar el gauge en 1")
+	assert.Equal(t, 1.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "local"}),
+		"pausado debe fijar el gauge en 1 para el host local")
+	assert.Equal(t, 0.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "gpu"}),
+		"reanudado debe fijar el gauge en 0 para el host gpu")
 
-	SetLocalInferencePaused(false)
-	assert.Equal(t, 0.0, readScalar(), "reanudado debe fijar el gauge en 0")
+	SetLocalInferencePaused("gpu", true)
+	assert.Equal(t, 1.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "gpu"}))
+	assert.Equal(t, 1.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "local"}),
+		"pausar un host no debe afectar a otro")
+
+	SetLocalInferencePaused("local", false)
+	assert.Equal(t, 0.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "local"}))
+	assert.Equal(t, 1.0, getGaugeValue(t, LocalInferencePaused, prometheus.Labels{"host": "gpu"}),
+		"reanudar un host no debe afectar a otro")
 }
 
 func TestLaneSubscribed_Gauge(t *testing.T) {
