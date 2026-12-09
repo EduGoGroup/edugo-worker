@@ -48,3 +48,25 @@ func failureFields(ev rabbit.FailureEvent, reason string) []any {
 		"body_hash", ev.BodyHash,
 	}
 }
+
+// EveryErrorIsFinal classifies any non-nil error as permanent at the transport layer.
+// Lanes that manage their own internal retries (such as the flow engine) dead-letter on
+// the first failure with x-dead-reason=permanent, while ctx.Err() != nil during shutdown
+// still requeues in edugo-shared.
+func EveryErrorIsFinal(err error) bool {
+	return err != nil
+}
+
+// WithTransportHooks returns the consumer configuration for engine-managed lanes: every
+// handler failure is treated as final in RabbitMQ (no transport retries) while preserving
+// structured retry and dead-letter logging.
+func WithTransportHooks(cfg rabbit.ConsumerConfig, log logger.Logger) rabbit.ConsumerConfig {
+	cfg.IsPermanent = EveryErrorIsFinal
+	cfg.OnRetry = func(ev rabbit.FailureEvent) {
+		log.Warn(RetryLogMessage, failureFields(ev, "transient")...)
+	}
+	cfg.OnDeadLetter = func(ev rabbit.FailureEvent) {
+		log.Error(DeadLetterLogMessage, failureFields(ev, ev.Reason)...)
+	}
+	return cfg
+}

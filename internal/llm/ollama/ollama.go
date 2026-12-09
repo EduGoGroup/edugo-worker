@@ -257,9 +257,13 @@ func (p *Provider) ScoreRelevance(ctx context.Context, req llm.RelevanceRequest)
 	}
 	rawJSON, err := llm.ExtractJSON(out)
 	if err != nil {
-		return llm.RelevanceResult{}, err
+		return llm.RelevanceResult{}, fmt.Errorf("%w: respuesta de relevancia no parseable: %v", llm.ErrLLMQuality, err)
 	}
-	return llm.ParseRelevanceResult(rawJSON)
+	res, err := llm.ParseRelevanceResult(rawJSON)
+	if err != nil {
+		return llm.RelevanceResult{}, fmt.Errorf("%w: %v", llm.ErrLLMQuality, err)
+	}
+	return res, nil
 }
 
 // ExtractIdeas descompone la respuesta del alumno en ideas atómicas (plan 045 F4),

@@ -141,6 +141,7 @@ type materialParams struct {
 	CallTimeoutS             float64 `json:"call_timeout_s"`
 	EmbedTimeoutS            float64 `json:"embed_timeout_s"`
 	MaxRedeliveries          int     `json:"max_redeliveries"`
+	MaxResumes               int     `json:"max_resumes,omitempty"`
 }
 
 func newMaterialParams(cfg config.MaterialPipelineConfig, callTimeout, embedTimeout time.Duration) materialParams {
@@ -157,6 +158,7 @@ func newMaterialParams(cfg config.MaterialPipelineConfig, callTimeout, embedTime
 		CallTimeoutS:             callTimeout.Seconds(),
 		EmbedTimeoutS:            embedTimeout.Seconds(),
 		MaxRedeliveries:          maxRedeliveries,
+		MaxResumes:               maxResumes,
 	}
 }
 
@@ -241,7 +243,7 @@ func runMaterialPairs(deps railDeps, info runInfo, runsDir string, f pairsFile, 
 	fmt.Printf("parejas   : %d (cada una, dos medidas)\n\n", len(f.Pairs))
 
 	start := time.Now()
-	runs, judge, embed, err := runPairs(context.Background(), f, deps.model, deps.embedder, deps.cfg, deps.log, func(r pairRun) {
+	runs, judge, embed, err := runPairsWithDeps(context.Background(), f, deps, func(r pairRun) {
 		fmt.Printf("  %-8s real=%s/%s%s  judge_only=%s/%s%s\n", r.ID,
 			orDash(r.Real.Tier), orDash(r.Real.Verdict), errSuffix(r.Real),
 			orDash(r.JudgeOnly.Tier), orDash(r.JudgeOnly.Verdict), errSuffix(r.JudgeOnly))

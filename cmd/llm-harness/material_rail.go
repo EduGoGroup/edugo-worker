@@ -1,44 +1,49 @@
 package main
 
-// material_rail.go — monta el procesador de PRODUCCIÓN del riel material→evaluación
-// (processor.NewMaterialPipelineProcessor y su Process) sobre dobles en memoria
-// (AR-IA.3, decisión 1): el almacén hace de learning, la política de la escuela está
-// encendida y la descarga lee el PDF del disco. Lo demás es lo real: el extractor de
-// PDF, el troceo, las dos llamadas de la fase 1 con su reintento de calidad y las
-// cuatro pasadas de la fase 2, con el mismo cableado que
-// internal/bootstrap/resource_builder.go. Sin cola, sin learning y sin base.
-//
-// Una reentrega de la cola se imita volviendo a llamar a Process sobre el mismo
-// almacén (decisión 9a). Nada de lo que escribe el modelo se repite para que salga
-// bien: solo se reentrega tras un error transitorio, como haría el consumer.
+// material_rail.go — mounts the production material->assessment flow
+// (internal/flow/material) driven by *flow.Engine over the in-memory store
+// (material_store.go). Replaces the legacy redelivery loop with the engine's
+// park-and-resume cycle (ParkJob / resumeForSweep) up to maxResumes.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
-	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
-// maxRedeliveries es cuántas veces se vuelve a llamar a Process tras un error
-// transitorio antes de guardar el caso como incompleto (decisión 9a).
+// maxRedeliveries preserves the historical queue-redelivery cap reported in params.max_redeliveries.
 const maxRedeliveries = 3
 
-// Desenlaces de un caso.
+// maxResumes caps how many rescue-sweep resumes after a service park the harness allows
+// before marking the case as incomplete.
+const maxResumes = 5
+
+// Case outcomes.
 const (
-	outcomeComplete   = "complete"   // el job quedó done con borrador
-	outcomeNoDraft    = "no_draft"   // terminó sin borrador por un permanente (p. ej. sin seleccionadas): el job queda failed con su motivo; es un dato
-	outcomeIncomplete = "incomplete" // se agotaron las reentregas: el caso quedó a medias
+	outcomeComplete   = "complete"   // job reached done with a draft
+	outcomeNoDraft    = "no_draft"   // ended without draft due to permanent failure or non-parked exit
+	outcomeIncomplete = "incomplete" // exhausted service-park resumes
 )
 
 // chunkConfigFrom arma la configuración del troceo desde la del riel.
@@ -57,7 +62,7 @@ type pipelineOnSettings struct{}
 func (pipelineOnSettings) GetSettings(_ context.Context, schoolID string) (m2m.SchoolSettings, error) {
 	return m2m.SchoolSettings{
 		SchoolID: schoolID,
-		Settings: []m2m.ResolvedSetting{{Key: "llm.pipeline.mode", Value: "on", Source: "school"}},
+		Settings: []m2m.ResolvedSetting{{Key: schoolsettings.KeyPipelineMode, Value: schoolsettings.PipelineModeOn, Source: "school"}},
 	}, nil
 }
 
@@ -73,8 +78,8 @@ func localFileDownload(_ context.Context, url string, maxBytes int64) ([]byte, e
 	return data, nil
 }
 
-// passRun es una ejecución de una pasada de la fase 2: su informe, su error y lo que
-// tardó. Con reentregas hay más de una por pasada.
+// passRun records one execution of a phase-2 pass, its report, error, and elapsed time.
+// Resumes may produce more than one entry per pass.
 type passRun[R any] struct {
 	Report    R      `json:"report"`
 	Error     string `json:"error,omitempty"`
@@ -94,9 +99,6 @@ func (l *passLog[R]) record(report R, err error, start time.Time) {
 	l.runs = append(l.runs, run)
 }
 
-// firstOK devuelve el informe de la primera ejecución sin error: la que vio el
-// trabajo entero (una reentrega posterior encuentra ya resuelto lo que la primera
-// guardó y su informe sale corto).
 func (l *passLog[R]) firstOK() (R, bool) {
 	for _, r := range l.runs {
 		if r.Error == "" {
@@ -115,7 +117,8 @@ func (l *passLog[R]) elapsedMS() int64 {
 	return total
 }
 
-// Las cuatro pasadas reales, envueltas para guardar su informe.
+// Spy wrappers around the four real reduce passes to capture their actual reports,
+// errors, and timings directly without parsing logs.
 type (
 	dedupeProbe struct {
 		inner *reduce.DedupePass
@@ -133,6 +136,13 @@ type (
 		inner *reduce.SelectionPass
 		log   passLog[reduce.SelectionReport]
 	}
+)
+
+var (
+	_ material.DedupeRunner    = (*dedupeProbe)(nil)
+	_ material.RelevanceRunner = (*relevanceProbe)(nil)
+	_ material.QualityRunner   = (*qualityProbe)(nil)
+	_ material.SelectionRunner = (*selectionProbe)(nil)
 )
 
 func (d *dedupeProbe) Run(ctx context.Context, jobID string) (reduce.DedupeReport, error) {
@@ -163,26 +173,29 @@ func (s *selectionProbe) Run(ctx context.Context, jobID string, target int) (red
 	return rep, err
 }
 
-// railDeps es lo que el montaje recibe de fuera: el modelo, el embedder, la
-// configuración del riel (la de producción) y el logger.
+// railDeps holds external dependencies for mounting the rail: model, embedder,
+// pipeline config, logger, and optional policy, host probes, and policy search dirs.
 type railDeps struct {
-	model    railModel
-	embedder llm.Embedder
-	cfg      config.MaterialPipelineConfig
-	log      logger.Logger
-	// calls recibe la telemetría de cada llamada a Ollama (AR-MINT.2); nil fuera del
-	// modo material.
-	calls *callRecorder
+	model      railModel
+	embedder   llm.Embedder
+	cfg        config.MaterialPipelineConfig
+	log        logger.Logger
+	calls      *callRecorder
+	policy     *policy.Policy
+	policyDirs []string
+	probe      readiness.ProbeFunc
+	embedProbe readiness.ProbeFunc
 }
 
-// processAttempt es una llamada a Process (la primera entrega o una reentrega).
+// processAttempt records one Process invocation (initial delivery or resume).
 type processAttempt struct {
-	ElapsedMS int64  `json:"elapsed_ms"`
-	Error     string `json:"error,omitempty"`
-	// ErrorKind separa la salida inválida del modelo del fallo del proveedor;
-	// Permanent dice si el consumer lo mandaría a la cola muerta sin reintentar.
-	ErrorKind string `json:"error_kind,omitempty"`
-	Permanent bool   `json:"permanent,omitempty"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
+	Error      string `json:"error,omitempty"`
+	ErrorKind  string `json:"error_kind,omitempty"`
+	Permanent  bool   `json:"permanent,omitempty"`
+	Parked     bool   `json:"parked,omitempty"`
+	WaitingOn  string `json:"waiting_on,omitempty"`
+	ReasonCode string `json:"reason_code,omitempty"`
 }
 
 // railResult es todo lo que deja la corrida de un caso por el riel.
@@ -199,50 +212,96 @@ type railResult struct {
 	relevance *relevanceProbe
 	quality   *qualityProbe
 	selection *selectionProbe
+	tries     []flow.TryEvent
 }
 
-// runRail pasa UN PDF por el procesador real y devuelve lo que quedó. No falla: un
-// error de Process es un dato de la corrida.
+// runRail runs one PDF through the real material flow and returns the collected result.
 func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railResult {
 	store := newMemoryStore(jobID, pdfPath)
 	model := newProbeModel(deps.model)
 	embedder := &probeEmbedder{inner: deps.embedder}
+	tryCol := &flowTryCollector{}
 
 	res := &railResult{
-		store:    store,
-		model:    model,
-		embedder: embedder,
-		// El juez de duplicadas es el proveedor local, por código, como en producción.
-		dedupe: &dedupeProbe{inner: reduce.NewDedupePass(store, embedder, model,
-			reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}, deps.log)},
-		relevance: &relevanceProbe{inner: reduce.NewRelevancePass(store, model, nil, store,
-			reduce.RelevanceConfig{
-				RelevanceMin:      deps.cfg.RelevanceMin,
-				Mode:              deps.cfg.RelevanceMode,
-				VerbatimMaxWords:  deps.cfg.VerbatimMaxWords,
-				RelevanceMaxIdeas: deps.cfg.RelevanceMaxIdeas,
-			}, deps.log)},
-		quality:   &qualityProbe{inner: reduce.NewQualityPass(store, deps.log)},
-		selection: &selectionProbe{inner: reduce.NewSelectionPass(store, store, deps.log)},
+		store:     store,
+		model:     model,
+		embedder:  embedder,
+		dedupe:    &dedupeProbe{},
+		relevance: &relevanceProbe{},
+		quality:   &qualityProbe{},
+		selection: &selectionProbe{},
 	}
 
-	proc := processor.NewMaterialPipelineProcessor(
-		pipelineOnSettings{},
-		store,
-		model,
-		pdf.NewExtractor(deps.log),
-		localFileDownload,
-		chunkConfigFrom(deps.cfg),
-		deps.cfg.DownloadMaxBytes,
-		processor.ReduceDeps{
+	pol, err := resolveRailPolicy(deps)
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+	baseObs := bootstrap.NewFlowObserver(deps.log)
+	eng, err := flow.New(pol, []flow.Spec{material.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+		tryCol.record(ev)
+		baseObs(ev)
+	}))
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+
+	causes, err := buildRailCauses(deps, pol, model)
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+	genCause, embCause, m2mCause := causes.gen, causes.embed, causes.m2m
+
+	res.dedupe.inner = reduce.NewDedupePass(store, embedder, model, reduce.EngineConfig{
+		Engine: eng, Flow: material.Kind, EmbedCause: embCause, JudgeCause: genCause,
+	}, reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}, deps.log)
+	res.relevance.inner = reduce.NewRelevancePass(store, model, nil, store, reduce.RelevanceEngine{
+		Engine: eng, Flow: material.Kind, LocalCause: genCause, APICause: nil,
+	}, reduce.RelevanceConfig{
+		RelevanceMin:      deps.cfg.RelevanceMin,
+		Mode:              deps.cfg.RelevanceMode,
+		VerbatimMaxWords:  deps.cfg.VerbatimMaxWords,
+		RelevanceMaxIdeas: deps.cfg.RelevanceMaxIdeas,
+	}, deps.log)
+	res.quality.inner = reduce.NewQualityPass(store, deps.log)
+	res.selection.inner = reduce.NewSelectionPass(store, store, deps.log)
+
+	matFlow := material.New(material.Config{
+		Engine:           eng,
+		Settings:         pipelineOnSettings{},
+		Store:            store,
+		Extractor:        pdf.NewExtractor(deps.log),
+		Download:         localFileDownload,
+		Provider:         model,
+		ChunkConfig:      chunkConfigFrom(deps.cfg),
+		DownloadMaxBytes: deps.cfg.DownloadMaxBytes,
+		ParkTimeout:      5 * time.Second,
+		SettingsCause:    m2mCause,
+		LearningCause:    m2mCause,
+		DownloadCause:    m2m.NewDownloadTranslator(),
+		PDFCause:         pdf.NewTranslator(),
+		GenerateCause:    genCause,
+		Running:          material.NewRunning(),
+		Logger:           deps.log,
+		Reduce: material.ReducePasses{
 			Dedupe:                 res.dedupe,
 			Relevance:              res.relevance,
 			Quality:                res.quality,
 			Selection:              res.selection,
 			TargetQuestionsDefault: deps.cfg.TargetQuestionsDefault,
 		},
-		deps.log,
-	)
+	})
 
 	payload, _ := json.Marshal(events.MaterialAssessmentRequestedEvent{
 		EventID:      "harness-" + jobID,
@@ -258,14 +317,27 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 
 	res.StartedAt = time.Now()
 	res.Outcome = outcomeIncomplete
-	for attempt := 0; attempt <= maxRedeliveries; attempt++ {
+	for attempt := 0; attempt <= maxResumes; attempt++ {
 		start := time.Now()
-		err := proc.Process(ctx, payload)
-		a := processAttempt{ElapsedMS: time.Since(start).Milliseconds()}
+		err := matFlow.Process(ctx, payload)
+
+		jobSnap, _ := store.GetJob(ctx, jobID)
+		a := processAttempt{
+			ElapsedMS: time.Since(start).Milliseconds(),
+			Parked:    store.parked(),
+		}
 		if err != nil {
 			a.Error = err.Error()
 			a.ErrorKind = classifyModelError(err)
-			a.Permanent = processor.IsPermanent(err)
+			a.Permanent = errors.Is(err, material.ErrMalformedEvent)
+		}
+		if jobSnap != nil {
+			if jobSnap.WaitingOn != nil {
+				a.WaitingOn = *jobSnap.WaitingOn
+			}
+			if jobSnap.ReasonCode != nil {
+				a.ReasonCode = *jobSnap.ReasonCode
+			}
 		}
 		res.Attempts = append(res.Attempts, a)
 
@@ -273,13 +345,169 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 			res.Outcome = outcomeComplete
 			break
 		}
-		// Sin borrador y sin error transitorio: el consumer no reentregaría (un
-		// permanente va a la cola muerta; un nil es un ACK). Es contenido, un dato.
-		if err == nil || a.Permanent {
+		if store.failed() || err != nil {
 			res.Outcome = outcomeNoDraft
 			break
 		}
+		if store.parked() {
+			if attempt < maxResumes {
+				store.resumeForSweep()
+				continue
+			}
+			res.Outcome = outcomeIncomplete
+			break
+		}
+		res.Outcome = outcomeNoDraft
+		break
 	}
 	res.EndedAt = time.Now()
+	res.tries = tryCol.snapshot()
 	return res
+}
+
+// railCauses are the cause translators runRail hands to the material flow and its passes.
+type railCauses struct {
+	gen   *ollama.Translator
+	embed *ollama.Translator
+	m2m   flow.Translator
+}
+
+// buildRailCauses wires the generation translator to the generation host's probe and to
+// the model's consecutive-timeout counter (limit from the policy host), and the embedding
+// translator to the embedding host's probe.
+func buildRailCauses(deps railDeps, pol policy.Policy, model *probeModel) (railCauses, error) {
+	hosts, err := resolveRailHosts(deps, pol, "material")
+	if err != nil {
+		return railCauses{}, err
+	}
+	return railCauses{
+		gen:   ollama.NewTranslator(hosts.genProbe, railTimeoutCounter(model, pol, hosts.genHost)),
+		embed: ollama.NewTranslator(hosts.embedProbe, nil),
+		m2m:   m2m.NewTranslator(),
+	}, nil
+}
+
+func resolveRailPolicy(deps railDeps) (policy.Policy, error) {
+	if deps.policy != nil {
+		return *deps.policy, nil
+	}
+	policyEnv := "local"
+	if f := flag.Lookup("policy-env"); f != nil && f.Value.String() != "" {
+		policyEnv = f.Value.String()
+	}
+	var clientTimeout time.Duration
+	if f := flag.Lookup("timeout"); f != nil {
+		if d, err := time.ParseDuration(f.Value.String()); err == nil && d > 0 {
+			clientTimeout = d
+		}
+	}
+	loaded, _, err := loadHarnessPolicy(policyEnv, clientTimeout, deps.policyDirs)
+	if err != nil {
+		return policy.Policy{}, fmt.Errorf("loading harness policy (%s): %w", policyEnv, err)
+	}
+	return loaded, nil
+}
+
+type consecutiveTimeoutReader interface {
+	TimedOutInARow() int
+}
+
+// policyTimeoutCounter pairs a provider's consecutive-timeout counter with the
+// timeouts_to_service threshold declared on its policy host.
+type policyTimeoutCounter struct {
+	inner consecutiveTimeoutReader
+	limit int
+}
+
+func (c policyTimeoutCounter) TimedOutInARow() int    { return c.inner.TimedOutInARow() }
+func (c policyTimeoutCounter) TimeoutsToService() int { return c.limit }
+
+func railTimeoutCounter(source any, pol policy.Policy, hostName string) ollama.TimeoutCounter {
+	reader, ok := source.(consecutiveTimeoutReader)
+	if !ok {
+		return nil
+	}
+	if tc, ok := source.(ollama.TimeoutCounter); ok && tc.TimeoutsToService() > 0 {
+		return tc
+	}
+	if h, ok := policyHostByName(pol, hostName); ok && h.TimeoutsToService > 0 {
+		return policyTimeoutCounter{inner: reader, limit: h.TimeoutsToService}
+	}
+	if tc, ok := source.(ollama.TimeoutCounter); ok {
+		return tc
+	}
+	return policyTimeoutCounter{inner: reader}
+}
+
+func policyHostByName(pol policy.Policy, name string) (policy.Host, bool) {
+	for _, h := range pol.Hosts() {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return policy.Host{}, false
+}
+
+func hostVersionProbe(pol policy.Policy, hostName, baseURL string) readiness.ProbeFunc {
+	h, ok := policyHostByName(pol, hostName)
+	if !ok || !h.Probe.Enabled || strings.TrimSpace(baseURL) == "" {
+		return nil
+	}
+	return readiness.NewVersionProbe([]string{baseURL}, h.Probe.Timeout)
+}
+
+type railRuntimeHosts struct {
+	genHost    string
+	genProbe   readiness.ProbeFunc
+	embedProbe readiness.ProbeFunc
+}
+
+// resolveRailHosts resolves the generation host name and per-host readiness probes
+// from railDeps overrides, CLI flags, or the call recorder without modifying main.go.
+// It fails when a host URL is known but the policy executors cannot be resolved against it,
+// instead of leaving the host probes nil.
+func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) (railRuntimeHosts, error) {
+	out := railRuntimeHosts{
+		genProbe:   deps.probe,
+		embedProbe: deps.embedProbe,
+	}
+
+	var executorFlag, ollamaURL string
+	var hosts map[string]string
+	if f := flag.Lookup("executor"); f != nil {
+		executorFlag = f.Value.String()
+	}
+	if f := flag.Lookup("ollama-url"); f != nil {
+		ollamaURL = f.Value.String()
+	}
+	if f := flag.Lookup("host"); f != nil {
+		if hf, ok := f.Value.(*hostURLFlag); ok && hf != nil && len(*hf) > 0 {
+			hosts = *hf
+		}
+	}
+	if ollamaURL == "" && deps.calls != nil && len(deps.calls.psURLs) > 0 {
+		ollamaURL = deps.calls.psURLs[0]
+	}
+
+	if genExec, err := resolveHarnessExecutor(pol, mode, executorFlag); err == nil {
+		out.genHost = genExec.Host
+	}
+	if ollamaURL == "" && len(hosts) == 0 {
+		return out, nil
+	}
+
+	resolved, err := resolveHarnessExecutors(pol, mode, executorFlag, "", "", ollamaURL, hosts)
+	if err != nil {
+		return out, fmt.Errorf("resolving rail hosts (%s): %w", mode, err)
+	}
+	out.genHost = resolved.Host
+	if out.genProbe == nil {
+		out.genProbe = hostVersionProbe(pol, resolved.Host, resolved.GenURL)
+	}
+	if out.embedProbe == nil {
+		if embExec, ok := pol.Assigned("material", policy.ClassEmbed); ok {
+			out.embedProbe = hostVersionProbe(pol, embExec.Host, resolved.EmbedURL)
+		}
+	}
+	return out, nil
 }

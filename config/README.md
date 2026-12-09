@@ -110,7 +110,7 @@ se ajusta únicamente en `hosts.<host>.probe` de `config/policy-<ambiente>.json`
   `max_delay < initial_delay` (`ErrInvalidPolicy` / `ErrInvalidResubscribe`).
 - En entornos sin Ollama (solo modo `api`), `"probe": { "enabled": false }` en `config/policy-<ambiente>.json`
   deja la puerta desactivada.
-- Indicadores Prometheus: `worker_local_inference_paused` (`1` pausado, `0` abierto) y
+- Indicadores Prometheus: `worker_local_inference_paused{host}` (`1` pausado, `0` abierto) y
   `worker_lane_subscribed{lane}` (`review`, `prep`, `material`).
 - Líneas de log estables: `✅ Política de inferencia cargada` (`policy_version`, `policy_env`, `policy_file`, `policy_digest`),
   `inferencia local pausada: Ollama no responde`, `inferencia local reanudada: Ollama responde`,

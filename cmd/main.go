@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	rabbit "github.com/EduGoGroup/edugo-shared/messaging/rabbit"
 	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
@@ -149,28 +150,10 @@ func main() {
 	prepQueue := queuesCfg.QuestionPrepRequested
 	materialQueue := queuesCfg.MaterialAssessmentRequested
 
-	type laneSpec struct {
-		name         string
-		queue        string
-		consumerName string
-		dlxKey       string
-	}
-	specs := []laneSpec{
-		{name: "review", queue: reviewQueue, consumerName: "edugo-worker", dlxKey: dlqCfg.DLXRoutingKey},
-		{name: "prep", queue: prepQueue, consumerName: "edugo-worker-prep", dlxKey: queuesCfg.PrepDLQName()},
-		{name: "material", queue: materialQueue, consumerName: "edugo-worker-material", dlxKey: queuesCfg.MaterialAssessmentDLQName()},
-	}
-
+	specs := defaultLaneSpecs(queuesCfg, dlqCfg)
 	supervisors := make([]*lane.Supervisor, 0, len(specs))
 	for _, s := range specs {
-		laneDLQ := dlqCfg
-		laneDLQ.DLXRoutingKey = s.dlxKey
-		consumerCfg := bootstrap.WithFailureHooks(rabbit.ConsumerConfig{
-			Name:          s.consumerName,
-			AutoAck:       false,
-			PrefetchCount: prefetchCount,
-			DLQ:           laneDLQ,
-		}, resources.Logger)
+		consumerCfg := buildLaneConsumerConfig(s, prefetchCount, dlqCfg, resources.Logger)
 		sup := lane.NewSupervisor(lane.SupervisorConfig{
 			Lane:          s.name,
 			Queue:         s.queue,
@@ -280,6 +263,41 @@ func main() {
 	}
 
 	resources.Logger.Info("✅ Worker cerrado correctamente")
+}
+
+type laneSpec struct {
+	name         string
+	queue        string
+	consumerName string
+	dlxKey       string
+}
+
+func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []laneSpec {
+	return []laneSpec{
+		{name: "review", queue: queuesCfg.AttemptReviewRequested, consumerName: "edugo-worker", dlxKey: dlqCfg.DLXRoutingKey},
+		{name: "prep", queue: queuesCfg.QuestionPrepRequested, consumerName: "edugo-worker-prep", dlxKey: queuesCfg.PrepDLQName()},
+		{name: "material", queue: queuesCfg.MaterialAssessmentRequested, consumerName: "edugo-worker-material", dlxKey: queuesCfg.MaterialAssessmentDLQName()},
+	}
+}
+
+// buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration.
+// The material lane delegates retries to the flow engine, so RabbitMQ never retries
+// (MaxRetries=0) and dead-letters any handler error immediately via WithTransportHooks.
+func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DLQConfig, log logger.Logger) rabbit.ConsumerConfig {
+	laneDLQ := baseDLQ
+	laneDLQ.DLXRoutingKey = spec.dlxKey
+	consumerCfg := rabbit.ConsumerConfig{
+		Name:          spec.consumerName,
+		AutoAck:       false,
+		PrefetchCount: prefetchCount,
+		DLQ:           laneDLQ,
+	}
+	if spec.name == "material" {
+		laneDLQ.MaxRetries = 0
+		consumerCfg.DLQ = laneDLQ
+		return bootstrap.WithTransportHooks(consumerCfg, log)
+	}
+	return bootstrap.WithFailureHooks(consumerCfg, log)
 }
 
 // setupRabbitMQ configura exchanges, queue y bindings.

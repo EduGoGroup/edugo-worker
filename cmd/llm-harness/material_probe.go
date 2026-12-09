@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
@@ -113,6 +114,22 @@ type probeModel struct {
 func newProbeModel(inner railModel) *probeModel { return &probeModel{inner: inner} }
 
 func (p *probeModel) Name() string { return p.inner.Name() }
+
+// TimedOutInARow delegates to the inner provider when it implements ollama.TimeoutCounter.
+func (p *probeModel) TimedOutInARow() int {
+	if tc, ok := p.inner.(ollama.TimeoutCounter); ok {
+		return tc.TimedOutInARow()
+	}
+	return 0
+}
+
+// TimeoutsToService delegates to the inner provider when it implements ollama.TimeoutCounter.
+func (p *probeModel) TimeoutsToService() int {
+	if tc, ok := p.inner.(ollama.TimeoutCounter); ok {
+		return tc.TimeoutsToService()
+	}
+	return 0
+}
 
 func (p *probeModel) DigestChunk(ctx context.Context, in llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
 	start := time.Now()

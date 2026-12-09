@@ -13,7 +13,6 @@ package reduce
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -23,9 +22,18 @@ import (
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/textmatch"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
+
+// EngineConfig groups the flow engine and cause translators for embed and judge_pair.
+type EngineConfig struct {
+	Engine     *flow.Engine
+	Flow       flow.Kind
+	EmbedCause flow.Translator
+	JudgeCause flow.Translator
+}
 
 // Estados de la candidata que la pasada 1 conoce (espejo del contrato §4). Solo las
 // `candidate` se procesan; los terminales son absorbentes (idempotencia por status).
@@ -68,13 +76,14 @@ type DedupePass struct {
 	store    candidateStore
 	embedder llm.Embedder
 	judge    pairJudge
+	eng      EngineConfig
 	cfg      Config
 	logger   logger.Logger
 }
 
 // NewDedupePass construye la pasada. Aplica los defaults calibrados (0.93/0.50) si un
 // umbral llega en cero.
-func NewDedupePass(store candidateStore, embedder llm.Embedder, judge pairJudge, cfg Config, log logger.Logger) *DedupePass {
+func NewDedupePass(store candidateStore, embedder llm.Embedder, judge pairJudge, eng EngineConfig, cfg Config, log logger.Logger) *DedupePass {
 	if cfg.DupHigh == 0 {
 		cfg.DupHigh = 0.93
 	}
@@ -85,6 +94,7 @@ func NewDedupePass(store candidateStore, embedder llm.Embedder, judge pairJudge,
 		store:    store,
 		embedder: embedder,
 		judge:    judge,
+		eng:      eng,
 		cfg:      cfg,
 		logger:   log,
 	}
@@ -216,6 +226,13 @@ func (d *DedupePass) Run(ctx context.Context, jobID string) (DedupeReport, error
 	return report, nil
 }
 
+func (d *DedupePass) flowKind() flow.Kind {
+	if d.eng.Flow != "" {
+		return d.eng.Flow
+	}
+	return "material"
+}
+
 // ensureEmbeddings garantiza que cada item tenga su embedding: reusa el persistido y
 // calcula en UN lote (question_text CRUDO, sin normalizar — así lo fijó F1b) los que
 // falten, persistiéndolos vía UpdateCandidates. Devuelve cuántos calculó.
@@ -236,13 +253,22 @@ func (d *DedupePass) ensureEmbeddings(ctx context.Context, jobID string, items [
 		return 0, nil
 	}
 
-	vecs, err := d.embedder.Embed(ctx, missingText)
-	if err != nil {
-		return 0, fmt.Errorf("calculando embeddings del job %s: %w", jobID, err)
+	res := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[[]string, [][]float32]{
+		kind: "embed",
+		run: func(stepCtx context.Context, texts []string, _ flow.Attempt) flow.Result[[][]float32] {
+			out, err := d.embedder.Embed(stepCtx, texts)
+			if err == nil && len(out) != len(texts) {
+				err = fmt.Errorf("ollama embed returned %d vectors for %d texts (job %s)", len(out), len(texts), jobID)
+			}
+			return flow.FromError(stepCtx, d.eng.EmbedCause, out, err)
+		},
+	}, missingText)
+	if res.Effect != flow.Proceed {
+		return 0, &StepStopError{
+			Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
+		}
 	}
-	if len(vecs) != len(missingIdx) {
-		return 0, fmt.Errorf("embedder devolvió %d vectores para %d textos (job %s)", len(vecs), len(missingIdx), jobID)
-	}
+	vecs := res.Value
 
 	updates := make([]m2m.CandidateUpdate, 0, len(missingIdx))
 	for k, idx := range missingIdx {
@@ -304,37 +330,41 @@ func (d *DedupePass) arePairDuplicate(ctx context.Context, jobID string, cascade
 	// Sin embeddings comparables (longitudes distintas / vector nulo) la zona gris
 	// absorbe el par: que decida el juez, no un coseno inválido.
 
-	// Escalón 3 — juez LLM (solo zona gris), un par por llamada. Un fallo de CALIDAD del
-	// juez se reintenta una vez con otra temperatura; si persiste, el par no se agrupa
-	// (conservador) y se cuenta como no decidido. La infraestructura aborta la pasada.
+	// Tier 3 — LLM judge (gray zone only), one pair per call (executed via flow.Engine).
 	req := llm.PairEquivalenceRequest{
 		QuestionText: a.payload.QuestionText,
 		Expected:     a.payload.QuestionText,
 		Candidate:    b.payload.QuestionText,
 		Language:     "es",
 	}
-	verdict, err := d.judge.JudgePairEquivalence(ctx, req)
-	if err == nil {
-		return verdict.Verdict == llm.VerdictCorrect, tierLLM, 1, nil
+	calls := 0
+	settled := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[llm.PairEquivalenceRequest, llm.ReviewResult]{
+		kind: "judge_pair",
+		run: func(stepCtx context.Context, r llm.PairEquivalenceRequest, at flow.Attempt) flow.Result[llm.ReviewResult] {
+			calls++
+			if at.Temperature != nil {
+				t := *at.Temperature
+				r.Temperature = &t
+				d.logger.Warn("el juez de duplicadas falló; se reintenta con otra temperatura",
+					"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID, "temp_retry", t)
+			}
+			v, jerr := d.judge.JudgePairEquivalence(stepCtx, r)
+			return flow.FromError(stepCtx, d.eng.JudgeCause, v, jerr)
+		},
+	}, req)
+
+	switch settled.Effect {
+	case flow.Proceed:
+		return settled.Value.Verdict == llm.VerdictCorrect, tierLLM, calls, nil
+	case flow.DegradeItem:
+		d.logger.Warn("el juez de duplicadas no decidió tras reintentos; el par no se agrupa y queda sin decidir",
+			"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID, "reason", string(settled.Reason))
+		return false, tierUndecided, calls, nil
+	default:
+		return false, tierLLM, calls, &StepStopError{
+			Effect: settled.Effect, Step: settled.Step, Cause: settled.Cause, Reason: settled.Reason, Err: settled.Err,
+		}
 	}
-	if !errors.Is(err, llm.ErrLLMQuality) {
-		return false, tierLLM, 1, fmt.Errorf("juez de equivalencia en dedupe: %w", err)
-	}
-	d.logger.Warn("el juez de duplicadas falló por calidad; se reintenta con otra temperatura",
-		"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID,
-		"temp_retry", llm.InvalidOutputRetryTemperature, "motivo", err.Error())
-	retryTemp := llm.InvalidOutputRetryTemperature
-	req.Temperature = &retryTemp
-	verdict, err = d.judge.JudgePairEquivalence(ctx, req)
-	if err == nil {
-		return verdict.Verdict == llm.VerdictCorrect, tierLLM, 2, nil
-	}
-	if !errors.Is(err, llm.ErrLLMQuality) {
-		return false, tierLLM, 2, fmt.Errorf("juez de equivalencia en dedupe: %w", err)
-	}
-	d.logger.Warn("el juez de duplicadas sigue sin calidad tras el reintento; el par no se agrupa y queda sin decidir",
-		"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID, "motivo", err.Error())
-	return false, tierUndecided, 2, nil
 }
 
 // resolveGroups convierte el union-find en updates M2M: por cada grupo con ≥2 miembros

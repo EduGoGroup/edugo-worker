@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -124,4 +126,68 @@ func TestConsumerHooks_NilErrorDoesNotPanic(t *testing.T) {
 	if len(log.lines) != 1 || log.lines[0].fields["error"] != "" {
 		t.Fatalf("unexpected lines: %+v", log.lines)
 	}
+}
+
+func TestTransportHooks_EveryErrorIsFinal(t *testing.T) {
+	t.Parallel()
+	log := &recordingLogger{}
+	base := rabbit.ConsumerConfig{Name: "edugo-worker", PrefetchCount: 1, DLQ: rabbit.DLQConfig{Enabled: true, MaxRetries: 3}}
+
+	cfg := WithTransportHooks(base, log)
+
+	if cfg.Name != base.Name || cfg.PrefetchCount != base.PrefetchCount || cfg.DLQ != base.DLQ {
+		t.Fatalf("the rest of the config must survive: %+v", cfg)
+	}
+	if base.IsPermanent != nil || base.OnRetry != nil || base.OnDeadLetter != nil {
+		t.Fatal("the config received must not be mutated")
+	}
+	if cfg.IsPermanent == nil {
+		t.Fatal("IsPermanent must be wired")
+	}
+	if cfg.IsPermanent(nil) {
+		t.Error("nil error must not be permanent")
+	}
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{name: "transient", err: errors.New("model is down")},
+		{name: "io_eof", err: io.EOF},
+		{name: "deadline_exceeded", err: context.DeadlineExceeded},
+		{name: "unroutable", err: fmt.Errorf("%w: broken", processor.ErrUnroutableMessage)},
+		{name: "arbitrary", err: errors.New("unexpected transport error")},
+	}
+	for _, tc := range cases {
+		if !cfg.IsPermanent(tc.err) {
+			t.Errorf("%s: expected IsPermanent(%v) == true", tc.name, tc.err)
+		}
+	}
+
+	cfg.OnDeadLetter(rabbit.FailureEvent{
+		Err:        io.EOF,
+		Queue:      "material.queue",
+		Retry:      0,
+		MaxRetries: 3,
+		Reason:     rabbit.DeadReasonPermanent,
+		BodySize:   12,
+		BodyHash:   "fedcba987654",
+	})
+
+	if len(log.lines) != 1 {
+		t.Fatalf("expected 1 log line, got %d", len(log.lines))
+	}
+	dead := log.lines[0]
+	if dead.level != "error" || dead.msg != DeadLetterLogMessage {
+		t.Errorf("unexpected dead letter line: %s %q", dead.level, dead.msg)
+	}
+	assertFields(t, dead, map[string]any{
+		"queue":       "material.queue",
+		"retry":       0,
+		"max_retries": 3,
+		"reason":      rabbit.DeadReasonPermanent,
+		"error":       io.EOF.Error(),
+		"body_size":   12,
+		"body_hash":   "fedcba987654",
+	})
 }

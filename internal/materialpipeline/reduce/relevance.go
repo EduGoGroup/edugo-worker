@@ -3,13 +3,55 @@ package reduce
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/textmatch"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
+
+type stepFunc[In, Out any] struct {
+	kind flow.StepKind
+	run  func(ctx context.Context, in In, at flow.Attempt) flow.Result[Out]
+}
+
+func (s stepFunc[In, Out]) Kind() flow.StepKind { return s.kind }
+func (s stepFunc[In, Out]) Run(ctx context.Context, in In, at flow.Attempt) flow.Result[Out] {
+	return s.run(ctx, in, at)
+}
+
+// StepStopError indicates that the flow engine stopped a reduce step (for example,
+// ParkFlow on a service outage or FailFlow on an unrecoverable data error).
+type StepStopError struct {
+	Effect flow.Effect
+	Step   flow.StepKind
+	Cause  flow.Cause
+	Reason flow.Reason
+	Err    error
+}
+
+func (e *StepStopError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("step %s stopped (%s): %v", e.Step, e.Reason, e.Err)
+	}
+	return fmt.Sprintf("step %s stopped (%s)", e.Step, e.Reason)
+}
+
+func (e *StepStopError) Unwrap() error { return e.Err }
+
+// RelevanceEngine groups the flow engine and cause translators for score_relevance.
+type RelevanceEngine struct {
+	Engine     *flow.Engine
+	Flow       flow.Kind
+	LocalCause flow.Translator
+	APICause   flow.Translator
+}
 
 // statusDroppedIrrelevant es el estado terminal de una candidata descartada por la pasada
 // 2 (relevancia bajo umbral) o por la pasada 3 (no valida el contrato import). El contrato
@@ -36,6 +78,8 @@ const defaultRelevanceMin = 0.4
 // condición buena con ~50 ideas globales por prompt (D-044.3). Fallback cuando la config
 // llega en cero.
 const defaultRelevanceMaxIdeas = 50
+
+const relevanceSaveTimeout = 10 * time.Second
 
 // RelevanceConfig parametriza la pasada 2 (relevancia). El constructor aplica defaults si
 // un campo llega en su cero, de modo que el literal RelevanceConfig{} sea seguro.
@@ -80,6 +124,7 @@ type RelevancePass struct {
 	localJudge relevanceJudge
 	apiJudge   relevanceJudge
 	chunks     chunkTextResolver // puede ser nil (gancho: ver chunkTextResolver)
+	eng        RelevanceEngine
 	cfg        RelevanceConfig
 	logger     logger.Logger
 }
@@ -88,7 +133,7 @@ type RelevancePass struct {
 // `apiJudge` es el provider por API (puede ser nil si el modo nunca será "api");
 // `chunks` resuelve el chunk_text para el candado verbatim (puede ser nil, ver
 // chunkTextResolver). Aplica los defaults (0.4 / "local" / 25) si la config llega en cero.
-func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge, chunks chunkTextResolver, cfg RelevanceConfig, log logger.Logger) *RelevancePass {
+func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge, chunks chunkTextResolver, eng RelevanceEngine, cfg RelevanceConfig, log logger.Logger) *RelevancePass {
 	if cfg.RelevanceMin == 0 {
 		cfg.RelevanceMin = defaultRelevanceMin
 	}
@@ -106,6 +151,7 @@ func NewRelevancePass(store candidateStore, localJudge, apiJudge relevanceJudge,
 		localJudge: localJudge,
 		apiJudge:   apiJudge,
 		chunks:     chunks,
+		eng:        eng,
 		cfg:        cfg,
 		logger:     log,
 	}
@@ -150,8 +196,8 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 	}
 	report := RelevanceReport{Candidates: len(records), IdeasFromSource: true}
 
-	// Ideas del job = unión normalizada de las source_ideas de TODAS las candidatas
-	// (proxy de las main_ideas; ver DESVIACIÓN en el doc de Run).
+	// Job ideas = normalized union of source_ideas from every candidate except the ones
+	// the verifier rejected (main_ideas proxy; see Run doc and aggregateSourceIdeas).
 	mainIdeas := aggregateSourceIdeas(records)
 	r.logger.Warn("relevancia: main_ideas del job agregadas de source_ideas (el M2M no expone ChunkArtifacts); revisar en F3",
 		"job_id", jobID, "ideas", len(mainIdeas))
@@ -176,7 +222,7 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		}
 		report.Processed++
 
-		judge, localForced := r.judgeFor(ctx, rec, *payload)
+		judge, localForced, causeTr := r.judgeAndCause(ctx, rec, *payload)
 		if localForced {
 			report.LocalForced++
 		}
@@ -184,10 +230,26 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		// Ideas acotadas para el prompt de ESTA candidata: sus source_ideas (origen) +
 		// muestra global determinista del agregado hasta el tope (ver ideasForCandidate).
 		ideas := ideasForCandidate(payload.SourceIdeas, mainIdeas, r.cfg.RelevanceMaxIdeas)
-		result, calls, ok := r.scoreWithRetry(ctx, judge, *payload, ideas)
-		report.LLMCalls += calls
+		req := llm.RelevanceRequest{
+			QuestionText: payload.QuestionText,
+			MainIdeas:    ideas,
+			Language:     "es",
+		}
+		result, ok, stopErr := r.scoreCandidate(ctx, judge, causeTr, req, &report)
+		if stopErr != nil {
+			if len(updates) > 0 {
+				saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relevanceSaveTimeout)
+				_, saveErr := r.store.UpdateCandidates(saveCtx, updates)
+				cancel()
+				if saveErr != nil {
+					r.logger.Warn("relevancia: no se pudieron persistir los scores previos antes de detener el paso",
+						"job_id", jobID, "pendientes", len(updates), "error", saveErr.Error())
+				}
+			}
+			return report, stopErr
+		}
 		if !ok {
-			r.logger.Warn("relevancia: el juez LLM falló dos veces; score nil (no se descarta)",
+			r.logger.Warn("relevancia: el juez LLM falló tras reintentos; score nil (no se descarta)",
 				"job_id", jobID, "candidate_id", rec.ID)
 			report.Unscored++
 			continue
@@ -205,7 +267,10 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 	}
 
 	if len(updates) > 0 {
-		if _, err := r.store.UpdateCandidates(ctx, updates); err != nil {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relevanceSaveTimeout)
+		_, err := r.store.UpdateCandidates(saveCtx, updates)
+		cancel()
+		if err != nil {
 			return report, fmt.Errorf("persistiendo scores de relevancia del job %s: %w", jobID, err)
 		}
 	}
@@ -220,6 +285,42 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		"local_forzado", report.LocalForced,
 		"llm_calls", report.LLMCalls)
 	return report, nil
+}
+
+func (r *RelevancePass) flowKind() flow.Kind {
+	if r.eng.Flow != "" {
+		return r.eng.Flow
+	}
+	return "material"
+}
+
+func (r *RelevancePass) judgeAndCause(ctx context.Context, rec m2m.CandidateRecord, payload materialpipeline.CandidatePayloadV1) (relevanceJudge, bool, flow.Translator) {
+	judge, localForced := r.judgeFor(ctx, rec, payload)
+	if !localForced && r.cfg.Mode == relevanceModeAPI && r.apiJudge != nil {
+		return judge, false, r.eng.APICause
+	}
+	return judge, localForced, r.eng.LocalCause
+}
+
+func (r *RelevancePass) scoreCandidate(ctx context.Context, judge relevanceJudge, causeTr flow.Translator, req llm.RelevanceRequest, report *RelevanceReport) (llm.RelevanceResult, bool, error) {
+	res := flow.Run(ctx, r.eng.Engine, r.flowKind(), stepFunc[llm.RelevanceRequest, llm.RelevanceResult]{
+		kind: "score_relevance",
+		run: func(stepCtx context.Context, in llm.RelevanceRequest, _ flow.Attempt) flow.Result[llm.RelevanceResult] {
+			report.LLMCalls++
+			out, err := judge.ScoreRelevance(stepCtx, in)
+			return flow.FromError(stepCtx, causeTr, out, err)
+		},
+	}, req)
+	switch res.Effect {
+	case flow.Proceed:
+		return res.Value, true, nil
+	case flow.DegradeItem:
+		return llm.RelevanceResult{}, false, nil
+	default:
+		return llm.RelevanceResult{}, false, &StepStopError{
+			Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
+		}
+	}
 }
 
 // judgeFor elige el provider para una candidata según el modo del paso y el candado
@@ -256,26 +357,6 @@ func (r *RelevancePass) resolveChunkText(ctx context.Context, chunkID string) st
 		return ""
 	}
 	return text
-}
-
-// scoreWithRetry llama al juez con UN reintento (D-044.3): una salida malformada o un
-// fallo transitorio se reintenta una vez; si persiste, devuelve ok=false y el caller deja
-// el score nil sin descartar. Devuelve (resultado, nº de llamadas hechas, ok).
-func (r *RelevancePass) scoreWithRetry(ctx context.Context, judge relevanceJudge, payload materialpipeline.CandidatePayloadV1, mainIdeas []string) (llm.RelevanceResult, int, bool) {
-	req := llm.RelevanceRequest{
-		QuestionText: payload.QuestionText,
-		MainIdeas:    mainIdeas,
-		Language:     "es",
-	}
-	result, err := judge.ScoreRelevance(ctx, req)
-	if err == nil {
-		return result, 1, true
-	}
-	result, err = judge.ScoreRelevance(ctx, req)
-	if err == nil {
-		return result, 2, true
-	}
-	return llm.RelevanceResult{}, 2, false
 }
 
 // ideasForCandidate arma la lista de ideas para el prompt de UNA candidata, acotada para
@@ -338,14 +419,19 @@ func uniformSample(items []string, size int) []string {
 	return out
 }
 
-// aggregateSourceIdeas reúne la unión NORMALIZADA de las source_ideas de todas las
-// candidatas del job (proxy de las main_ideas del material; ver DESVIACIÓN en Run). Se
-// deduplica por textmatch.Normalize preservando el primer texto crudo visto, y el orden de
-// aparición (determinista: los records vienen ordenados por chunk_sequence, id).
+// aggregateSourceIdeas collects the normalized union of source_ideas from the job's
+// candidates (main_ideas proxy; see Run doc). It skips only the candidates the verifier
+// rejected (dropped_irrelevant without a score), which now reach learning but never fed
+// this aggregate; every other status, dedupe and relevance drops included, enters as it
+// did before. Deduplicates via textmatch.Normalize while preserving first-seen raw text
+// and order.
 func aggregateSourceIdeas(records []m2m.CandidateRecord) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	for i := range records {
+		if records[i].Status == statusDroppedIrrelevant && records[i].Score == nil {
+			continue
+		}
 		payload, err := materialpipeline.ValidateCandidatePayload(records[i].Payload)
 		if err != nil || payload == nil {
 			continue

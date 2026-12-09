@@ -22,9 +22,14 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // defaultMaterialPairs es la batería de parejas, relativa a la raíz del worker.
@@ -132,9 +137,42 @@ type pairJudge interface {
 // Devuelve error solo si el arnés no pudo medir (la pasada no contó ningún escalón
 // sin haber fallado): eso no es un dato del modelo.
 func measurePair(ctx context.Context, p materialPair, embedder llm.Embedder, judge pairJudge, cfg reduce.Config, log logger.Logger) (pairMeasure, error) {
+	pol, err := resolveRailPolicy(railDeps{})
+	if err != nil {
+		return pairMeasure{}, fmt.Errorf("pareja %q: %w", p.ID, err)
+	}
+	hosts, err := resolveRailHosts(railDeps{}, pol, "material-pairs")
+	if err != nil {
+		return pairMeasure{}, fmt.Errorf("pareja %q: %w", p.ID, err)
+	}
+	return measurePairWithPolicy(ctx, p, embedder, judge, cfg, pol, hosts.genHost, hosts.genProbe, hosts.embedProbe, log)
+}
+
+func measurePairWithPolicy(
+	ctx context.Context,
+	p materialPair,
+	embedder llm.Embedder,
+	judge pairJudge,
+	cfg reduce.Config,
+	pol policy.Policy,
+	genHost string,
+	genProbe, embProbe readiness.ProbeFunc,
+	log logger.Logger,
+) (pairMeasure, error) {
 	store := newMemoryStore("pair-"+p.ID, "")
 	store.seedCandidates(p.A, p.B)
-	pass := reduce.NewDedupePass(store, embedder, judge, cfg, log)
+	eng, err := flow.New(pol, []flow.Spec{material.Spec()})
+	if err != nil {
+		return pairMeasure{}, fmt.Errorf("pareja %q: construyendo motor de flujo: %w", p.ID, err)
+	}
+	genCause := ollama.NewTranslator(genProbe, railTimeoutCounter(judge, pol, genHost))
+	embCause := ollama.NewTranslator(embProbe, nil)
+	pass := reduce.NewDedupePass(store, embedder, judge, reduce.EngineConfig{
+		Engine:     eng,
+		Flow:       material.Kind,
+		EmbedCause: embCause,
+		JudgeCause: genCause,
+	}, cfg, log)
 
 	start := time.Now()
 	rep, err := pass.Run(ctx, store.job.JobID)
@@ -256,18 +294,30 @@ type pairsRunData struct {
 
 // runPairs mide todas las parejas. Devuelve error solo si el arnés no pudo medir.
 func runPairs(ctx context.Context, f pairsFile, model railModel, embedder llm.Embedder, cfg config.MaterialPipelineConfig, log logger.Logger, progress func(pairRun)) ([]pairRun, callStats, embedStats, error) {
-	probe := newProbeModel(model)
-	realEmbedder := &probeEmbedder{inner: embedder}
-	dedupeCfg := reduce.Config{DupHigh: cfg.DedupeHigh, DupLow: cfg.DedupeLow}
+	return runPairsWithDeps(ctx, f, railDeps{model: model, embedder: embedder, cfg: cfg, log: log}, progress)
+}
+
+// runPairsWithDeps runs all pairs using the resolved policy and host probes from deps.
+func runPairsWithDeps(ctx context.Context, f pairsFile, deps railDeps, progress func(pairRun)) ([]pairRun, callStats, embedStats, error) {
+	pol, err := resolveRailPolicy(deps)
+	if err != nil {
+		return nil, callStats{}, embedStats{}, err
+	}
+	hosts, err := resolveRailHosts(deps, pol, "material-pairs")
+	if err != nil {
+		return nil, callStats{}, embedStats{}, err
+	}
+	probe := newProbeModel(deps.model)
+	realEmbedder := &probeEmbedder{inner: deps.embedder}
+	dedupeCfg := reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}
 
 	runs := make([]pairRun, 0, len(f.Pairs))
 	for _, p := range f.Pairs {
 		run := pairRun{ID: p.ID, Category: p.Category, Label: p.Label}
-		var err error
-		if run.Real, err = measurePair(ctx, p, realEmbedder, probe, dedupeCfg, log); err != nil {
+		if run.Real, err = measurePairWithPolicy(ctx, p, realEmbedder, probe, dedupeCfg, pol, hosts.genHost, hosts.genProbe, hosts.embedProbe, deps.log); err != nil {
 			return nil, callStats{}, embedStats{}, err
 		}
-		if run.JudgeOnly, err = measurePair(ctx, p, greyZoneEmbedder{}, probe, dedupeCfg, log); err != nil {
+		if run.JudgeOnly, err = measurePairWithPolicy(ctx, p, greyZoneEmbedder{}, probe, dedupeCfg, pol, hosts.genHost, hosts.genProbe, nil, deps.log); err != nil {
 			return nil, callStats{}, embedStats{}, err
 		}
 		runs = append(runs, run)

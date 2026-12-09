@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
@@ -55,17 +56,21 @@ type memChunk struct {
 	summary    *string
 	artifacts  json.RawMessage
 	failReason string
+	reasonCode *string
 }
 
 // memoryStore guarda UN job con sus trozos y sus candidatas. Satisface el cliente
 // del riel del procesador y las interfaces de las cuatro pasadas del reduce.
 type memoryStore struct {
-	mu         sync.Mutex
-	job        m2m.PipelineJob
-	fileURL    string
-	chunks     []*memChunk
-	candidates []*m2m.CandidateRecord
-	nextCand   int
+	mu               sync.Mutex
+	job              m2m.PipelineJob
+	fileURL          string
+	chunks           []*memChunk
+	candidates       []*m2m.CandidateRecord
+	candidateReasons map[string]*string
+	nextCand         int
+	parks            int
+	resumes          []string
 
 	// Marcas de tiempo del riel, para los segundos por fase.
 	chunkedAt   time.Time // fin de la fase 0 (trozos guardados)
@@ -73,12 +78,15 @@ type memoryStore struct {
 	deliveredAt time.Time
 }
 
+var _ material.Store = (*memoryStore)(nil)
+
 // newMemoryStore crea el almacén con un job pendiente cuyo fichero es fileURL (la
 // ruta local del PDF: la «descarga» del arnés lee el disco).
 func newMemoryStore(jobID, fileURL string) *memoryStore {
 	return &memoryStore{
-		job:     m2m.PipelineJob{JobID: jobID, MaterialID: "material-" + jobID, Status: storeStatusPending},
-		fileURL: fileURL,
+		job:              m2m.PipelineJob{JobID: jobID, MaterialID: "material-" + jobID, Status: storeStatusPending},
+		fileURL:          fileURL,
+		candidateReasons: make(map[string]*string),
 	}
 }
 
@@ -86,7 +94,30 @@ func (s *memoryStore) notFound(what, id string) error {
 	return fmt.Errorf("%w: %s %s no existe (404)", m2m.ErrLearningPermanent, what, id)
 }
 
-// GetJob devuelve una copia del job con los conteos de trozos por estado.
+func cloneStrPtr(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func nonEmptyPtr(p *string) *string {
+	if p == nil || *p == "" {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func nonEmptyStrPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// GetJob returns a copy of the job with chunk counts by status and degraded chunk count.
 func (s *memoryStore) GetJob(_ context.Context, jobID string) (*m2m.PipelineJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,9 +125,20 @@ func (s *memoryStore) GetJob(_ context.Context, jobID string) (*m2m.PipelineJob,
 		return nil, s.notFound("job", jobID)
 	}
 	job := s.job
+	job.AssessmentID = cloneStrPtr(s.job.AssessmentID)
+	job.LastError = cloneStrPtr(s.job.LastError)
+	job.Outcome = cloneStrPtr(s.job.Outcome)
+	job.WaitingOn = cloneStrPtr(s.job.WaitingOn)
+	job.ReasonCode = cloneStrPtr(s.job.ReasonCode)
+	job.NextResumeAt = cloneStrPtr(s.job.NextResumeAt)
+	job.CompletedAt = cloneStrPtr(s.job.CompletedAt)
 	job.ChunkCounts = map[string]int{}
+	job.ChunksDegraded = 0
 	for _, c := range s.chunks {
 		job.ChunkCounts[c.status]++
+		if c.status == storeStatusDone && c.reasonCode != nil && strings.TrimSpace(*c.reasonCode) != "" {
+			job.ChunksDegraded++
+		}
 	}
 	return &job, nil
 }
@@ -169,9 +211,10 @@ func (s *memoryStore) chunkByID(chunkID string) *memChunk {
 	return nil
 }
 
-// SaveChunkArtifacts cierra el trozo con su resumen y sus artefactos e inserta sus
-// candidatas. Un trozo ya cerrado es un conflicto.
-func (s *memoryStore) SaveChunkArtifacts(_ context.Context, chunkID string, summary *string, artifacts json.RawMessage, candidates []m2m.CandidatePayload) error {
+// SaveChunkArtifacts closes the chunk with its summary and artifacts and inserts its
+// candidates. A closed chunk returns conflict; an invalid candidate status or
+// dropped_irrelevant without reason_code fails with ErrLearningPermanent (matching learning).
+func (s *memoryStore) SaveChunkArtifacts(_ context.Context, chunkID string, summary *string, artifacts json.RawMessage, reasonCode *string, candidates []m2m.CandidatePayload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.chunkByID(chunkID)
@@ -181,30 +224,61 @@ func (s *memoryStore) SaveChunkArtifacts(_ context.Context, chunkID string, summ
 	if c.status == storeStatusDone {
 		return m2m.ErrPipelineConflict
 	}
+	type validatedCand struct {
+		payload    json.RawMessage
+		status     string
+		reasonCode *string
+	}
+	parsed := make([]validatedCand, 0, len(candidates))
+	for _, cand := range candidates {
+		status := cand.Status
+		switch status {
+		case "", candStatusCandidate:
+			status = candStatusCandidate
+		case candStatusDroppedIrrelevant:
+			if cand.ReasonCode == nil || strings.TrimSpace(*cand.ReasonCode) == "" {
+				return fmt.Errorf("%w: status %q requiere reason_code (400)", m2m.ErrLearningPermanent, status)
+			}
+		default:
+			return fmt.Errorf("%w: status de candidata inválido %q (400)", m2m.ErrLearningPermanent, cand.Status)
+		}
+		parsed = append(parsed, validatedCand{
+			payload:    cand.Payload,
+			status:     status,
+			reasonCode: nonEmptyPtr(cand.ReasonCode),
+		})
+	}
 	c.status = storeStatusDone
 	c.summary = summary
 	c.artifacts = artifacts
-	for _, cand := range candidates {
-		s.insertCandidate(c, cand.Payload)
+	c.reasonCode = nonEmptyPtr(reasonCode)
+	for _, cand := range parsed {
+		s.insertCandidate(c, cand.payload, cand.status, cand.reasonCode)
 	}
 	return nil
 }
 
-func (s *memoryStore) insertCandidate(c *memChunk, payload json.RawMessage) *m2m.CandidateRecord {
+func (s *memoryStore) insertCandidate(c *memChunk, payload json.RawMessage, status string, reasonCode *string) *m2m.CandidateRecord {
 	s.nextCand++
+	if status == "" {
+		status = candStatusCandidate
+	}
 	rec := &m2m.CandidateRecord{
 		ID:            fmt.Sprintf("cand-%04d", s.nextCand),
 		ChunkID:       c.id,
 		ChunkSequence: c.seq,
 		Payload:       payload,
-		Status:        candStatusCandidate,
+		Status:        status,
 	}
 	s.candidates = append(s.candidates, rec)
+	if reasonCode != nil && *reasonCode != "" {
+		s.candidateReasons[rec.ID] = cloneStrPtr(reasonCode)
+	}
 	return rec
 }
 
 // MarkChunkFailed aísla un trozo; si ya está cerrado es un conflicto.
-func (s *memoryStore) MarkChunkFailed(_ context.Context, chunkID, reason string) error {
+func (s *memoryStore) MarkChunkFailed(_ context.Context, chunkID, reason string, reasonCode *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.chunkByID(chunkID)
@@ -216,12 +290,14 @@ func (s *memoryStore) MarkChunkFailed(_ context.Context, chunkID, reason string)
 	}
 	c.status = storeStatusFailed
 	c.failReason = reason
+	c.reasonCode = nonEmptyPtr(reasonCode)
 	return nil
 }
 
-// UpdateJobStatus aplica la máquina de estados del job de learning: a processing o
-// a failed desde pending o processing; done no es un destino (lo escribe la entrega);
-// la fase nunca retrocede.
+// UpdateJobStatus applies learning's job state machine: pending or processing to
+// processing or failed; done is not a PATCH target (only delivery writes done);
+// phase never regresses. Moving to processing clears waiting_on and preserves prior
+// last_error/reason_code unless lastError != nil (AR-WORKER.1).
 func (s *memoryStore) UpdateJobStatus(_ context.Context, jobID, status string, phase int16, lastError *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,7 +317,10 @@ func (s *memoryStore) UpdateJobStatus(_ context.Context, jobID, status string, p
 	if phase > s.job.Phase {
 		s.job.Phase = phase
 	}
-	s.job.LastError = lastError
+	s.job.WaitingOn = nil
+	if lastError != nil {
+		s.job.LastError = cloneStrPtr(lastError)
+	}
 	// El ancla de la fase 1 se fija una sola vez: los latidos y las reentregas
 	// vuelven a pedir processing y no deben moverla.
 	if status == storeStatusProcessing && s.job.Phase >= 1 && s.phase1Done.IsZero() {
@@ -250,11 +329,56 @@ func (s *memoryStore) UpdateJobStatus(_ context.Context, jobID, status string, p
 	return nil
 }
 
-// DeliverJob arma el borrador con las seleccionadas y cierra el job en done, fase 2,
-// en el orden de learning: una reentrega sobre un job ya entregado devuelve el mismo
-// borrador; sin seleccionadas falla con el permanente tipado (el 422 de learning); y
-// solo procede desde processing, fase 1 (lo demás es un conflicto, 409).
-func (s *memoryStore) DeliverJob(_ context.Context, jobID string) (string, int, error) {
+// ParkJob leaves the job in processing waiting for service resumption (waiting_on="service")
+// with its structured reason_code.
+func (s *memoryStore) ParkJob(_ context.Context, jobID string, phase int16, reasonCode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if jobID != s.job.JobID {
+		return s.notFound("job", jobID)
+	}
+	if strings.TrimSpace(reasonCode) == "" {
+		return fmt.Errorf("%w: reason_code vacío al aparcar (400)", m2m.ErrLearningPermanent)
+	}
+	if s.job.Status != storeStatusPending && s.job.Status != storeStatusProcessing {
+		return m2m.ErrPipelineConflict
+	}
+	s.job.Status = storeStatusProcessing
+	if phase > s.job.Phase {
+		s.job.Phase = phase
+	}
+	waiting := m2m.WaitingOnService
+	rc := reasonCode
+	s.job.WaitingOn = &waiting
+	s.job.ReasonCode = &rc
+	s.parks++
+	return nil
+}
+
+// FailJob closes the job as failed with optional last_error and reason_code, clearing waiting_on.
+func (s *memoryStore) FailJob(_ context.Context, jobID string, phase int16, lastError string, reasonCode *string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if jobID != s.job.JobID {
+		return s.notFound("job", jobID)
+	}
+	if s.job.Status != storeStatusPending && s.job.Status != storeStatusProcessing {
+		return m2m.ErrPipelineConflict
+	}
+	s.job.Status = storeStatusFailed
+	if phase > s.job.Phase {
+		s.job.Phase = phase
+	}
+	s.job.WaitingOn = nil
+	s.job.LastError = nonEmptyStrPtr(lastError)
+	s.job.ReasonCode = nonEmptyPtr(reasonCode)
+	return nil
+}
+
+// DeliverJob builds the draft from selected candidates and closes the job as done/phase 2:
+// a redelivery on an already-delivered job returns the same draft; with no selected candidates
+// it fails with the typed permanent error (422); only proceeds from processing/phase 1.
+func (s *memoryStore) DeliverJob(_ context.Context, jobID string, outcome, reasonCode *string) (string, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if jobID != s.job.JobID {
@@ -279,6 +403,9 @@ func (s *memoryStore) DeliverJob(_ context.Context, jobID string) (string, int, 
 	s.job.AssessmentID = &id
 	s.job.Status = storeStatusDone
 	s.job.Phase = 2
+	s.job.WaitingOn = nil
+	s.job.Outcome = nonEmptyPtr(outcome)
+	s.job.ReasonCode = nonEmptyPtr(reasonCode)
 	s.deliveredAt = time.Now()
 	return id, selected, nil
 }
@@ -397,6 +524,44 @@ func (s *memoryStore) delivered() bool {
 	return s.job.Status == storeStatusDone && s.job.AssessmentID != nil && *s.job.AssessmentID != ""
 }
 
+// failed reports whether the job reached the terminal failed state.
+func (s *memoryStore) failed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.job.Status == storeStatusFailed
+}
+
+// parked reports whether the job is parked waiting for service resumption.
+func (s *memoryStore) parked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.job.Status == storeStatusProcessing && s.job.WaitingOn != nil && *s.job.WaitingOn == m2m.WaitingOnService
+}
+
+// resumeForSweep simulates the rescue sweep before redelivering the event to the flow.
+func (s *memoryStore) resumeForSweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.job.ResumeCount++
+	waiting := m2m.WaitingOnService
+	s.job.WaitingOn = &waiting
+	rc := ""
+	if s.job.ReasonCode != nil {
+		rc = *s.job.ReasonCode
+	}
+	s.resumes = append(s.resumes, rc)
+}
+
+// candidateReason returns the stored reason_code for a candidate, or "" if none.
+func (s *memoryStore) candidateReason(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rc := s.candidateReasons[id]; rc != nil {
+		return *rc
+	}
+	return ""
+}
+
 // seedCandidates deja el almacén con el job en processing, fase 1, y un trozo por
 // candidata dada, cada una viva. Lo usa el modo de parejas, que entra directo a la
 // pasada de duplicadas sin pasar por las fases 0 y 1.
@@ -408,6 +573,6 @@ func (s *memoryStore) seedCandidates(payloads ...json.RawMessage) {
 	for i, p := range payloads {
 		c := &memChunk{id: fmt.Sprintf("chunk-%03d", i), seq: i, status: storeStatusDone}
 		s.chunks = append(s.chunks, c)
-		s.insertCandidate(c, p)
+		s.insertCandidate(c, p, candStatusCandidate, nil)
 	}
 }

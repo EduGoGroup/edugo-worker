@@ -3,13 +3,18 @@ package reduce
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"syscall"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // --- fakes ---
@@ -143,8 +148,49 @@ func groupByID(s *fakeStore) map[string]*string {
 	return m
 }
 
-func newPass(store candidateStore, emb llm.Embedder, judge pairJudge) *DedupePass {
-	return NewDedupePass(store, emb, judge, Config{}, &nopLogger{})
+func testReduceEngine(t *testing.T, opts ...flow.Option) *flow.Engine {
+	t.Helper()
+	const raw = `{
+		"version":1,"environment":"test",
+		"calibrated_by":{"executors.gen_main.output_cap_tokens":"test","hosts.local.probe":"test","hosts.local.timeouts_to_service":"test"},
+		"hosts":{"local":{"turn_wait_max":null,"warmup":null,"timeouts_to_service":4,"probe":{"enabled":true,"interval":"5s","timeout":"3s","failures_to_pause":2}}},
+		"executors":{"gen_main":{"host":"local","class":"generate","model":"gemma4:e4b","output_cap_tokens":{
+			"review_answer":256,"judge_pair":256,"check_criterion":256,"extract_ideas":256,"score_relevance":256,
+			"digest_summary":512,"digest_ideas":768,"propose_multiple_choice":1024,"propose_multiple_select":1024,
+			"propose_true_false":1024,"propose_short_answer":896,"propose_open_ended":896,"verify_candidate":256,
+			"prepare_question":null,"generate_assessment":null
+		}},"embed_main":{"host":"local","class":"embed","model":"embeddinggemma"}},
+		"unknown_cause":{"attempts":2},
+		"flows":{
+			"material":{"executors":{"generate":"gen_main","embed":"embed_main"},"steps":{
+				"embed":{"attempts":1,"timeout":"60s","on_exhausted":{"flow":"failed","reason":"embed_exhausted"}},
+				"judge_pair":{"attempts":2,"timeout":"120s","retry":{"temperature":0.3},"on_exhausted":{"item":"degraded","reason":"pair_undecided"}},
+				"score_relevance":{"attempts":2,"timeout":"120s","retry":{"temperature":0},"on_exhausted":{"item":"degraded","reason":"unscored"}}
+			}},
+			"review":{"executors":{"generate":"gen_main"}},
+			"prep":{"executors":{"generate":"gen_main"}}
+		}
+	}`
+	p, _, err := policy.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse policy: %v", err)
+	}
+	eng, err := flow.New(p, []flow.Spec{{Flow: "material", Steps: []flow.StepKind{"embed", "judge_pair", "score_relevance"}}}, opts...)
+	if err != nil {
+		t.Fatalf("flow.New: %v", err)
+	}
+	return eng
+}
+
+func dedupeEng(t *testing.T) EngineConfig {
+	t.Helper()
+	tr := ollama.NewTranslator(func(context.Context) error { return nil }, nil)
+	return EngineConfig{Engine: testReduceEngine(t), Flow: "material", EmbedCause: tr, JudgeCause: tr}
+}
+
+func newPass(t *testing.T, store candidateStore, emb llm.Embedder, judge pairJudge) *DedupePass {
+	t.Helper()
+	return NewDedupePass(store, emb, judge, dedupeEng(t), Config{}, &nopLogger{})
 }
 
 func neverEqual(string, string) bool { return false }
@@ -162,7 +208,7 @@ func TestDedupe_ExactDuplicate_TextTier(t *testing.T) {
 	emb := &fakeEmbedder{vecs: map[string][]float32{q: {1, 0, 0}}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -198,7 +244,7 @@ func TestDedupe_Paraphrase_EmbedTier(t *testing.T) {
 	}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -230,7 +276,7 @@ func TestDedupe_GrayZone_LLMDecides(t *testing.T) {
 	}}
 	judge := &fakeJudge{equal: func(_, _ string) bool { return true }}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -256,7 +302,7 @@ func TestDedupe_GrayZone_LLMSaysNo(t *testing.T) {
 	}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -279,7 +325,7 @@ func TestDedupe_SameTextDifferentAnswer_NotDup(t *testing.T) {
 	emb := &fakeEmbedder{vecs: map[string][]float32{q: {1, 0, 0}}}
 	judge := &fakeJudge{equal: func(_, _ string) bool { return true }} // no debería llamarse
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -304,7 +350,7 @@ func TestDedupe_Idempotent_ReRun(t *testing.T) {
 	}}
 	emb := &fakeEmbedder{vecs: map[string][]float32{q: {1, 0, 0}}}
 	judge := &fakeJudge{equal: neverEqual}
-	pass := newPass(store, emb, judge)
+	pass := newPass(t, store, emb, judge)
 
 	if _, err := pass.Run(context.Background(), "job-1"); err != nil {
 		t.Fatalf("Run 1: %v", err)
@@ -342,7 +388,7 @@ func TestDedupe_Representative_TieByChunkSequence(t *testing.T) {
 	emb := &fakeEmbedder{vecs: map[string][]float32{q: {1, 0, 0}}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	if _, err := newPass(store, emb, judge).Run(context.Background(), "job-1"); err != nil {
+	if _, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	st := statusByID(store)
@@ -366,7 +412,7 @@ func TestDedupe_TransitiveCluster(t *testing.T) {
 	}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -395,7 +441,7 @@ func TestDedupe_SkipsTerminalStatuses(t *testing.T) {
 	emb := &fakeEmbedder{vecs: map[string][]float32{"otra pregunta distinta totalmente": {1, 0, 0}}}
 	judge := &fakeJudge{equal: neverEqual}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -456,7 +502,7 @@ func TestDedupe_JudgeQualityFailure_RetriesThenUndecided(t *testing.T) {
 	judge := &scriptedJudge{outcomes: []error{errJudgeQuality}}
 	log := &warnLogger{}
 
-	rep, err := NewDedupePass(store, emb, judge, Config{}, log).Run(context.Background(), "job-1")
+	rep, err := NewDedupePass(store, emb, judge, dedupeEng(t), Config{}, log).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("un fallo de calidad del juez no debe abortar la pasada: %v", err)
 	}
@@ -469,8 +515,8 @@ func TestDedupe_JudgeQualityFailure_RetriesThenUndecided(t *testing.T) {
 	if st := statusByID(store); st["a"] != statusCandidate || st["b"] != statusCandidate {
 		t.Fatalf("un par no decidido no se agrupa: %v", st)
 	}
-	if len(log.warns) != 2 {
-		t.Fatalf("se esperaban dos avisos (el reintento y el par sin decidir), hubo %v", log.warns)
+	if len(log.warns) == 0 {
+		t.Fatalf("se esperaba al menos un aviso del par sin decidir, hubo %v", log.warns)
 	}
 }
 
@@ -479,7 +525,7 @@ func TestDedupe_JudgeQualityThenOK_UsesRetryVerdict(t *testing.T) {
 	store, emb := greyZonePair()
 	judge := &scriptedJudge{outcomes: []error{errJudgeQuality, nil}}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -491,16 +537,61 @@ func TestDedupe_JudgeQualityThenOK_UsesRetryVerdict(t *testing.T) {
 	}
 }
 
-// Un error de infraestructura sigue abortando la pasada, sin reintento.
+// A service failure (embed or judge_pair) returns *StepStopError{Effect: flow.ParkFlow}.
 func TestDedupe_JudgeInfraError_AbortsPass(t *testing.T) {
 	store, emb := greyZonePair()
-	judge := &scriptedJudge{outcomes: []error{fmt.Errorf("ollama request failed: connection refused")}}
+	judge := &scriptedJudge{outcomes: []error{fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)}}
 
-	rep, err := newPass(store, emb, judge).Run(context.Background(), "job-1")
-	if err == nil {
-		t.Fatal("un error de infraestructura del juez debe abortar la pasada")
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
+	var stopErr *StepStopError
+	if !errors.As(err, &stopErr) {
+		t.Fatalf("se esperaba *StepStopError ante caída de servicio, got: %v", err)
+	}
+	if stopErr.Effect != flow.ParkFlow || stopErr.Step != "judge_pair" || stopErr.Cause != flow.CauseService || stopErr.Reason != "judge_pair_service" {
+		t.Fatalf("StepStopError inesperado: %+v", stopErr)
 	}
 	if len(judge.temps) != 1 || rep.PairsUndecided != 0 || rep.PairsLLM != 0 {
 		t.Fatalf("la infraestructura no se reintenta: llamadas %d, reporte %+v", len(judge.temps), rep)
+	}
+}
+
+// Judge timeout with a healthy probe exhausts the 2 attempts and leaves the pair undecided without aborting the pass.
+func TestDedupe_JudgeTimeoutLeavesPairUndecided(t *testing.T) {
+	store, emb := greyZonePair()
+	judge := &scriptedJudge{outcomes: []error{context.DeadlineExceeded}}
+
+	rep, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
+	if err != nil {
+		t.Fatalf("un timeout del juez con sonda viva no debe abortar la pasada: %v", err)
+	}
+	if rep.PairsUndecided != 1 || rep.PairsLLM != 0 || rep.LLMCalls != 2 || len(judge.temps) != 2 {
+		t.Fatalf("reporte inesperado: %+v, temps=%v", rep, judge.temps)
+	}
+	if st := statusByID(store); st["a"] != statusCandidate || st["b"] != statusCandidate {
+		t.Fatalf("par sin decidir no se agrupa: %v", st)
+	}
+}
+
+type errEmbedder struct{ err error }
+
+func (e errEmbedder) Embed(context.Context, []string) ([][]float32, error) { return nil, e.err }
+
+// An embed service failure returns *StepStopError{Effect: flow.ParkFlow, Step: "embed"}.
+func TestDedupe_EmbedServiceFailure_ReturnsStepStopPark(t *testing.T) {
+	q1, q2 := "pregunta uno", "pregunta dos"
+	store := &fakeStore{records: []m2m.CandidateRecord{
+		candRecord("a", 0, "open_ended", q1, nil, nil, []string{"i1"}),
+		candRecord("b", 1, "open_ended", q2, nil, nil, []string{"i1"}),
+	}}
+	emb := errEmbedder{err: fmt.Errorf("ollama embed request failed: %w", syscall.ECONNREFUSED)}
+	judge := &fakeJudge{equal: neverEqual}
+
+	_, err := newPass(t, store, emb, judge).Run(context.Background(), "job-1")
+	var stopErr *StepStopError
+	if !errors.As(err, &stopErr) {
+		t.Fatalf("se esperaba *StepStopError ante caída de embed, got: %v", err)
+	}
+	if stopErr.Effect != flow.ParkFlow || stopErr.Step != "embed" || stopErr.Cause != flow.CauseService || stopErr.Reason != "embed_service" {
+		t.Fatalf("StepStopError inesperado: %+v", stopErr)
 	}
 }

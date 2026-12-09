@@ -211,6 +211,7 @@ func TestLearningPipelineClient_SaveChunkArtifacts_OK(t *testing.T) {
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
 	err := c.SaveChunkArtifacts(context.Background(), "ch-1", &summary,
 		json.RawMessage(`{"key":"val"}`),
+		nil,
 		[]CandidatePayload{{Payload: json.RawMessage(`{"question":"¿?"}`)}},
 	)
 	if err != nil {
@@ -225,7 +226,7 @@ func TestLearningPipelineClient_SaveChunkArtifacts_409Conflict(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	err := c.SaveChunkArtifacts(context.Background(), "ch-1", nil, nil, nil)
+	err := c.SaveChunkArtifacts(context.Background(), "ch-1", nil, nil, nil, nil)
 	if !errors.Is(err, ErrPipelineConflict) {
 		t.Fatalf("esperaba ErrPipelineConflict, got: %v", err)
 	}
@@ -401,7 +402,7 @@ func TestLearningPipelineClient_DeliverJob_OK(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	id, n, err := c.DeliverJob(context.Background(), "job-1")
+	id, n, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 	if err != nil {
 		t.Fatalf("DeliverJob falló: %v", err)
 	}
@@ -419,7 +420,7 @@ func TestLearningPipelineClient_DeliverJob_422Permanent(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	_, _, err := c.DeliverJob(context.Background(), "job-1")
+	_, _, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 	if !errors.Is(err, ErrLearningPermanent) {
 		t.Fatalf("esperaba ErrLearningPermanent, got: %v", err)
 	}
@@ -449,7 +450,7 @@ func TestLearningPipelineClient_DeliverJob_422NoSelected(t *testing.T) {
 			defer srv.Close()
 
 			c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-			_, _, err := c.DeliverJob(context.Background(), "job-1")
+			_, _, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 			if !errors.Is(err, ErrLearningPermanent) {
 				t.Fatalf("un 422 de la entrega es permanente, got: %v", err)
 			}
@@ -465,7 +466,73 @@ func TestLearningPipelineClient_DeliverJob_422NoSelected(t *testing.T) {
 
 func TestLearningPipelineClient_DeliverJob_EmptyJobID(t *testing.T) {
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: "http://unused", TokenProvider: staticToken{"tok"}})
-	if _, _, err := c.DeliverJob(context.Background(), ""); err == nil {
+	if _, _, err := c.DeliverJob(context.Background(), "", nil, nil); err == nil {
 		t.Fatal("job_id vacío debería fallar sin llamar a la red")
+	}
+}
+
+func TestLearningPipelineClient_GetJob_ChunksDegraded(t *testing.T) {
+	cases := []struct {
+		name         string
+		body         string
+		wantDegraded int
+		wantCounts   map[string]int
+	}{
+		{
+			name: "non-zero chunks_degraded alongside chunk_counts",
+			body: `{
+				"job_id": "job-deg-1",
+				"material_id": "mat-1",
+				"material_title": "Fracciones",
+				"status": "processing",
+				"phase": 1,
+				"chunk_counts": {"done": 3, "failed": 1},
+				"chunks_degraded": 2,
+				"created_at": "2026-12-09T15:00:00Z",
+				"updated_at": "2026-12-09T15:05:00Z"
+			}`,
+			wantDegraded: 2,
+			wantCounts:   map[string]int{"done": 3, "failed": 1},
+		},
+		{
+			name: "zero chunks_degraded",
+			body: `{
+				"job_id": "job-deg-0",
+				"material_id": "mat-1",
+				"material_title": "Fracciones",
+				"status": "processing",
+				"phase": 1,
+				"chunk_counts": {"done": 4},
+				"chunks_degraded": 0,
+				"created_at": "2026-12-09T15:00:00Z",
+				"updated_at": "2026-12-09T15:05:00Z"
+			}`,
+			wantDegraded: 0,
+			wantCounts:   map[string]int{"done": 4},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
+			got, err := c.GetJob(context.Background(), "job-deg")
+			if err != nil {
+				t.Fatalf("GetJob failed: %v", err)
+			}
+			if got.ChunksDegraded != tc.wantDegraded {
+				t.Fatalf("ChunksDegraded = %d, want %d", got.ChunksDegraded, tc.wantDegraded)
+			}
+			for status, wantCount := range tc.wantCounts {
+				if got.ChunkCounts[status] != wantCount {
+					t.Errorf("ChunkCounts[%q] = %d, want %d", status, got.ChunkCounts[status], wantCount)
+				}
+			}
+		})
 	}
 }
