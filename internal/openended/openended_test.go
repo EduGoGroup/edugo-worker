@@ -9,10 +9,10 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 )
 
-// mockProvider son los pasos del test: CheckCriterion consulta met por texto de
-// criterio (ausente ⇒ incorrect) y cuenta las llamadas para verificar «una por
-// criterio». ExtractIdeas devuelve ideas, o se degrada (extractDegraded), o corta
-// (extractErr); gotIdeas guarda las ExtractedIdeas que recibió cada criterio.
+// mockProvider is the test's steps: CheckCriterion looks up met by criterion text
+// (absent ⇒ incorrect) and counts the calls to verify «one per criterion».
+// ExtractIdeas returns ideas, or degrades (extractDegraded), or aborts (extractErr);
+// gotIdeas stores the ExtractedIdeas each criterion received.
 type mockProvider struct {
 	met       map[string]bool
 	calls     int
@@ -228,14 +228,14 @@ func TestGrade_ExtraccionVacia_CaeARaw(t *testing.T) {
 	}
 }
 
-// TestGrade_ExtraccionError_NoRompeYCaeARaw verifica que una extracción agotada (el paso
-// extract_ideas degradado) NO detiene la corrección: se cae a la respuesta cruda
-// (ExtractedIdeas nil) y los criterios siguen normal (D-045.9, fallback seguro).
+// TestGrade_ExtraccionError_NoRompeYCaeARaw verifies that an exhausted extraction (the
+// degraded extract_ideas step) does NOT stop grading: it falls back to the raw answer
+// (ExtractedIdeas nil) and the criteria proceed as normal (D-045.9, safe fallback).
 func TestGrade_ExtraccionError_NoRompeYCaeARaw(t *testing.T) {
 	criteria := []string{"c1", "c2"}
 	prov := &mockProvider{
 		met:             map[string]bool{"c1": true, "c2": true},
-		extractDegraded: true, // la extracción se agota
+		extractDegraded: true, // the extraction is exhausted
 	}
 	res, err := Grade(context.Background(), prov, fotosintesis(criteria))
 	if err != nil {
@@ -257,8 +257,9 @@ func TestGrade_ExtraccionError_NoRompeYCaeARaw(t *testing.T) {
 	}
 }
 
-// Un error del paso de criterio detiene la corrección: se propaga envuelto y los
-// criterios siguientes no se piden (el reintento es del paso check_criterion del motor).
+// An error in the criterion step stops grading: it is propagated wrapped and the
+// following criteria are not requested (the retry belongs to the engine's check_criterion
+// step).
 func TestGrade_CriterionErrorStopsGrading(t *testing.T) {
 	boom := errors.New("paso agotado")
 	m := &mockProvider{critError: boom}
@@ -268,8 +269,8 @@ func TestGrade_CriterionErrorStopsGrading(t *testing.T) {
 	}
 }
 
-// Un error de la extracción (no su degradación) detiene la corrección antes del primer
-// criterio: es un aparcamiento del flujo (servicio), no «no cumple».
+// An error in the extraction (not its degradation) stops grading before the first
+// criterion: it parks the flow (service), it is not «no cumple».
 func TestGrade_ExtractionErrorStopsGrading(t *testing.T) {
 	boom := errors.New("servicio caído")
 	m := &mockProvider{extractErr: boom}

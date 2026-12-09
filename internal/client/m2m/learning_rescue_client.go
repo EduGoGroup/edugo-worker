@@ -31,20 +31,20 @@ const (
 	RescueCauseData    = "data"
 )
 
-// FailureReporter es lo que usan los avisos a learning: *LearningRescueClient la
-// satisface.
+// FailureReporter is what the reports to learning use: *LearningRescueClient satisfies
+// it.
 type FailureReporter interface {
 	Report(ctx context.Context, req FailureReportRequest) (FailureReportResponse, error)
 }
 
-// failureReportTimeout es el tope de un aviso, con su contexto propio.
+// failureReportTimeout is the cap on a report, with its own context.
 const failureReportTimeout = 10 * time.Second
 
-// MaxReportErrorBytes es el tope del texto de error que viaja en un aviso.
+// MaxReportErrorBytes is the cap on the error text that travels in a report.
 const MaxReportErrorBytes = 1024
 
-// SendReport avisa con un contexto propio: la cancelación del mensaje (apagado del
-// worker) no corta el aviso. Lo usan el decorador de la cola y los flujos.
+// SendReport reports with its own context: the message's cancellation (worker shutdown)
+// does not cut the report. The queue decorator and the flows use it.
 func SendReport(ctx context.Context, r FailureReporter, req FailureReportRequest) (FailureReportResponse, error) {
 	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureReportTimeout)
 	defer cancel()
@@ -52,7 +52,7 @@ func SendReport(ctx context.Context, r FailureReporter, req FailureReportRequest
 	return r.Report(reportCtx, req)
 }
 
-// CapUTF8 acota s a limit bytes sin partir una runa.
+// CapUTF8 caps s at limit bytes without splitting a rune.
 func CapUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
@@ -75,9 +75,9 @@ type FailureReportRequest struct {
 	TargetID   string `json:"target_id"`
 	Kind       string `json:"kind"`
 	CauseClass string `json:"cause_class,omitempty"`
-	// CauseDetail es la causa fina (quality, time, service, data, unknown): learning
-	// deriva de ella la clase (service da service; las demás, data) y la guarda en la
-	// fila. Vacía, como antes de la AR-WORKER.1.
+	// CauseDetail is the fine-grained cause (quality, time, service, data, unknown): learning
+	// derives the class from it (service gives service; the rest, data) and stores it in the
+	// row. Empty, as before AR-WORKER.1.
 	CauseDetail string `json:"cause_detail,omitempty"`
 	Error       string `json:"error,omitempty"`
 }

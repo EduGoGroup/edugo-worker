@@ -15,18 +15,18 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/shortanswer"
 )
 
-// reviewLanguage es el idioma de los prompts de la revisión.
+// reviewLanguage is the language of the review prompts.
 const reviewLanguage = "es"
 
-// answerOutcome es la revisión de una respuesta con el último error del paso que la paró.
+// answerOutcome is the review of an answer together with the last error of the step that stopped it.
 type answerOutcome struct {
 	ReviewLaneResult
 	stopErr error
 }
 
-// modelSteps hace las llamadas al modelo de UNA respuesta como pasos del motor. Ningún
-// paso del modelo devuelve Fatal: un 4xx del proveedor (dato) gasta sus intentos y la
-// respuesta va a la docente, nunca a ChildFailed.
+// modelSteps makes the model calls of ONE answer as engine steps. No model step returns
+// Fatal: a provider 4xx (data) spends its attempts and the answer goes to the teacher,
+// never to ChildFailed.
 type modelSteps struct {
 	eng  *flow.Engine
 	ex   Executor
@@ -34,9 +34,9 @@ type modelSteps struct {
 	log  logger.Logger
 }
 
-// childResult convierte la respuesta de una llamada de un paso del hijo en el resultado
-// de un intento: dato se reintenta como cualquier otra causa, así que al agotarse la
-// respuesta va a la docente (la tabla del §2 no tiene «child: failed»).
+// childResult turns the response of a child step's call into the result of an attempt:
+// data is retried like any other cause, so once attempts run out the answer goes to the
+// teacher (the §2 table has no «child: failed»).
 func childResult[T any](ctx context.Context, tr flow.Translator, v T, err error) flow.Result[T] {
 	r := flow.FromError(ctx, tr, v, err)
 	if r.Outcome == flow.Fatal {
@@ -45,8 +45,8 @@ func childResult[T any](ctx context.Context, tr flow.Translator, v T, err error)
 	return r
 }
 
-// retryNote deja dicho en el log que el reintento por API no lleva su temperatura: el
-// proveedor de pago nunca la mandó, así que repite la misma petición.
+// retryNote states in the log that the API retry does not carry its own temperature: the
+// paid provider never sent it, so it repeats the same request.
 func (s modelSteps) retryNote(step flow.StepKind, at flow.Attempt) {
 	if at.N > 1 && s.ex.Mode == modeAPI {
 		s.log.Info("reintento por API sin temperatura propia (el proveedor no la envía)",
@@ -54,7 +54,7 @@ func (s modelSteps) retryNote(step flow.StepKind, at flow.Attempt) {
 	}
 }
 
-// stop convierte un paso que no siguió en la parada de la respuesta.
+// stop turns a step that did not proceed into the stop of the answer.
 func stop[T any](st flow.Settled[T]) *StopError {
 	end, ok := st.End()
 	if !ok {
@@ -80,7 +80,7 @@ func (s modelSteps) reviewAnswer(ctx context.Context, req llm.ReviewRequest) (ll
 	return st.Value, nil
 }
 
-// JudgePair satisface shortanswer.PairJudge con el paso judge_pair.
+// JudgePair satisfies shortanswer.PairJudge with the judge_pair step.
 func (s modelSteps) JudgePair(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
 	st := flow.Run(ctx, s.eng, Kind, flow.StepFunc[llm.PairEquivalenceRequest, llm.ReviewResult]{K: StepJudgePair,
 		Fn: func(ctx context.Context, in llm.PairEquivalenceRequest, at flow.Attempt) flow.Result[llm.ReviewResult] {
@@ -98,8 +98,8 @@ func (s modelSteps) JudgePair(ctx context.Context, req llm.PairEquivalenceReques
 	return st.Value, nil
 }
 
-// ExtractIdeas satisface openended.Steps con el paso extract_ideas: agotado, se degrada
-// (la corrección sigue con la respuesta cruda); servicio o apagado, para.
+// ExtractIdeas satisfies openended.Steps with the extract_ideas step: once exhausted it
+// degrades (grading continues with the raw answer); on service or shutdown, it stops.
 func (s modelSteps) ExtractIdeas(ctx context.Context, req llm.ExtractIdeasRequest) ([]string, bool, error) {
 	st := flow.Run(ctx, s.eng, Kind, flow.StepFunc[llm.ExtractIdeasRequest, []string]{K: StepExtractIdeas,
 		Fn: func(ctx context.Context, in llm.ExtractIdeasRequest, _ flow.Attempt) flow.Result[[]string] {
@@ -118,7 +118,7 @@ func (s modelSteps) ExtractIdeas(ctx context.Context, req llm.ExtractIdeasReques
 	}
 }
 
-// CheckCriterion satisface openended.Steps con el paso check_criterion.
+// CheckCriterion satisfies openended.Steps with the check_criterion step.
 func (s modelSteps) CheckCriterion(ctx context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
 	st := flow.Run(ctx, s.eng, Kind, flow.StepFunc[llm.CriterionCheckRequest, llm.ReviewResult]{K: StepCheckCriterion,
 		Fn: func(ctx context.Context, in llm.CriterionCheckRequest, at flow.Attempt) flow.Result[llm.ReviewResult] {
@@ -136,9 +136,9 @@ func (s modelSteps) CheckCriterion(ctx context.Context, req llm.CriterionCheckRe
 	return st.Value, nil
 }
 
-// resolveAnswer revisa una respuesta y mide lo que costó. Una en blanco se resuelve por
-// regla, sin modelo. Si no, elige el carril, revalida el veredicto y escala los puntos.
-// Devuelve el desenlace del motor si la respuesta paró.
+// resolveAnswer reviews an answer and measures what it cost. A blank one is resolved by
+// rule, without the model. Otherwise it picks the lane, revalidates the verdict and
+// scales the points. It returns the engine's outcome if the answer stopped.
 func resolveAnswer(ctx context.Context, eng *flow.Engine, ex Executor, ans m2m.PendingAnswer, log logger.Logger) (answerOutcome, *flow.ChildEnd) {
 	start := time.Now()
 	prov := newMeteredProvider(ex.Provider, log, ans.AnswerID)
@@ -180,10 +180,10 @@ func resolveUnmetered(ctx context.Context, steps modelSteps, ans m2m.PendingAnsw
 	return out, nil
 }
 
-// reviewOne elige el carril según el prep (plan 042 F3c) y revisa: corta con prep de
-// lista ⇒ carril triturado (match determinista + pares); larga con criterios ⇒ uno por
-// criterio; si no, juicio global (con el prompt enriquecido por el prep o el
-// answer_spec). Devuelve el carril también cuando para.
+// reviewOne picks the lane according to the prep (plan 042 F3c) and reviews: short with a
+// list prep ⇒ shredded lane (deterministic match + pairs); long with criteria ⇒ one per
+// criterion; otherwise global judgment (with the prompt enriched by the prep or the
+// answer_spec). It returns the lane also when it stops.
 func reviewOne(ctx context.Context, steps modelSteps, ans m2m.PendingAnswer, log logger.Logger) (llm.ReviewResult, ReviewLane, error) {
 	prep := parsePrep(log, ans)
 
@@ -243,7 +243,7 @@ func reviewOne(ctx context.Context, steps modelSteps, ans m2m.PendingAnswer, log
 	if err != nil {
 		return res, ReviewLaneGlobal, err
 	}
-	// El número no es el del modelo: sale del veredicto (P8).
+	// The number is not the model's: it comes from the verdict (P8).
 	res.Score = verdictFraction(res.Verdict)
 	return res, ReviewLaneGlobal, nil
 }
@@ -255,15 +255,15 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// writeIn es lo que escribe write_review: la revisión de una respuesta.
+// writeIn is what write_review writes: the review of an answer.
 type writeIn struct {
 	answerID string
 	review   m2m.AnswerReviewRequest
 }
 
-// runChild revisa una respuesta pendiente y escribe su revisión. Una respuesta que el
-// modelo no pudo corregir acaba en espera de la docente; el registro (write_mark) la
-// marca antes de pasar a la siguiente.
+// runChild reviews a pending answer and writes its review. An answer the model could not
+// grade ends up waiting for the teacher; the record step (write_mark) marks it before
+// moving on to the next one.
 func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m.PendingAnswer) flow.ChildEnd {
 	return func(ctx context.Context, ans m2m.PendingAnswer) flow.ChildEnd {
 		out, end := resolveAnswer(ctx, f.eng, ex, ans, f.log)
@@ -293,7 +293,7 @@ func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m
 			return end
 		}
 		if !st.Value {
-			// Manda la docente (menor 2): ya calificó la respuesta; se da por hecha.
+			// The teacher wins (minor 2): the answer is already graded, so it counts as done.
 			f.log.Info("la docente ya calificó la respuesta, no se escribe la de la IA",
 				"attempt_id", attemptID, "answer_id", ans.AnswerID)
 			return flow.ChildEnd{State: flow.ChildDone}
@@ -311,9 +311,9 @@ func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m
 	}
 }
 
-// markStep es el registro del hijo (write_mark): escribe la marca solo de una respuesta
-// que va a la docente (en espera; también fallida, por defensa) y deja su motivo en
-// marks. Una respuesta hecha no escribe nada.
+// markStep is the child's record step (write_mark): it writes the mark only for an answer
+// that goes to the teacher (waiting; also failed, as a safeguard) and leaves its reason in
+// marks. A finished answer writes nothing.
 func (f *Flow) markStep(attemptID string, marks map[string]string) flow.Step[flow.Ended[m2m.PendingAnswer], struct{}] {
 	return flow.StepFunc[flow.Ended[m2m.PendingAnswer], struct{}]{K: StepWriteMark,
 		Fn: func(ctx context.Context, in flow.Ended[m2m.PendingAnswer], _ flow.Attempt) flow.Result[struct{}] {

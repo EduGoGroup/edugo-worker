@@ -10,14 +10,14 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 )
 
-// releaseClaimTimeout es el tope de la liberación del candado, con un contexto propio que
-// no hereda la cancelación del mensaje (bug 0138).
+// releaseClaimTimeout is the cap on releasing the lock, with its own context that does
+// not inherit the message's cancellation (bug 0138).
 const releaseClaimTimeout = 5 * time.Second
 
-// reportFailure avisa a learning, una sola vez por ejecución (menor 3), cómo acabó el
-// intento: detail es la causa fina (quality, time, service, data, unknown); la clase sale
-// de ella (service con service; las demás, data). Es de mejor esfuerzo: si se pierde, el
-// intento sale huérfano y el barrido lo republica.
+// reportFailure tells learning, once per run (minor 3), how the attempt ended: detail is
+// the fine-grained cause (quality, time, service, data, unknown); the class derives from
+// it (service for service; the rest, data). It is best-effort: if it is lost, the attempt
+// is left orphaned and the sweep republishes it.
 func (f *Flow) reportFailure(ctx context.Context, attemptID string, detail flow.Cause, reason flow.Reason, msg string) {
 	if f.reporter == nil {
 		return
@@ -44,13 +44,13 @@ func (f *Flow) reportFailure(ctx context.Context, attemptID string, detail flow.
 		"reason", string(reason), "status", out.Status)
 }
 
-// reportNotApplicable avisa «no aplica» (la IA apagada en la escuela).
+// reportNotApplicable reports «no aplica» (AI turned off at the school).
 func (f *Flow) reportNotApplicable(ctx context.Context, attemptID string) {
 	processor.ReportNotApplicable(ctx, f.reporter, f.log, m2m.RescueTargetAttempt, attemptID)
 }
 
-// markCause saca la causa fina de una marca del motor (`<paso>_<causa>`): la última
-// palabra, si es una causa cerrada; si no, unknown.
+// markCause extracts the fine-grained cause from an engine mark (`<step>_<cause>`): the
+// last word, if it is a closed cause; otherwise unknown.
 func markCause(reason string) flow.Cause {
 	i := strings.LastIndex(reason, "_")
 	if i < 0 {
@@ -63,8 +63,8 @@ func markCause(reason string) flow.Cause {
 	return flow.CauseUnknown
 }
 
-// releaseClaim suelta el candado de mejor esfuerzo, con un contexto propio y tope
-// releaseClaimTimeout. Un fallo se loguea: el candado vence solo en learning.
+// releaseClaim releases the lock on a best-effort basis, with its own context and the
+// releaseClaimTimeout cap. A failure is logged: the lock expires on its own in learning.
 func (f *Flow) releaseClaim(ctx context.Context, attemptID, reason string) {
 	relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseClaimTimeout)
 	defer cancel()

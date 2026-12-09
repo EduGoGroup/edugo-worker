@@ -14,8 +14,8 @@
 //     de pares dup/no_dup en español, calcula el coseno de cada par y reporta los
 //     umbrales dup_high/dup_low, la zona gris y la separación por modelo candidato.
 //
-//   - mode=bank (AR-INF.1): pasa el banco etiquetado de learning por el carril de
-//     corrección real (review.ReviewAnswerLane) y saca una tabla por categoría.
+//   - mode=bank (AR-INF.1): runs learning's labeled bank through the real grading lane
+//     (review.ReviewAnswerLane) and outputs a table per category.
 //
 //   - mode=material (AR-IA.3): pasa cada PDF de los casos por el procesador real del
 //     riel material→evaluación, montado sobre un almacén en memoria, y cuenta la

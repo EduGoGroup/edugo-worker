@@ -28,16 +28,16 @@ var ErrLearningPermanent = errors.New("learning respondió error permanente (4xx
 // en el plan 040 F4.
 var ErrClaimConflict = errors.New("intento no reclamable por la IA (candado ajeno vigente o ya completado)")
 
-// ErrAnswerNotReviewable marca el 409 ATTEMPT_ANSWER_NOT_REVIEWABLE de la escritura de
-// la IA: la docente ya calificó la respuesta (o su tipo no lo corrige la IA). Manda la
-// docente: el flujo da la respuesta por hecha sin escribir. Envuelve ErrLearningPermanent.
+// ErrAnswerNotReviewable marks the 409 ATTEMPT_ANSWER_NOT_REVIEWABLE of the AI's write:
+// the teacher already graded the answer (or its type is not graded by the AI). The
+// teacher wins: the flow treats the answer as done without writing. It wraps ErrLearningPermanent.
 var ErrAnswerNotReviewable = fmt.Errorf("%w: la respuesta ya no la revisa la IA", ErrLearningPermanent)
 
-// ErrPointsOutOfRange marca el 400 INVALID_POINTS_AWARDED de la escritura: los puntos que
-// propuso el modelo no caben en la pregunta. Envuelve ErrLearningPermanent.
+// ErrPointsOutOfRange marks the 400 INVALID_POINTS_AWARDED of the write: the points the
+// model proposed do not fit the question. It wraps ErrLearningPermanent.
 var ErrPointsOutOfRange = fmt.Errorf("%w: puntos fuera de rango", ErrLearningPermanent)
 
-// Códigos del cuerpo de error de learning que tienen centinela propio.
+// Codes of learning's error body that have their own sentinel.
 const (
 	codeAnswerNotReviewable = "ATTEMPT_ANSWER_NOT_REVIEWABLE"
 	codeInvalidPoints       = "INVALID_POINTS_AWARDED"
@@ -76,9 +76,9 @@ type PendingAnswer struct {
 	// (HU-INF.5); learning lo sirve desde la HU-INF.2.
 	AnswerSpec json.RawMessage `json:"answer_spec,omitempty"`
 
-	// AIReviewReason es la marca de una respuesta que la IA ya no corrige: el motivo
-	// del motor (`review_answer_quality`, `check_criterion_time`…). Vacía si no tiene
-	// marca. El flujo de revisión salta las marcadas (AR-WORKER.1, HU-WORKER.2).
+	// AIReviewReason is the mark of an answer the AI no longer grades: the engine's reason
+	// (`review_answer_quality`, `check_criterion_time`…). Empty if it has no mark. The
+	// review flow skips the marked ones (AR-WORKER.1, HU-WORKER.2).
 	AIReviewReason string `json:"ai_review_reason,omitempty"`
 }
 
@@ -175,9 +175,9 @@ func (c *LearningClient) PostAnswerReview(ctx context.Context, attemptID, answer
 	return out, nil
 }
 
-// MarkAnswerReason marca una respuesta pendiente con el motivo por el que la IA la deja
-// para la docente (204). 404: la respuesta no es del intento; 409: ya no está pending.
-// Ambos son ErrLearningPermanent.
+// MarkAnswerReason marks a pending answer with the reason the AI leaves it for the
+// teacher (204). 404: the answer does not belong to the attempt; 409: it is no longer
+// pending. Both are ErrLearningPermanent.
 func (c *LearningClient) MarkAnswerReason(ctx context.Context, attemptID, answerID, reasonCode string) error {
 	if attemptID == "" || answerID == "" {
 		return fmt.Errorf("attempt_id/answer_id vacío")
@@ -351,8 +351,8 @@ func (c *LearningClient) do(ctx context.Context, method, url string, body any, o
 	return nil
 }
 
-// permanentSentinel elige el centinela de un 4xx por el código del cuerpo de learning
-// (`{"code":…}`), no por el texto.
+// permanentSentinel picks the sentinel of a 4xx by the code in learning's body
+// (`{"code":…}`), not by the text.
 func permanentSentinel(status int, body []byte) error {
 	var e struct {
 		Code string `json:"code"`

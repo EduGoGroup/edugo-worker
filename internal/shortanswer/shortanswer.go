@@ -40,19 +40,19 @@ type GradeInput struct {
 	Language string
 }
 
-// PairJudge pide al modelo la equivalencia binaria de UN par. El flujo de revisión
-// pasa uno respaldado por el motor: su paso judge_pair lleva los intentos, la
-// temperatura del reintento y la revalidación del veredicto. Un error detiene la
-// corrección y Grade lo devuelve envuelto, sin reinterpretarlo.
+// PairJudge asks the model for the binary equivalence of ONE pair. The review flow passes
+// one backed by the engine: its judge_pair step carries the attempts, the retry
+// temperature and the verdict revalidation. An error stops grading and Grade returns it
+// wrapped, without reinterpreting it.
 type PairJudge interface {
 	JudgePair(ctx context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error)
 }
 
-// llmPairStrategy adapta el juez de pares a la interfaz textmatch.Strategy (D-045.5):
-// así el juicio semántico es "una estrategia más" (inyectada, DIP) sin que textmatch
-// dependa de infra/red. NO se mete en la cascada del SetMatcher —eso dispararía el LLM
-// por cada candidato de cada ítem—; el worker la invoca a mano en la fase de escalado,
-// una vez por ítem faltante.
+// llmPairStrategy adapts the pair judge to the textmatch.Strategy interface (D-045.5):
+// this way semantic judgment is "one more strategy" (injected, DIP) without textmatch
+// depending on infra/network. It is NOT put in the SetMatcher cascade —that would fire
+// the LLM for every candidate of every item—; the worker invokes it by hand in the
+// escalation phase, once per missing item.
 type llmPairStrategy struct {
 	judge        PairJudge
 	questionText string
@@ -62,9 +62,9 @@ type llmPairStrategy struct {
 // Name identifica la estrategia (procedencia en Result.Strategy).
 func (llmPairStrategy) Name() string { return "llm-pair" }
 
-// Compare pide al juez la equivalencia binaria del par y la mapea a un
-// textmatch.Result: VerdictCorrect ⇒ Match/1.0, cualquier otro ⇒ NoMatch/0.0. El
-// veredicto ya viene revalidado por el paso; su error se propaga tal cual.
+// Compare asks the judge for the binary equivalence of the pair and maps it to a
+// textmatch.Result: VerdictCorrect ⇒ Match/1.0, anything else ⇒ NoMatch/0.0. The verdict
+// already arrives revalidated by the step; its error is propagated as is.
 func (s llmPairStrategy) Compare(ctx context.Context, expected, candidate string) (textmatch.Result, error) {
 	res, err := s.judge.JudgePair(ctx, llm.PairEquivalenceRequest{
 		QuestionText: s.questionText,
@@ -81,19 +81,19 @@ func (s llmPairStrategy) Compare(ctx context.Context, expected, candidate string
 	return textmatch.Result{Outcome: textmatch.OutcomeNoMatch, Confidence: 0.0, Evidence: res.Feedback, Strategy: "llm-pair"}, nil
 }
 
-// Grade ejecuta el carril triturado y devuelve un ReviewResult BINARIO. Flujo en dos
-// fases (D-045.5), preservando el costo del LLM:
-//  1. Fase determinista: SetMatcher(Lenient) con cascada exacto→fuzzy cubre los ítems
-//     que aparecen tal cual o con typos rescatables, SIN una sola llamada al modelo.
-//  2. Fase de escalado: por cada ítem SIN cubrir se arma el pool de candidatos con los
-//     tokens sobrantes, se elige el mejor por distancia de edición (solo rankea) y se
-//     hace UNA llamada binaria al LLM. Sin candidato sobrante ⇒ el ítem falta, sin
-//     llamada (no se adivina).
-//  3. Recomposición: todos los ítems presentes ⇒ correct/1.0; falta alguno ⇒
-//     incorrect/0.0 con feedback de qué faltó.
+// Grade runs the shredded lane and returns a BINARY ReviewResult. Flow in two phases
+// (D-045.5), preserving the LLM cost:
+//  1. Deterministic phase: SetMatcher(Lenient) with an exact→fuzzy cascade covers the
+//     items that appear verbatim or with recoverable typos, WITHOUT a single model call.
+//  2. Escalation phase: for each UNCOVERED item the candidate pool is built from the
+//     leftover tokens, the best one is chosen by edit distance (ranking only) and ONE
+//     binary call is made to the LLM. No leftover candidate ⇒ the item is missing, with no
+//     call (no guessing).
+//  3. Recomposition: all items present ⇒ correct/1.0; any missing ⇒
+//     incorrect/0.0 with feedback on what was missing.
 //
-// Un error del juez en un par detiene la corrección y se propaga envuelto: los pares
-// siguientes no se piden.
+// A judge error on a pair stops grading and is propagated wrapped: the following pairs
+// are not requested.
 func Grade(ctx context.Context, judge PairJudge, in GradeInput) (llm.ReviewResult, error) {
 	lang := in.Language
 	if lang == "" {

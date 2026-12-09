@@ -23,15 +23,15 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
-// El modo bank (AR-INF.1, decisiones 3 y 4): pasa el banco etiquetado de learning
-// por el carril de corrección real del worker (review.ReviewAnswerLane), una
-// corrida por caso, y saca una tabla por categoría. Mide, no juzga (ADR 0048): no
-// hay PASS/FAIL por caso, no se repite nada y no termina con código != 0 por lo
-// que diga el modelo; sí, si no pudo correr (sin modelo, sin banco, informe de otro
-// banco).
+// The bank mode (AR-INF.1, decisions 3 and 4): runs learning's labeled bank through the
+// worker's real grading lane (review.ReviewAnswerLane), one run per case, and outputs a
+// table per category. It measures, it does not judge (ADR 0048): there is no PASS/FAIL
+// per case, nothing is repeated and it does not exit with a code != 0 because of what
+// the model says; it does if it could not run (no model, no bank, a report from another
+// bank).
 //
-// Solo pasan por el modelo los casos que la parte determinista de learning dejó
-// pendientes (el informe de -deterministic): son los que en producción le llegan.
+// Only the cases that learning's deterministic part left pending go through the model
+// (the -deterministic report): those are the ones that reach it in production.
 
 // bankCase es un caso del banco (internal/core/domain/testdata/answer_bank.json de
 // edugo-api-learning). answer_spec viaja al carril tal cual, como lo serviría el GET
@@ -230,9 +230,9 @@ func laneExecutor(base, prov llm.LLMProvider) review.Executor {
 	return review.Executor{Mode: "api", Provider: prov, Cause: api.NewTranslator()}
 }
 
-// runBankCase pasa UN caso por el carril real, una sola vez: como el hijo del flujo de
-// revisión, con los intentos y los plazos de cada paso de la política (sin tope propio
-// del caso: lo pone cada fila).
+// runBankCase runs ONE case through the real lane, a single time: as the review flow's
+// child, with the attempts and timeouts of each step of the policy (no cap of its own per
+// case: each row sets it).
 func runBankCase(eng *flow.Engine, base llm.LLMProvider, c bankCase, log logger.Logger, calls *callRecorder) bankCaseRun {
 	questionType := llm.QuestionTypeShortAnswer
 	if c.Kind == "long" {
@@ -290,10 +290,10 @@ func runBankCase(eng *flow.Engine, base llm.LLMProvider, c bankCase, log logger.
 	return r
 }
 
-// classifyLaneError separa lo que es del modelo (un veredicto inválido, una salida
-// que no parsea: la respuesta paró por calidad) de lo que no lo es (red, timeout,
-// servidor). La parada del flujo dice su causa; un error sin parada se reconoce por
-// llm.ErrLLMQuality o por su texto, «no parseable».
+// classifyLaneError separates what belongs to the model (an invalid verdict, an output
+// that does not parse: the answer stopped on quality) from what does not (network,
+// timeout, server). The flow's stop states its cause; an error without a stop is
+// recognized by llm.ErrLLMQuality or by its text, «no parseable».
 func classifyLaneError(err error) string {
 	var stop *review.StopError
 	if errors.As(err, &stop) && stop.End.Cause == flow.CauseQuality {

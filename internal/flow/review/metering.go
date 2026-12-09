@@ -8,12 +8,12 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 )
 
-// La medición de una revisión (HU-IA.2): cuántas llamadas al modelo costó una respuesta,
-// cuánto tardó cada una y qué campos comunes llevan la línea del veredicto y la del
-// fallo. Cada respuesta envuelve su proveedor en un meteredProvider propio.
+// Review metering (HU-IA.2): how many model calls an answer cost, how long each took and
+// which common fields the verdict line and the failure line carry. Each answer wraps its
+// provider in its own meteredProvider.
 
-// Las operaciones del modelo en una revisión: el valor del campo `op` de la línea por
-// llamada. Coinciden con los pasos del motor que las hacen.
+// The model operations in a review: the value of the `op` field of the per-call line.
+// They match the engine steps that perform them.
 const (
 	llmOpReviewAnswer   = string(StepReviewAnswer)
 	llmOpJudgePair      = string(StepJudgePair)
@@ -21,9 +21,9 @@ const (
 	llmOpExtractIdeas   = string(StepExtractIdeas)
 )
 
-// meteredProvider envuelve un LLMProvider para UNA respuesta: cuenta cada llamada de los
-// cuatro métodos de la revisión (también las que fallan y los reintentos del motor) y
-// deja una línea DEBUG por llamada. Las llamadas de una respuesta no corren en paralelo.
+// meteredProvider wraps an LLMProvider for ONE answer: it counts each call of the four
+// review methods (including failed calls and the engine's retries) and leaves one DEBUG
+// line per call. The calls of one answer do not run in parallel.
 type meteredProvider struct {
 	llm.LLMProvider
 	log      logger.Logger
@@ -35,8 +35,8 @@ func newMeteredProvider(inner llm.LLMProvider, log logger.Logger, answerID strin
 	return &meteredProvider{LLMProvider: inner, log: log, answerID: answerID}
 }
 
-// observe cuenta una llamada y deja su línea. ok dice si el proveedor respondió sin
-// error; que la salida cumpla su esquema lo decide después el paso.
+// observe counts a call and leaves its line. ok says whether the provider answered
+// without error; whether the output meets its schema is decided afterwards by the step.
 func (m *meteredProvider) observe(op string, start time.Time, err error) {
 	m.calls++
 	m.log.Debug("llamada al modelo en revisión",
@@ -72,9 +72,9 @@ func (m *meteredProvider) ExtractIdeas(ctx context.Context, req llm.ExtractIdeas
 	return ideas, err
 }
 
-// reviewLogFields arma los campos que comparten la línea del veredicto y la de la marca:
-// carril, llamadas al modelo, duración y, si la extracción de ideas no aportó, cómo
-// acabó. El proveedor solo se nombra si hubo alguna llamada.
+// reviewLogFields builds the fields shared by the verdict line and the mark line: lane,
+// model calls, duration and, if the idea extraction did not contribute, how it ended. The
+// provider is named only if there was any call.
 func reviewLogFields(lane ReviewLaneResult, providerName string) []any {
 	fields := []any{
 		"lane", string(lane.Lane),

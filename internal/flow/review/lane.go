@@ -14,41 +14,41 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/shortanswer"
 )
 
-// ReviewLane es el carril por el que se resolvió una respuesta. Es el valor del campo
-// `lane` del log de la revisión (HU-IA.2).
+// ReviewLane is the lane through which an answer was resolved. It is the value of the
+// `lane` field of the review log (HU-IA.2).
 type ReviewLane string
 
 const (
-	// ReviewLaneList: corta con prep de lista (match determinista y pares).
+	// ReviewLaneList: short with a list prep (deterministic match and pairs).
 	ReviewLaneList ReviewLane = "list"
-	// ReviewLaneCriteria: larga con criterios (una llamada por criterio).
+	// ReviewLaneCriteria: long with criteria (one call per criterion).
 	ReviewLaneCriteria ReviewLane = "criteria"
-	// ReviewLaneGlobal: juicio global del modelo.
+	// ReviewLaneGlobal: global judgment by the model.
 	ReviewLaneGlobal ReviewLane = "global"
-	// ReviewLaneBlankRule: respuesta en blanco resuelta por regla, sin modelo.
+	// ReviewLaneBlankRule: blank answer resolved by rule, without the model.
 	ReviewLaneBlankRule ReviewLane = "blank_rule"
 )
 
-// ReviewLaneResult es lo que la revisión produce para UNA respuesta antes de escribirla:
-// el resultado del modelo, los puntos y lo que costó.
+// ReviewLaneResult is what the review produces for ONE answer before it is written: the
+// model's result, the points and what it cost.
 type ReviewLaneResult struct {
 	Result llm.ReviewResult
 	Points float64
-	// BlankByRule: la respuesta estaba en blanco y se resolvió por regla, sin modelo.
+	// BlankByRule: the answer was blank and was resolved by rule, without the model.
 	BlankByRule bool
-	// Lane: el carril que resolvió la respuesta. Se rellena también si la respuesta paró.
+	// Lane: the lane that resolved the answer. It is also filled in if the answer stopped.
 	Lane ReviewLane
-	// LLMCalls: llamadas hechas al modelo; cuentan las que fallan y los reintentos.
+	// LLMCalls: calls made to the model; failed calls and retries count.
 	LLMCalls int
-	// Duration: lo que tardó la revisión de la respuesta, sin la escritura en learning.
+	// Duration: how long the review of the answer took, without the write to learning.
 	Duration time.Duration
 }
 
-// Executor es el ejecutor de la revisión en un modo (local o api): el proveedor, su
-// traductor de errores, el turno que se retiene durante el intento y la carga previa
-// del modelo. Un Turns nil no espera; un Preload nil no carga.
+// Executor is the review's executor in one mode (local or api): the provider, its error
+// translator, the turn held during the attempt and the model's preload. A nil Turns does
+// not wait; a nil Preload does not load.
 type Executor struct {
-	// Mode es "local" o "api"; en api la temperatura del reintento no viaja.
+	// Mode is "local" or "api"; in api the retry temperature is not sent.
 	Mode     string
 	Provider llm.LLMProvider
 	Cause    flow.Translator
@@ -56,15 +56,15 @@ type Executor struct {
 	Preload  func(context.Context) error
 }
 
-// StopError dice que una respuesta no se pudo corregir: un paso del modelo se agotó (la
-// respuesta va a la docente), aparcó el flujo (servicio, sin plazo, apagado) o lo hizo
-// fallar. End lleva el estado, el paso, la causa y el motivo del motor.
+// StopError says that an answer could not be graded: a model step ran out of attempts
+// (the answer goes to the teacher), parked the flow (service, out of time, shutdown) or
+// made it fail. End carries the engine's state, step, cause and reason.
 type StopError struct {
 	End flow.ChildEnd
 	Err error
 }
 
-// Error describe la parada con el motivo del motor y el último error del paso.
+// Error describes the stop with the engine's reason and the step's last error.
 func (e *StopError) Error() string {
 	if e.Err == nil {
 		return fmt.Sprintf("revisión parada en %s: %s", e.End.Step, e.End.Reason)
@@ -72,14 +72,15 @@ func (e *StopError) Error() string {
 	return fmt.Sprintf("revisión parada en %s: %s: %v", e.End.Step, e.End.Reason, e.Err)
 }
 
-// Unwrap devuelve el último error del paso.
+// Unwrap returns the step's last error.
 func (e *StopError) Unwrap() error { return e.Err }
 
-// ReviewAnswerLane revisa una respuesta por el mismo camino que el flujo, con los pasos
-// del motor eng (flows.review), sin escribir nada, sin candado y sin leer settings: la
-// regla del blanco, el carril según el prep, las llamadas con sus intentos y la
-// revalidación, y los puntos. Es la entrada que usa el arnés para medir el carril real.
-// Si la respuesta no se pudo corregir devuelve un *StopError con el desenlace del motor.
+// ReviewAnswerLane reviews an answer along the same path as the flow, with the steps of
+// the engine eng (flows.review), writing nothing, without the lock and without reading
+// settings: the blank rule, the lane according to the prep, the calls with their attempts
+// and the revalidation, and the points. It is the entry point the harness uses to measure
+// the real lane. If the answer could not be graded it returns a *StopError with the
+// engine's outcome.
 func ReviewAnswerLane(ctx context.Context, eng *flow.Engine, ex Executor, ans m2m.PendingAnswer, log logger.Logger) (ReviewLaneResult, error) {
 	out, end := resolveAnswer(ctx, eng, ex, ans, log)
 	if end != nil {

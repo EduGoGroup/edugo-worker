@@ -9,33 +9,34 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 )
 
-// Códigos del 409 de claim que manda learning. ErrClaimConflict los funde en un solo
-// error; el cuerpo, que viaja en el mensaje, dice cuál fue.
+// Codes of the claim 409 that learning sends. ErrClaimConflict merges them into a single
+// error; the body, which travels in the message, says which one it was.
 const (
 	claimConflictCodeActive     = "AI_REVIEW_CLAIM_ACTIVE"
 	claimConflictCodeNotPending = "ATTEMPT_NOT_PENDING_REVIEW"
 )
 
-// learningEdges traduce los errores de learning y de los ajustes (academic) a causas:
-// parte de m2m.NewTranslator (4xx a dato; 408, 429, 5xx, red y plazo a servicio) y solo
-// añade los 4xx de la revisión que tienen centinela. Los dos 409 (el del candado y el de
-// la docente que calificó antes) los resuelve el paso antes de traducir.
+// learningEdges translates the errors of learning and of the settings (academic) into
+// causes: it starts from m2m.NewTranslator (4xx to data; 408, 429, 5xx, network and
+// deadline to service) and only adds the review 4xx that have a sentinel. The two 409s
+// (the lock's and the one for a teacher who graded first) are resolved by the step before
+// translating.
 type learningEdges struct {
 	base flow.Translator
 }
 
-// NewLearningTranslator construye el traductor de los bordes de la revisión.
+// NewLearningTranslator builds the translator for the review's edges.
 func NewLearningTranslator() flow.Translator {
 	return learningEdges{base: m2m.NewTranslator()}
 }
 
-// Cause clasifica un error de learning o de los ajustes.
+// Cause classifies an error from learning or from the settings.
 func (t learningEdges) Cause(ctx context.Context, err error) flow.Cause {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""
 	}
-	// Los puntos que propuso el modelo no caben en la pregunta: es la salida del modelo,
-	// no la petición; con un intento se agota y la respuesta va a la docente.
+	// The points the model proposed do not fit the question: this is the model's output,
+	// not the request; with one attempt it runs out and the answer goes to the teacher.
 	if errors.Is(err, m2m.ErrPointsOutOfRange) {
 		return flow.CauseQuality
 	}
@@ -45,8 +46,8 @@ func (t learningEdges) Cause(ctx context.Context, err error) flow.Cause {
 	return t.base.Cause(ctx, err)
 }
 
-// claimConflictCause dice cuál de las dos causas de learning trajo el 409 de claim, por
-// el código que viaja en el cuerpo del error. El log de abstención la lleva.
+// claimConflictCause says which of learning's two causes brought the claim 409, by the
+// code that travels in the error body. The abstention log carries it.
 func claimConflictCause(err error) string {
 	msg := err.Error()
 	switch {

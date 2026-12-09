@@ -301,20 +301,21 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 	return bootstrap.WithFailureHooks(consumerCfg, log)
 }
 
-// setupRabbitMQ configura exchanges, queue y bindings.
+// setupRabbitMQ configures exchanges, queue and bindings.
 //
-// Topología post-dieta (plan 040 §6.2):
-//   - Declara el exchange `edugo.assessments` (topic, durable) — carril de revisión.
-//   - Declara la cola `edugo.attempt.review_requested` (durable, prioridad + DLX) y la
-//     bindea a `edugo.assessments` con routing key `attempt.review_requested`. Es la cola
-//     que consume el worker hoy (el flujo de revisión, internal/flow/review).
-//   - Sigue declarando el exchange `edugo.materials` aunque NO consuma su cola: learning
-//     publica ahí y el publisher no declara exchanges; un Rabbit fresco rompería el publish
-//     de material si el worker dejara de declararlo. El plan 041 revive la cola/consumer.
-//   - DLX coherente: el arg `x-dead-letter-exchange` de la cola toma el nombre desde config
-//     (antes hardcodeaba `edugo_dlq`, que nadie declaraba, mientras el consumer declara
-//     `edugo_dlx`). Se añade `x-dead-letter-routing-key` para que el dead-letter nativo caiga
-//     en la misma cola DLQ que declara el consumer compartido.
+// Post-diet topology (plan 040 §6.2):
+//   - Declares the exchange `edugo.assessments` (topic, durable) — review lane.
+//   - Declares the queue `edugo.attempt.review_requested` (durable, priority + DLX) and
+//     binds it to `edugo.assessments` with routing key `attempt.review_requested`. It is
+//     the queue the worker consumes today (the review flow, internal/flow/review).
+//   - Still declares the exchange `edugo.materials` even though it does NOT consume its
+//     queue: learning publishes there and the publisher does not declare exchanges; a
+//     fresh Rabbit would break material publishing if the worker stopped declaring it.
+//     Plan 041 revives the queue/consumer.
+//   - Coherent DLX: the queue's `x-dead-letter-exchange` arg takes its name from config
+//     (it used to hardcode `edugo_dlq`, which nobody declared, while the consumer declares
+//     `edugo_dlx`). `x-dead-letter-routing-key` is added so the native dead-letter lands
+//     in the same DLQ queue that the shared consumer declares.
 func setupRabbitMQ(ch *amqp.Channel, cfg *config.Config) error {
 	exchanges := cfg.GetExchangesConfigWithDefaults()
 	queues := cfg.GetQueuesConfigWithDefaults()

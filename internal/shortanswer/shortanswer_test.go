@@ -8,9 +8,9 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 )
 
-// mockProvider es el juez de pares del test: cuenta las llamadas (para verificar el
-// modelo de costo del carril) y responde según la config: pairErr fuerza un error;
-// alwaysCorrect devuelve siempre correct/1.0. Sin config, el par devuelve incorrect.
+// mockProvider is the test's pair judge: it counts the calls (to verify the lane's cost
+// model) and answers according to the config: pairErr forces an error; alwaysCorrect
+// always returns correct/1.0. Without config, the pair returns incorrect.
 type mockProvider struct {
 	alwaysCorrect bool
 	pairCalls     int
@@ -157,8 +157,8 @@ func TestGrade_TodoDeterminista_SinLlamadas(t *testing.T) {
 	}
 }
 
-// Un error del juez detiene la corrección: se propaga envuelto y los pares siguientes
-// no se piden (el reintento es del paso judge_pair del motor, no de Grade).
+// A judge error stops grading: it is propagated wrapped and the following pairs are not
+// requested (the retry belongs to the engine's judge_pair step, not to Grade).
 func TestGrade_JudgeErrorStopsGrading(t *testing.T) {
 	stop := errors.New("paso agotado")
 	prov := &mockProvider{pairErr: stop}
@@ -168,7 +168,7 @@ func TestGrade_JudgeErrorStopsGrading(t *testing.T) {
 	}
 }
 
-// Sin error, la misma entrada pide dos pares (lo que el test de arriba corta en uno).
+// Without an error, the same input requests two pairs (the test above cuts it at one).
 func TestGrade_TwoPairsEscalated(t *testing.T) {
 	prov := &mockProvider{}
 	if _, err := Grade(context.Background(), prov, grandColombia("Venezuela, Quito y Bogotá")); err != nil {

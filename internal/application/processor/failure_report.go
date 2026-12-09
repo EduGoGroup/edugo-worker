@@ -114,9 +114,9 @@ func failureTarget(payload []byte) (targetType, targetID string) {
 	return "", ""
 }
 
-// ReportNotApplicable avisa «no aplica» (la IA apagada en la escuela, decisión 6). Es de
-// mejor esfuerzo: el llamador confirma el mensaje aunque el aviso falle. Lo usan la
-// preparación y el flujo de revisión.
+// ReportNotApplicable reports «no aplica» (AI turned off at the school, decision 6). It is
+// best-effort: the caller acks the message even if the report fails. It is used by the
+// preparation and by the review flow.
 func ReportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logger, targetType, targetID string) {
 	if r == nil {
 		return

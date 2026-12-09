@@ -23,12 +23,11 @@ import (
 // ErrLLMQuality: es un fallo de calidad, no de transporte.
 var ErrInvalidOutput = fmt.Errorf("%w: salida fuera de esquema", ErrLLMQuality)
 
-// InvalidOutputRetryTemperature es la temperatura del único reintento de una salida
-// inválida. A temperatura 0, repetir la misma llamada devuelve lo mismo; el pipeline
-// de material usa el mismo valor en su reintento por calidad. La primera llamada
-// sigue con la temperatura del proveedor (0 en producción, R-048). En la revisión, el
-// reintento lo hace el motor con la fila de la política (flows.review), que lleva el
-// mismo valor.
+// InvalidOutputRetryTemperature is the temperature of the single retry of an invalid
+// output. At temperature 0, repeating the same call returns the same thing; the material
+// pipeline uses the same value in its quality retry. The first call keeps the provider's
+// temperature (0 in production, R-048). In the review, the retry is done by the engine
+// with the policy row (flows.review), which carries the same value.
 const InvalidOutputRetryTemperature = 0.3
 
 // schemaProp y schemaProps conservan el orden de declaración de las propiedades al
@@ -237,10 +236,10 @@ func ValidateVerdictOutput(res ReviewResult, allowed []Verdict) (ReviewResult, e
 	return ValidateVerdictWith(res, VerdictSchema(allowed), allowed)
 }
 
-// ValidateVerdictWith revalida un resultado de veredicto contra schema: con el crudo
-// (Raw), contra el esquema; sin él, solo el veredicto. Una salida inválida envuelve
-// ErrInvalidOutput (calidad). La usa el paso del flujo de revisión que hace la llamada:
-// el reintento lo decide el motor, no esta función.
+// ValidateVerdictWith revalidates a verdict result against schema: with the raw output
+// (Raw), against the schema; without it, only the verdict. An invalid output wraps
+// ErrInvalidOutput (quality). It is used by the review flow step that makes the call: the
+// engine decides the retry, not this function.
 func ValidateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
 	if len(res.Raw) > 0 {
 		if err := schema.Validate(res.Raw); err != nil {
