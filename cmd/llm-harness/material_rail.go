@@ -253,10 +253,15 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		return res
 	}
 
-	hosts := resolveRailHosts(deps, pol, "material")
-	genCause := ollama.NewTranslator(hosts.genProbe, railTimeoutCounter(model, pol, hosts.genHost))
-	embCause := ollama.NewTranslator(hosts.embedProbe, nil)
-	m2mCause := m2m.NewTranslator()
+	causes, err := buildRailCauses(deps, pol, model)
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+	genCause, embCause, m2mCause := causes.gen, causes.embed, causes.m2m
 
 	res.dedupe.inner = reduce.NewDedupePass(store, embedder, model, reduce.EngineConfig{
 		Engine: eng, Flow: material.Kind, EmbedCause: embCause, JudgeCause: genCause,
@@ -360,6 +365,28 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 	return res
 }
 
+// railCauses are the cause translators runRail hands to the material flow and its passes.
+type railCauses struct {
+	gen   *ollama.Translator
+	embed *ollama.Translator
+	m2m   flow.Translator
+}
+
+// buildRailCauses wires the generation translator to the generation host's probe and to
+// the model's consecutive-timeout counter (limit from the policy host), and the embedding
+// translator to the embedding host's probe.
+func buildRailCauses(deps railDeps, pol policy.Policy, model *probeModel) (railCauses, error) {
+	hosts, err := resolveRailHosts(deps, pol, "material")
+	if err != nil {
+		return railCauses{}, err
+	}
+	return railCauses{
+		gen:   ollama.NewTranslator(hosts.genProbe, railTimeoutCounter(model, pol, hosts.genHost)),
+		embed: ollama.NewTranslator(hosts.embedProbe, nil),
+		m2m:   m2m.NewTranslator(),
+	}, nil
+}
+
 func resolveRailPolicy(deps railDeps) (policy.Policy, error) {
 	if deps.policy != nil {
 		return *deps.policy, nil
@@ -437,7 +464,9 @@ type railRuntimeHosts struct {
 
 // resolveRailHosts resolves the generation host name and per-host readiness probes
 // from railDeps overrides, CLI flags, or the call recorder without modifying main.go.
-func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) railRuntimeHosts {
+// It fails when a host URL is known but the policy executors cannot be resolved against it,
+// instead of leaving the host probes nil.
+func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) (railRuntimeHosts, error) {
 	out := railRuntimeHosts{
 		genProbe:   deps.probe,
 		embedProbe: deps.embedProbe,
@@ -464,12 +493,12 @@ func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) railRuntime
 		out.genHost = genExec.Host
 	}
 	if ollamaURL == "" && len(hosts) == 0 {
-		return out
+		return out, nil
 	}
 
 	resolved, err := resolveHarnessExecutors(pol, mode, executorFlag, "", "", ollamaURL, hosts)
 	if err != nil {
-		return out
+		return out, fmt.Errorf("resolving rail hosts (%s): %w", mode, err)
 	}
 	out.genHost = resolved.Host
 	if out.genProbe == nil {
@@ -480,5 +509,5 @@ func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) railRuntime
 			out.embedProbe = hostVersionProbe(pol, embExec.Host, resolved.EmbedURL)
 		}
 	}
-	return out
+	return out, nil
 }

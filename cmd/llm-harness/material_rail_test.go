@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/config"
-	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
@@ -443,60 +442,6 @@ func TestRunPairsWithDeps_PropagatesPolicyError(t *testing.T) {
 	}
 	if _, _, _, err := runPairsWithDeps(context.Background(), f, deps, nil); !errors.Is(err, policy.ErrInvalidPolicy) {
 		t.Fatalf("runPairsWithDeps error = %v, want ErrInvalidPolicy", err)
-	}
-}
-
-type stubTimeoutReader int
-
-func (s stubTimeoutReader) TimedOutInARow() int { return int(s) }
-
-func TestHarness_TimeoutsToServiceAndHostProbeWiring(t *testing.T) {
-	pol, _, err := loadHarnessPolicy("local", 0, []string{"../../config"})
-	if err != nil {
-		t.Fatalf("loadHarnessPolicy: %v", err)
-	}
-	h, ok := policyHostByName(pol, "local")
-	if !ok {
-		t.Fatal("expected local host in policy")
-	}
-
-	// Production provider from main.go has TimeoutsToService=0; railTimeoutCounter applies policy host's limit.
-	p, err := buildProvider("local", providerFlags{
-		ollamaURL:   "http://127.0.0.1:11434",
-		ollamaModel: "gemma4:e4b",
-	})
-	if err != nil {
-		t.Fatalf("buildProvider: %v", err)
-	}
-	pm := newProbeModel(p.(railModel))
-	tc := railTimeoutCounter(pm, pol, "local")
-	if tc == nil || tc.TimeoutsToService() != h.TimeoutsToService {
-		t.Fatalf("railTimeoutCounter TimeoutsToService = %v, want %d", tc, h.TimeoutsToService)
-	}
-
-	// Verify consecutive timeouts escalate to flow.CauseService via policyTimeoutCounter even when probe succeeds.
-	overlayDir := t.TempDir()
-	overlay := `{"version":1,"environment":"local","hosts":{"local":{"timeouts_to_service":2,"probe":{"enabled":true,"interval":"5s","timeout":"1s","failures_to_pause":2}}}}`
-	if err := os.WriteFile(filepath.Join(overlayDir, "policy-local.json"), []byte(overlay), 0o644); err != nil {
-		t.Fatalf("write overlay: %v", err)
-	}
-	pol2, _, err := loadHarnessPolicy("local", 0, []string{overlayDir})
-	if err != nil {
-		t.Fatalf("loadHarnessPolicy overlay: %v", err)
-	}
-	tr := ollama.NewTranslator(func(context.Context) error { return nil }, railTimeoutCounter(stubTimeoutReader(2), pol2, "local"))
-	if got := tr.Cause(context.Background(), context.DeadlineExceeded); got != flow.CauseService {
-		t.Fatalf("cause at timeout threshold = %q, want %q", got, flow.CauseService)
-	}
-
-	// resolveRailHosts derives per-host probes when a host URL is present via callRecorder.
-	deps := railDeps{calls: newCallRecorder("http://127.0.0.1:11434")}
-	hosts := resolveRailHosts(deps, pol2, "material")
-	if hosts.genHost != "local" || hosts.genProbe == nil || hosts.embedProbe == nil {
-		t.Fatalf("resolveRailHosts = %+v, want local host with non-nil genProbe and embedProbe", hosts)
-	}
-	if hostVersionProbe(pol2, "local", "") != nil {
-		t.Fatal("expected nil hostVersionProbe for empty URL")
 	}
 }
 

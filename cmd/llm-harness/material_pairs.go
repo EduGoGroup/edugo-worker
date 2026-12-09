@@ -141,7 +141,10 @@ func measurePair(ctx context.Context, p materialPair, embedder llm.Embedder, jud
 	if err != nil {
 		return pairMeasure{}, fmt.Errorf("pareja %q: %w", p.ID, err)
 	}
-	hosts := resolveRailHosts(railDeps{}, pol, "material-pairs")
+	hosts, err := resolveRailHosts(railDeps{}, pol, "material-pairs")
+	if err != nil {
+		return pairMeasure{}, fmt.Errorf("pareja %q: %w", p.ID, err)
+	}
 	return measurePairWithPolicy(ctx, p, embedder, judge, cfg, pol, hosts.genHost, hosts.genProbe, hosts.embedProbe, log)
 }
 
@@ -300,7 +303,10 @@ func runPairsWithDeps(ctx context.Context, f pairsFile, deps railDeps, progress 
 	if err != nil {
 		return nil, callStats{}, embedStats{}, err
 	}
-	hosts := resolveRailHosts(deps, pol, "material-pairs")
+	hosts, err := resolveRailHosts(deps, pol, "material-pairs")
+	if err != nil {
+		return nil, callStats{}, embedStats{}, err
+	}
 	probe := newProbeModel(deps.model)
 	realEmbedder := &probeEmbedder{inner: deps.embedder}
 	dedupeCfg := reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}
