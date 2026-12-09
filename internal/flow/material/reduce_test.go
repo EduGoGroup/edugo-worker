@@ -3,12 +3,15 @@ package material
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
 )
 
@@ -45,8 +48,8 @@ func TestFlow_ServiceDownInRelevanceParks(t *testing.T) {
 	if h.rel.calls != 3 {
 		t.Fatalf("no debe llamar ScoreRelevance para c4 tras caer en c3: calls=%d, quiero 3", h.rel.calls)
 	}
-	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].reasonCode != "score_relevance_service" {
-		t.Fatalf("debía aparcar con score_relevance_service: %+v", h.store.parkCalls)
+	if len(h.store.parkCalls) != 1 || h.store.parkCalls[0].phase != 1 || h.store.parkCalls[0].reasonCode != "score_relevance_service" {
+		t.Fatalf("debía aparcar en phase=1 con score_relevance_service: %+v", h.store.parkCalls)
 	}
 	if len(scoreSnapshotAtPark) != 4 || scoreSnapshotAtPark[0] == nil || scoreSnapshotAtPark[1] == nil || scoreSnapshotAtPark[2] != nil || scoreSnapshotAtPark[3] != nil {
 		t.Fatalf("k-1 scores debían persistirse ANTES de ParkJob: %v", scoreSnapshotAtPark)
@@ -233,5 +236,186 @@ func TestFlow_Deliver422FailsWithDraftRejected(t *testing.T) {
 	}
 	if !strings.HasPrefix(fc.lastError, jobReasonDraftRejected) {
 		t.Fatalf("last_error = %q, debe iniciar con %q", fc.lastError, jobReasonDraftRejected)
+	}
+}
+
+func TestFlow_ResumeFromDeliverServiceWithFewerThanTargetSelected(t *testing.T) {
+	h := newTestHarness(t)
+	h.flow.cfg.Reduce.TargetQuestionsDefault = 20
+	h.store.job = &m2m.PipelineJob{
+		JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1,
+		WaitingOn: strPtrTest(m2m.WaitingOnService), ReasonCode: strPtrTest("deliver_service"),
+	}
+	for i := 0; i < 4; i++ {
+		c := makeCandidateRecord(fmt.Sprintf("c%d", i+1), "ch1", i, "short_answer", fmt.Sprintf("p%d", i+1), f64Ptr(0.9), fmt.Sprintf("idea %d", i+1))
+		c.Status = "selected"
+		h.store.candidates = append(h.store.candidates, c)
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process falló: %v", err)
+	}
+	if len(h.provider.digestCalls) != 0 || len(h.provider.proposeCalls) != 0 || len(h.provider.verifyCalls) != 0 ||
+		h.embedder.calls != 0 || h.pair.calls != 0 || h.rel.calls != 0 {
+		t.Fatalf("reanudación desde deliver_service debe hacer 0 llamadas LLM")
+	}
+	if len(h.store.failCalls) != 0 {
+		t.Fatalf("no debía fallar con no_selected: %+v", h.store.failCalls)
+	}
+	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome != nil || h.store.deliverCalls[0].reasonCode != nil {
+		t.Fatalf("debía entregar limpio con reason_code=nil: %+v", h.store.deliverCalls)
+	}
+}
+
+func TestFlow_ResumeFromSelectService(t *testing.T) {
+	h := newTestHarness(t)
+	h.flow.cfg.Reduce.TargetQuestionsDefault = 20
+	h.store.job = &m2m.PipelineJob{
+		JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1,
+		WaitingOn: strPtrTest(m2m.WaitingOnService), ReasonCode: strPtrTest("select_service"),
+	}
+	for i := 0; i < 4; i++ {
+		h.store.candidates = append(h.store.candidates,
+			makeCandidateRecord(fmt.Sprintf("c%d", i+1), "ch1", i, "short_answer", fmt.Sprintf("p%d", i+1), f64Ptr(0.9), fmt.Sprintf("idea %d", i+1)))
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process falló: %v", err)
+	}
+	if len(h.provider.digestCalls) != 0 || len(h.provider.proposeCalls) != 0 || len(h.provider.verifyCalls) != 0 ||
+		h.embedder.calls != 0 || h.pair.calls != 0 || h.rel.calls != 0 {
+		t.Fatalf("reanudación desde select_service debe hacer 0 llamadas LLM")
+	}
+	if len(h.store.failCalls) != 0 {
+		t.Fatalf("no debía fallar: %+v", h.store.failCalls)
+	}
+	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome != nil || h.store.deliverCalls[0].reasonCode != nil {
+		t.Fatalf("debía entregar limpio: %+v", h.store.deliverCalls)
+	}
+	for _, c := range h.store.candidates {
+		if c.Status != "selected" {
+			t.Fatalf("candidata %s debía quedar selected, got %s", c.ID, c.Status)
+		}
+	}
+}
+
+func TestFlow_UnscoredCandidateMarksJobDegraded(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.job = &m2m.PipelineJob{JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1}
+	h.store.candidates = []m2m.CandidateRecord{
+		makeCandidateRecord("c1", "ch1", 0, "short_answer", "p1", nil, "idea 1"),
+		makeCandidateRecord("c2", "ch1", 1, "short_answer", "p2", nil, "idea 2"),
+	}
+	h.rel.fn = func(_ context.Context, _ int, req llm.RelevanceRequest) (llm.RelevanceResult, error) {
+		if req.QuestionText == "p1" {
+			return llm.RelevanceResult{}, ollama.ErrRepeatLimit
+		}
+		return llm.RelevanceResult{Score: 0.9}, nil
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process falló: %v", err)
+	}
+	if h.rel.calls != 3 {
+		t.Fatalf("rel.calls = %d, quiero 3 (2 en p1 + 1 en p2)", h.rel.calls)
+	}
+	if len(h.store.deliverCalls) != 1 {
+		t.Fatalf("deliverCalls = %d, quiero 1", len(h.store.deliverCalls))
+	}
+	del := h.store.deliverCalls[0]
+	if del.outcome == nil || *del.outcome != m2m.JobOutcomeDegraded || del.reasonCode != nil {
+		t.Fatalf("debía entregar degraded con reasonCode=nil: %+v", del)
+	}
+}
+
+func TestFlow_ResumedAfterFailedChunkMarksJobDegraded(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.job = &m2m.PipelineJob{
+		JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1,
+		WaitingOn: strPtrTest(m2m.WaitingOnService), ReasonCode: strPtrTest("score_relevance_service"),
+		ChunkCounts: map[string]int{"done": 1, "failed": 1},
+	}
+	h.store.candidates = []m2m.CandidateRecord{
+		makeCandidateRecord("c1", "ch1", 0, "short_answer", "p1", f64Ptr(0.9), "idea 1"),
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process falló: %v", err)
+	}
+	if len(h.store.deliverCalls) != 1 {
+		t.Fatalf("deliverCalls = %d, quiero 1", len(h.store.deliverCalls))
+	}
+	del := h.store.deliverCalls[0]
+	if del.outcome == nil || *del.outcome != m2m.JobOutcomeDegraded || del.reasonCode != nil {
+		t.Fatalf("chunk fallido previo debe entregar degraded con reasonCode=nil: %+v", del)
+	}
+}
+
+func TestFlow_Deliver409LogsConflictAndNotDelivered(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.job = &m2m.PipelineJob{JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 2}
+	h.store.candidates = []m2m.CandidateRecord{
+		makeCandidateRecord("c1", "ch1", 0, "short_answer", "p1", f64Ptr(0.9), "idea 1"),
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("409 en DeliverJob debe devolver nil: %v", err)
+	}
+	if len(h.store.deliverCalls) != 1 || len(h.store.failCalls) != 0 {
+		t.Fatalf("deliver=%d fail=%d (esperado 1/0)", len(h.store.deliverCalls), len(h.store.failCalls))
+	}
+	if got := h.log.countMsg("entrega omitida por conflicto de estado (409)"); got != 1 {
+		t.Fatalf("log de conflicto 409 = %d, quiero 1", got)
+	}
+	if got := h.log.countMsg("fase 2 completa: draft entregado"); got != 0 {
+		t.Fatalf("no debía loguear draft entregado tras 409, got %d", got)
+	}
+}
+
+func TestFlow_HandleReduceErrorUsesClosedVocabularyReasons(t *testing.T) {
+	reasons := newTestHarness(t).engine.Reasons()
+	cases := []struct {
+		name     string
+		setup    func(*testHarness)
+		wantCode string
+	}{
+		{
+			name: "embed list error -> embed_exhausted_data",
+			setup: func(h *testHarness) {
+				h.store.listCandidatesErr = fmt.Errorf("%w: invalid job (400)", m2m.ErrLearningPermanent)
+				h.store.job = &m2m.PipelineJob{JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 0}
+				setupPendingChunks(h, "c1")
+			},
+			wantCode: "embed_exhausted_data",
+		},
+		{
+			name: "relevance update error -> select_rejected_data",
+			setup: func(h *testHarness) {
+				h.store.job = &m2m.PipelineJob{
+					JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1,
+					WaitingOn: strPtrTest(m2m.WaitingOnService), ReasonCode: strPtrTest("score_relevance_service"),
+				}
+				h.store.candidates = []m2m.CandidateRecord{
+					makeCandidateRecord("c1", "ch1", 0, "short_answer", "p1", nil, "idea 1"),
+				}
+				h.store.updateCandidatesErr = fmt.Errorf("%w: bad update (400)", m2m.ErrLearningPermanent)
+			},
+			wantCode: "select_rejected_data",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !slices.Contains(reasons, flow.Reason(tc.wantCode)) {
+				t.Fatalf("wantCode %q no está en Engine.Reasons()", tc.wantCode)
+			}
+			h := newTestHarness(t)
+			tc.setup(h)
+			if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+				t.Fatalf("Process falló: %v", err)
+			}
+			if len(h.store.failCalls) != 1 || h.store.failCalls[0].reasonCode == nil || *h.store.failCalls[0].reasonCode != tc.wantCode {
+				t.Fatalf("failCalls = %+v, quiero reason_code=%q", h.store.failCalls, tc.wantCode)
+			}
+		})
 	}
 }

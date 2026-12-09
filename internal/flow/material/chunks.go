@@ -28,11 +28,8 @@ type chunkWork struct {
 }
 
 // runPhase1 ejecuta el bucle de digestión y generación por cada chunk pendiente.
-func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool, bool, flow.Reason) {
-	var (
-		tally          flow.Tally
-		degradedReason flow.Reason
-	)
+func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool, flow.Tally) {
+	var tally flow.Tally
 	recordStep := stepFunc[flow.Ended[*chunkWork], struct{}]{
 		kind: StepRecordChunk,
 		run: func(stepCtx context.Context, ended flow.Ended[*chunkWork], _ flow.Attempt) flow.Result[struct{}] {
@@ -49,8 +46,8 @@ func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool
 			},
 		}, struct{}{})
 		if nextRes.Effect != flow.Proceed {
-			f.settleFailure(ctx, hb, jobID, 1, nextRes.Step, nextRes.Effect, nextRes.Reason, nextRes.Err)
-			return false, false, ""
+			f.settleFailure(ctx, hb, jobID, 0, nextRes.Step, nextRes.Effect, nextRes.Reason, nextRes.Err)
+			return false, tally
 		}
 		if nextRes.Value == nil {
 			break
@@ -58,11 +55,7 @@ func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool
 
 		work := &chunkWork{chunk: nextRes.Value}
 		t, stopped := flow.Children(ctx, f.cfg.Engine, Kind, []*chunkWork{work}, func(cCtx context.Context, w *chunkWork) flow.ChildEnd {
-			end := f.processChunk(cCtx, jobID, w)
-			if (end.State == flow.ChildDegraded || end.State == flow.ChildFailed) && degradedReason == "" {
-				degradedReason = end.Reason
-			}
-			return end
+			return f.processChunk(cCtx, jobID, w)
 		}, recordStep)
 		tally.Done += t.Done
 		tally.Degraded += t.Degraded
@@ -71,12 +64,12 @@ func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool
 
 		if stopped != nil {
 			if stopped.State == flow.ChildParked {
-				f.parkJob(ctx, hb, jobID, 1, string(stopped.Reason))
-				return false, false, ""
+				f.parkJob(ctx, hb, jobID, 0, string(stopped.Reason))
+				return false, tally
 			}
 			rc := string(stopped.Reason)
-			f.failJob(ctx, hb, jobID, 1, composeFailureMessage(stopped.Step, stopped.Reason, nil), &rc)
-			return false, false, ""
+			f.failJob(ctx, hb, jobID, 0, composeFailureMessage(stopped.Step, stopped.Reason, nil), &rc)
+			return false, tally
 		}
 	}
 
@@ -93,16 +86,15 @@ func (f *Flow) runPhase1(ctx context.Context, hb *heartbeat, jobID string) (bool
 		},
 	}, struct{}{})
 	if closeRes.Effect != flow.Proceed {
-		f.settleFailure(ctx, hb, jobID, 1, closeRes.Step, closeRes.Effect, closeRes.Reason, closeRes.Err)
-		return false, false, ""
+		f.settleFailure(ctx, hb, jobID, 0, closeRes.Step, closeRes.Effect, closeRes.Reason, closeRes.Err)
+		return false, tally
 	}
 	if closedByOther {
 		f.log().Info("el job ya cerró fase 1 por otro worker (409), se detiene limpio", "job_id", jobID)
-		return false, false, ""
+		return false, tally
 	}
 
-	degraded := tally.Degraded > 0 || tally.Failed > 0
-	return true, degraded, degradedReason
+	return true, tally
 }
 
 func (f *Flow) processChunk(ctx context.Context, jobID string, work *chunkWork) flow.ChildEnd {
@@ -140,7 +132,7 @@ func (f *Flow) processChunk(ctx context.Context, jobID string, work *chunkWork) 
 	work.summary = digestRes.Value.digest.Summary
 	work.artifactsJSON = digestRes.Value.artifactsJSON
 
-	kept, proposeReason, stop := f.runPropose(ctx, jobID, chunk, digestRes.Value.digest.Artifacts)
+	kept, missed, stop := f.runPropose(ctx, jobID, chunk, digestRes.Value.digest.Artifacts)
 	if stop != nil {
 		return *stop
 	}
@@ -150,13 +142,7 @@ func (f *Flow) processChunk(ctx context.Context, jobID string, work *chunkWork) 
 	}
 	work.payloads = payloads
 
-	if proposeReason != "" {
-		return flow.ChildEnd{State: flow.ChildDegraded, Step: StepConsolidateCandidates, Reason: proposeReason}
-	}
-	if validCount == 0 {
-		return flow.ChildEnd{State: flow.ChildDegraded, Step: StepVerifyCandidate, Reason: ReasonNoValidCandidates}
-	}
-	return flow.ChildEnd{State: flow.ChildDone}
+	return composeChunkEnd(missed, len(llm.ProposeQuestionTypes()), validCount)
 }
 
 func (f *Flow) recordChunk(ctx context.Context, jobID string, work *chunkWork, end flow.ChildEnd) flow.Result[struct{}] {

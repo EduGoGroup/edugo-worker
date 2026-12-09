@@ -221,10 +221,27 @@ def _run_loop_case(res, args, cfg, loop_types, expected_reason, expected_propose
             job.get("outcome") == "degraded",
         )
         res.check(
-            f"reason_code del job es {expected_reason}",
-            expected_reason,
+            "reason_code del job es None (Menor 14)",
+            None,
             job.get("reason_code"),
-            job.get("reason_code") == expected_reason,
+            job.get("reason_code") is None,
+        )
+        _, view = mat_run.call(
+            "GET",
+            f"{mat_run.LEARNING}/api/v1/materials/{material_id}/assessment-job",
+            None,
+            token,
+            ok=None,
+        )
+        view = mat_run.unwrap(view) if isinstance(view, dict) else {}
+        res.check(
+            "assessment-job reporta outcome=degraded, chunks_degraded=1 y reason_code=None",
+            ("degraded", 1, None),
+            (view.get("outcome"), view.get("chunks_degraded"), view.get("reason_code")),
+            view.get("outcome") == "degraded"
+            and view.get("chunks_degraded") == 1
+            and view.get("reason_code") is None,
+            view,
         )
         chunk_reasons = _chunk_reason_rows(job_id)
         degraded_chunks = [c for c in chunk_reasons if c["status"] == "done" and c["reason_code"]]

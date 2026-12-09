@@ -212,7 +212,7 @@ func TestRail_RepeatLoopChunkEndsRail(t *testing.T) {
 	if len(run.Candidates) != 3*c.ExpectedChunks-1 || run.Metrics.Propose.ExhaustedByType["true_false"] != 1 {
 		t.Fatalf("hay %d candidatas y agotados %v", len(run.Candidates), run.Metrics.Propose.ExhaustedByType)
 	}
-	if run.Flow == nil || run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "no_true_false_quality" || run.Flow.Chunks[0].ReasonCode != "no_true_false_quality" {
+	if run.Flow == nil || run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "" || run.Flow.Chunks[0].ReasonCode != "no_true_false_quality" {
 		t.Fatalf("métricas de flujo inesperadas: %+v", run.Flow)
 	}
 	saveCaseRun(t, run)
@@ -333,8 +333,8 @@ func TestRail_AssertionsOnJobAndChunkReasons(t *testing.T) {
 	if run.Flow == nil {
 		t.Fatal("run.Flow es nil")
 	}
-	if run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "no_multiple_select_quality" {
-		t.Fatalf("job outcome/reason_code = %q / %q (esperado degraded / no_multiple_select_quality)", run.Flow.Outcome, run.Flow.ReasonCode)
+	if run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "" {
+		t.Fatalf("job outcome/reason_code = %q / %q (esperado degraded / vacío por Menor 14)", run.Flow.Outcome, run.Flow.ReasonCode)
 	}
 	if run.Flow.WaitingOn != "" || run.Flow.Resumes != 0 || run.Flow.Parks != 0 {
 		t.Fatalf("no debía aparcar/reanudar: %+v", run.Flow)

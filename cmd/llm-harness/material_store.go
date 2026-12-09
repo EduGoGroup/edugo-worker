@@ -373,8 +373,7 @@ func (s *memoryStore) FailJob(_ context.Context, jobID string, phase int16, last
 
 // DeliverJob arma el borrador con las seleccionadas y cierra el job en done, fase 2:
 // una reentrega sobre un job ya entregado devuelve el mismo borrador; sin seleccionadas
-// falla con el permanente tipado (422); solo procede desde processing con fase >= 1
-// (ParkJob en fase 2 puede haber subido phase a 2 antes de reanudar y entregar).
+// falla con el permanente tipado (422); solo procede desde processing con fase == 1.
 func (s *memoryStore) DeliverJob(_ context.Context, jobID string, outcome, reasonCode *string) (string, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -393,7 +392,7 @@ func (s *memoryStore) DeliverJob(_ context.Context, jobID string, outcome, reaso
 	if selected == 0 {
 		return "", 0, fmt.Errorf("%w: job %s (422)", m2m.ErrNoSelectedCandidates, jobID)
 	}
-	if s.job.Status != storeStatusProcessing || s.job.Phase < 1 {
+	if s.job.Status != storeStatusProcessing || s.job.Phase != 1 {
 		return "", 0, m2m.ErrPipelineConflict
 	}
 	id := "draft-" + jobID

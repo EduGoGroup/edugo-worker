@@ -237,6 +237,9 @@ func (s *fakeStore) UpdateJobStatus(ctx context.Context, _ string, status string
 func (s *fakeStore) ParkJob(ctx context.Context, _ string, phase int16, reasonCode string) error {
 	s.mu.Lock()
 	s.parkCalls = append(s.parkCalls, parkCall{phase: phase, reasonCode: reasonCode, ctxErr: ctx.Err()})
+	if s.job != nil && s.parkErr == nil && phase > s.job.Phase {
+		s.job.Phase = phase
+	}
 	fn, err := s.onPark, s.parkErr
 	s.mu.Unlock()
 	if fn != nil {
@@ -387,6 +390,9 @@ func (s *fakeStore) DeliverJob(_ context.Context, _ string, outcome, reasonCode 
 	s.deliverCalls = append(s.deliverCalls, deliverCall{outcome: outcome, reasonCode: reasonCode})
 	if s.deliverErr != nil {
 		return "", 0, s.deliverErr
+	}
+	if s.job != nil && (s.job.Status != "processing" || s.job.Phase != 1) {
+		return "", 0, m2m.ErrPipelineConflict
 	}
 	id, q := s.deliverAssessmentID, s.deliverQuestions
 	if id == "" {

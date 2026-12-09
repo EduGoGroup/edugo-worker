@@ -48,8 +48,8 @@ func TestFlow_OneTypeExhaustedKeepsOthers(t *testing.T) {
 	if len(saved.candidates) != 4 {
 		t.Fatalf("debían guardarse las 4 candidatas de los otros tipos, got %d", len(saved.candidates))
 	}
-	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome == nil || *h.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded {
-		t.Fatalf("job debía entregar degraded: %+v", h.store.deliverCalls)
+	if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome == nil || *h.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded || h.store.deliverCalls[0].reasonCode != nil {
+		t.Fatalf("job debía entregar degraded con reasonCode=nil: %+v", h.store.deliverCalls)
 	}
 }
 
@@ -117,11 +117,79 @@ func TestFlow_MixedCausesSayMixed(t *testing.T) {
 			if len(saved.candidates) != tc.wantCands {
 				t.Fatalf("candidatas guardadas = %d, quiero %d", len(saved.candidates), tc.wantCands)
 			}
-			if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome == nil || *h.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded {
-				t.Fatalf("job debía entregar degraded: %+v", h.store.deliverCalls)
+			if len(h.store.deliverCalls) != 1 || h.store.deliverCalls[0].outcome == nil || *h.store.deliverCalls[0].outcome != m2m.JobOutcomeDegraded || h.store.deliverCalls[0].reasonCode != nil {
+				t.Fatalf("job debía entregar degraded con reasonCode=nil: %+v", h.store.deliverCalls)
 			}
 		})
 	}
+}
+
+func TestFlow_ExhaustedTypesWithZeroValidCandidatesSayNoCandidates(t *testing.T) {
+	t.Run("1 tipo agotado quality + 4 vacíos (validCount==0) -> no_candidates_quality", func(t *testing.T) {
+		h := newTestHarness(t)
+		setupPendingChunks(h, "c1")
+
+		h.provider.proposeFn = func(_ context.Context, _ int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+			if in.QuestionType == "multiple_select" {
+				return nil, ollama.ErrRepeatLimit
+			}
+			return []materialpipeline.CandidatePayloadV1{}, nil
+		}
+
+		if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("Process falló: %v", err)
+		}
+		if len(h.provider.verifyCalls) != 0 {
+			t.Fatalf("verifyCalls = %d, quiero 0", len(h.provider.verifyCalls))
+		}
+		if len(h.store.savedArtifacts) != 1 {
+			t.Fatalf("savedArtifacts = %d, quiero 1", len(h.store.savedArtifacts))
+		}
+		rc := h.store.savedArtifacts[0].reasonCode
+		if rc == nil || *rc != string(ReasonNoCandidatesQuality) {
+			t.Fatalf("chunk reason_code = %v, quiero %q", rc, ReasonNoCandidatesQuality)
+		}
+		if len(h.store.deliverCalls) != 0 || len(h.store.failCalls) != 1 || *h.store.failCalls[0].reasonCode != string(ReasonNoSelected) {
+			t.Fatalf("sin candidatas válidas debía cerrar no_selected: deliver=%+v fail=%+v", h.store.deliverCalls, h.store.failCalls)
+		}
+	})
+
+	t.Run("2 tipos agotados (quality+time) + 3 rechazadas por verificador (validCount==0) -> no_candidates_mixed", func(t *testing.T) {
+		h := newTestHarness(t)
+		h.probeErr = nil
+		setupPendingChunks(h, "c1")
+
+		h.provider.proposeFn = func(_ context.Context, _ int, in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+			switch in.QuestionType {
+			case "multiple_choice":
+				return nil, ollama.ErrRepeatLimit
+			case "true_false":
+				return nil, context.DeadlineExceeded
+			default:
+				return defaultCandidateForType(in.QuestionType, in.Artifacts.MainIdeas), nil
+			}
+		}
+		h.provider.verifyFn = func(_ context.Context, _ int, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
+			return llm.VerifyUnsupported, nil
+		}
+
+		if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+			t.Fatalf("Process falló: %v", err)
+		}
+		if len(h.provider.verifyCalls) != 3 {
+			t.Fatalf("verifyCalls = %d, quiero 3", len(h.provider.verifyCalls))
+		}
+		if len(h.store.savedArtifacts) != 1 {
+			t.Fatalf("savedArtifacts = %d, quiero 1", len(h.store.savedArtifacts))
+		}
+		rc := h.store.savedArtifacts[0].reasonCode
+		if rc == nil || *rc != string(ReasonNoCandidatesMixed) {
+			t.Fatalf("chunk reason_code = %v, quiero %q", rc, ReasonNoCandidatesMixed)
+		}
+		if len(h.store.deliverCalls) != 0 || len(h.store.failCalls) != 1 || *h.store.failCalls[0].reasonCode != string(ReasonNoSelected) {
+			t.Fatalf("sin candidatas válidas debía cerrar no_selected: deliver=%+v fail=%+v", h.store.deliverCalls, h.store.failCalls)
+		}
+	})
 }
 
 func TestFlow_EmptyListIsNotRetried(t *testing.T) {

@@ -346,8 +346,8 @@ func TestFlow_OllamaRepeatLoop_ProposeRetriesAndContinues(t *testing.T) {
 	if len(h.store.failedChunks) != 0 {
 		t.Fatalf("bucle en propose no aísla chunk: %+v", h.store.failedChunks)
 	}
-	if len(h.store.savedArtifacts) != 2 || h.store.savedArtifacts[0].reasonCode == nil || *h.store.savedArtifacts[0].reasonCode != "no_true_false_quality" {
-		t.Fatalf("c1 debía guardar reason_code=no_true_false_quality: %+v", h.store.savedArtifacts)
+	if len(h.store.savedArtifacts) != 2 || h.store.savedArtifacts[0].reasonCode == nil || *h.store.savedArtifacts[0].reasonCode != "no_candidates_quality" {
+		t.Fatalf("c1 debía guardar reason_code=no_candidates_quality: %+v", h.store.savedArtifacts)
 	}
 }
 

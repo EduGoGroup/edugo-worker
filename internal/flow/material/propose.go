@@ -15,7 +15,7 @@ type missedPropose struct {
 }
 
 // runPropose ejecuta las cinco llamadas de «preguntar» por tipo y la consolidación en Go.
-func (f *Flow) runPropose(ctx context.Context, _ string, _ *m2m.NextChunk, artifacts materialpipeline.ChunkArtifactsV1) ([]materialpipeline.ConsolidatedCandidate, flow.Reason, *flow.ChildEnd) {
+func (f *Flow) runPropose(ctx context.Context, _ string, _ *m2m.NextChunk, artifacts materialpipeline.ChunkArtifactsV1) ([]materialpipeline.ConsolidatedCandidate, []missedPropose, *flow.ChildEnd) {
 	types := llm.ProposeQuestionTypes()
 	batches := make([]materialpipeline.ProposedBatch, 0, len(types))
 	var missed []missedPropose
@@ -41,10 +41,10 @@ func (f *Flow) runPropose(ctx context.Context, _ string, _ *m2m.NextChunk, artif
 			missed = append(missed, missedPropose{cause: res.Cause, reason: res.Reason})
 		default:
 			if end, stopped := res.End(); stopped {
-				return nil, "", &end
+				return nil, nil, &end
 			}
 			end := flow.ChildEnd{State: flow.ChildFlowFailed, Step: res.Step, Cause: res.Cause, Reason: res.Reason}
-			return nil, "", &end
+			return nil, nil, &end
 		}
 	}
 
@@ -60,23 +60,26 @@ func (f *Flow) runPropose(ctx context.Context, _ string, _ *m2m.NextChunk, artif
 		},
 	}, batches)
 	if end, stopped := consRes.End(); stopped {
-		return nil, "", &end
+		return nil, nil, &end
 	}
 
-	return consRes.Value, proposeMissedReason(missed, len(types)), nil
+	return consRes.Value, missed, nil
 }
 
-func proposeMissedReason(missed []missedPropose, totalTypes int) flow.Reason {
-	switch len(missed) {
-	case 0:
-		return ""
-	case 1:
-		return missed[0].reason
-	case totalTypes:
-		return combineCauseReason("no_candidates", missed)
-	default:
-		return combineCauseReason("types_missed", missed)
+func composeChunkEnd(missed []missedPropose, totalTypes, validCount int) flow.ChildEnd {
+	if len(missed) == 0 {
+		if validCount == 0 {
+			return flow.ChildEnd{State: flow.ChildDegraded, Step: StepVerifyCandidate, Reason: ReasonNoValidCandidates}
+		}
+		return flow.ChildEnd{State: flow.ChildDone}
 	}
+	if validCount == 0 || (totalTypes > 0 && len(missed) == totalTypes) {
+		return flow.ChildEnd{State: flow.ChildDegraded, Step: StepConsolidateCandidates, Reason: combineCauseReason("no_candidates", missed)}
+	}
+	if len(missed) == 1 {
+		return flow.ChildEnd{State: flow.ChildDegraded, Step: StepConsolidateCandidates, Reason: missed[0].reason}
+	}
+	return flow.ChildEnd{State: flow.ChildDegraded, Step: StepConsolidateCandidates, Reason: combineCauseReason("types_missed", missed)}
 }
 
 func combineCauseReason(prefix string, missed []missedPropose) flow.Reason {

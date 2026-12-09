@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
@@ -288,11 +287,8 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 	hb := f.startHeartbeat(ctx, jobID)
 	defer hb.Stop()
 
-	degraded := job.Outcome != nil && *job.Outcome == m2m.JobOutcomeDegraded
-	var degradedReason flow.Reason
-	if degraded && job.ReasonCode != nil && !isTransientResumeReason(*job.ReasonCode) {
-		degradedReason = flow.Reason(*job.ReasonCode)
-	}
+	tally := flow.Tally{Done: job.ChunkCounts["done"], Failed: job.ChunkCounts["failed"]}
+	preDegraded := job.Outcome != nil && *job.Outcome == m2m.JobOutcomeDegraded
 
 	if job.Phase < 1 || job.ChunkCounts["pending"] > 0 {
 		if totalChunks(job.ChunkCounts) == 0 {
@@ -302,25 +298,22 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 		} else {
 			f.log().Info("job ya porcionado, la fase 0 no se repite", "job_id", jobID)
 		}
-		ok, p1Deg, p1Reason := f.runPhase1(ctx, hb, jobID)
+		ok, p1Tally := f.runPhase1(ctx, hb, jobID)
 		if !ok {
 			return nil
 		}
-		if p1Deg {
-			degraded = true
-			if degradedReason == "" {
-				degradedReason = p1Reason
-			}
-		}
-		f.runPhase2(ctx, hb, jobID, stageDedupe, degraded, degradedReason)
+		tally.Done += p1Tally.Done
+		tally.Degraded += p1Tally.Degraded
+		tally.Failed += p1Tally.Failed
+		f.runPhase2(ctx, hb, jobID, stageDedupe, nil, tally, preDegraded)
 		return nil
 	}
 
-	stage, ok := f.resolvePhase2Stage(ctx, hb, jobID, job.ReasonCode)
+	stage, cands, ok := f.resolvePhase2Stage(ctx, hb, jobID, job.ReasonCode)
 	if !ok {
 		return nil
 	}
-	f.runPhase2(ctx, hb, jobID, stage, degraded, degradedReason)
+	f.runPhase2(ctx, hb, jobID, stage, cands, tally, preDegraded)
 	return nil
 }
 
@@ -373,9 +366,4 @@ func (f *Flow) translateLearning(ctx context.Context, err error) flow.Cause {
 		return flow.CauseUnknown
 	}
 	return f.cfg.LearningCause.Cause(ctx, err)
-}
-
-func isTransientResumeReason(rc string) bool {
-	return rc == "" || rc == string(flow.ReasonShutdown) || rc == string(flow.ReasonNoTimeLeft) ||
-		rc == "stale_no_heartbeat" || strings.HasSuffix(rc, "_service")
 }

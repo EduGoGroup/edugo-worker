@@ -165,6 +165,13 @@ func TestMemoryStore_TerminalStatusConflict(t *testing.T) {
 		}
 	}
 	k.job.Status = storeStatusProcessing
+	for _, badPhase := range []int16{0, 2} {
+		k.job.Phase = badPhase
+		if _, _, err := k.DeliverJob(ctx, "job-4", nil, nil); !errors.Is(err, m2m.ErrPipelineConflict) || k.delivered() {
+			t.Fatalf("entrega desde processing/%d: %v (se espera conflicto)", badPhase, err)
+		}
+	}
+	k.job.Phase = 1
 	id, n, err := k.DeliverJob(ctx, "job-4", nil, nil)
 	if err != nil || n != 1 || k.job.Status != storeStatusDone || k.job.Phase != 2 || !k.delivered() {
 		t.Fatalf("entrega desde processing/1: %v, %d preguntas, job %s/%d", err, n, k.job.Status, k.job.Phase)
@@ -253,14 +260,14 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 	s := newMemoryStore("job-park", "")
 	s.seedCandidates(json.RawMessage(`{}`))
 
-	if err := s.ParkJob(ctx, "job-park", 2, "score_relevance_service"); err != nil {
+	if err := s.ParkJob(ctx, "job-park", 1, "score_relevance_service"); err != nil {
 		t.Fatalf("ParkJob: %v", err)
 	}
 	if !s.parked() {
 		t.Fatal("el job debería quedar aparcado")
 	}
 	job, _ := s.GetJob(ctx, "job-park")
-	if job.Status != storeStatusProcessing || job.Phase != 2 || job.WaitingOn == nil || *job.WaitingOn != m2m.WaitingOnService || job.ReasonCode == nil || *job.ReasonCode != "score_relevance_service" {
+	if job.Status != storeStatusProcessing || job.Phase != 1 || job.WaitingOn == nil || *job.WaitingOn != m2m.WaitingOnService || job.ReasonCode == nil || *job.ReasonCode != "score_relevance_service" {
 		t.Fatalf("job tras ParkJob: %+v", job)
 	}
 
