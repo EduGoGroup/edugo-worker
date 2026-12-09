@@ -152,8 +152,14 @@ func testReduceEngine(t *testing.T) *flow.Engine {
 	t.Helper()
 	const raw = `{
 		"version":1,"environment":"test",
+		"calibrated_by":{"executors.gen_main.output_cap_tokens":"test","hosts.local.probe":"test","hosts.local.timeouts_to_service":"test"},
 		"hosts":{"local":{"turn_wait_max":null,"warmup":null,"timeouts_to_service":4,"probe":{"enabled":true,"interval":"5s","timeout":"3s","failures_to_pause":2}}},
-		"executors":{"gen_main":{"host":"local","class":"generate","model":"gemma4:e4b","output_cap_tokens":{}},"embed_main":{"host":"local","class":"embed","model":"embeddinggemma"}},
+		"executors":{"gen_main":{"host":"local","class":"generate","model":"gemma4:e4b","output_cap_tokens":{
+			"review_answer":256,"judge_pair":256,"check_criterion":256,"extract_ideas":256,"score_relevance":256,
+			"digest_summary":512,"digest_ideas":768,"propose_multiple_choice":1024,"propose_multiple_select":1024,
+			"propose_true_false":1024,"propose_short_answer":896,"propose_open_ended":896,"verify_candidate":256,
+			"prepare_question":null,"generate_assessment":null
+		}},"embed_main":{"host":"local","class":"embed","model":"embeddinggemma"}},
 		"unknown_cause":{"attempts":2},
 		"flows":{
 			"material":{"executors":{"generate":"gen_main","embed":"embed_main"},"steps":{

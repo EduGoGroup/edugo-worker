@@ -118,8 +118,8 @@ func TestFlow_ResumeWithoutStepUsesScores(t *testing.T) {
 		h := newTestHarness(t)
 		h.store.job = &m2m.PipelineJob{JobID: "job-1", MaterialID: "mat-1", Status: "processing", Phase: 1}
 		h.store.candidates = []m2m.CandidateRecord{
-			makeCandidateRecord("c1", "ch1", 0, "open_ended", "pregunta a", nil, "idea 1"),
-			makeCandidateRecord("c2", "ch1", 1, "open_ended", "pregunta b", nil, "idea 2"),
+			makeCandidateRecord("c1", "ch1", 0, "open_ended", "explica el ciclo del agua", nil, "idea 1"),
+			makeCandidateRecord("c2", "ch1", 1, "open_ended", "como influye la presion atmosferica", nil, "idea 2"),
 		}
 		h.embedder.fn = func(_ context.Context, _ []string) ([][]float32, error) {
 			return [][]float32{{1, 0}, {1, 1}}, nil

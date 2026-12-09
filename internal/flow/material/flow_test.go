@@ -41,8 +41,8 @@ func TestFlow_OnlyMalformedEventReturnsError(t *testing.T) {
 
 func TestFlow_DeliverRechecksJob(t *testing.T) {
 	cases := []struct {
-		name   string
-		reJob  *m2m.PipelineJob
+		name  string
+		reJob *m2m.PipelineJob
 	}{
 		{
 			name:  "job ya done",

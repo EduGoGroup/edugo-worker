@@ -3,6 +3,7 @@ package reduce
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/textmatch"
@@ -11,6 +12,38 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
+
+type stepFunc[In, Out any] struct {
+	kind flow.StepKind
+	run  func(ctx context.Context, in In, at flow.Attempt) flow.Result[Out]
+}
+
+func (s stepFunc[In, Out]) Kind() flow.StepKind { return s.kind }
+func (s stepFunc[In, Out]) Run(ctx context.Context, in In, at flow.Attempt) flow.Result[Out] {
+	return s.run(ctx, in, at)
+}
+
+// StepStopError señala que el motor de flujo detuvo un paso de reduce (por ejemplo,
+// ParkFlow por caída de servicio o FailFlow por error irrecuperable de datos).
+type StepStopError struct {
+	Effect flow.Effect
+	Step   flow.StepKind
+	Cause  flow.Cause
+	Reason flow.Reason
+	Err    error
+}
+
+func (e *StepStopError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("step %s stopped (%s): %v", e.Step, e.Reason, e.Err)
+	}
+	return fmt.Sprintf("step %s stopped (%s)", e.Step, e.Reason)
+}
+
+func (e *StepStopError) Unwrap() error { return e.Err }
 
 // RelevanceEngine agrupa el motor de flujo y los traductores de causa para score_relevance.
 type RelevanceEngine struct {
@@ -187,7 +220,7 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		}
 		report.Processed++
 
-		judge, localForced := r.judgeFor(ctx, rec, *payload)
+		judge, localForced, causeTr := r.judgeAndCause(ctx, rec, *payload)
 		if localForced {
 			report.LocalForced++
 		}
@@ -200,10 +233,21 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 			MainIdeas:    ideas,
 			Language:     "es",
 		}
-		result, serr := judge.ScoreRelevance(ctx, req)
-		report.LLMCalls++
-		if serr != nil {
-			r.logger.Warn("relevancia: el juez LLM falló; score nil (no se descarta)",
+		result, ok, stopErr := r.scoreCandidate(ctx, judge, causeTr, req, &report)
+		if stopErr != nil {
+			if len(updates) > 0 {
+				saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				_, saveErr := r.store.UpdateCandidates(saveCtx, updates)
+				cancel()
+				if saveErr != nil {
+					r.logger.Warn("relevancia: no se pudieron persistir los scores previos antes de detener el paso",
+						"job_id", jobID, "pendientes", len(updates), "error", saveErr.Error())
+				}
+			}
+			return report, stopErr
+		}
+		if !ok {
+			r.logger.Warn("relevancia: el juez LLM falló tras reintentos; score nil (no se descarta)",
 				"job_id", jobID, "candidate_id", rec.ID)
 			report.Unscored++
 			continue
@@ -236,6 +280,50 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		"local_forzado", report.LocalForced,
 		"llm_calls", report.LLMCalls)
 	return report, nil
+}
+
+func (r *RelevancePass) flowKind() flow.Kind {
+	if r.eng.Flow != "" {
+		return r.eng.Flow
+	}
+	return "material"
+}
+
+func (r *RelevancePass) judgeAndCause(ctx context.Context, rec m2m.CandidateRecord, payload materialpipeline.CandidatePayloadV1) (relevanceJudge, bool, flow.Translator) {
+	judge, localForced := r.judgeFor(ctx, rec, payload)
+	if !localForced && r.cfg.Mode == relevanceModeAPI && r.apiJudge != nil && r.eng.APICause != nil {
+		return judge, false, r.eng.APICause
+	}
+	return judge, localForced, r.eng.LocalCause
+}
+
+func (r *RelevancePass) scoreCandidate(ctx context.Context, judge relevanceJudge, causeTr flow.Translator, req llm.RelevanceRequest, report *RelevanceReport) (llm.RelevanceResult, bool, error) {
+	if r.eng.Engine == nil {
+		report.LLMCalls++
+		res, err := judge.ScoreRelevance(ctx, req)
+		if err != nil {
+			return llm.RelevanceResult{}, false, nil
+		}
+		return res, true, nil
+	}
+	res := flow.Run(ctx, r.eng.Engine, r.flowKind(), stepFunc[llm.RelevanceRequest, llm.RelevanceResult]{
+		kind: "score_relevance",
+		run: func(stepCtx context.Context, in llm.RelevanceRequest, _ flow.Attempt) flow.Result[llm.RelevanceResult] {
+			report.LLMCalls++
+			out, err := judge.ScoreRelevance(stepCtx, in)
+			return flow.FromError(stepCtx, causeTr, out, err)
+		},
+	}, req)
+	switch res.Effect {
+	case flow.Proceed:
+		return res.Value, true, nil
+	case flow.DegradeItem:
+		return llm.RelevanceResult{}, false, nil
+	default:
+		return llm.RelevanceResult{}, false, &StepStopError{
+			Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
+		}
+	}
 }
 
 // judgeFor elige el provider para una candidata según el modo del paso y el candado

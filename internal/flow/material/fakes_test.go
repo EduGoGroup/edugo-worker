@@ -23,14 +23,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
-const (
-	jobReasonPipelineOff   = "La generación con IA está apagada en esta escuela."
-	jobReasonUnreadablePDF = "No se pudo leer el PDF."
-	jobReasonNoSelected    = "Ninguna pregunta generada pasó los filtros: no hay borrador."
-	jobReasonDraftRejected = "El borrador no se pudo guardar."
-	jobReasonPermanent     = "No se pudo generar la evaluación."
-)
-
 type logEntry struct {
 	level  string
 	msg    string
@@ -127,9 +119,21 @@ func (d *fakeDownloader) callCount() int {
 }
 
 type (
-	updateCall        struct{ status string; phase int16; lastError *string }
-	parkCall          struct{ phase int16; reasonCode string; ctxErr error }
-	failCall          struct{ phase int16; lastError string; reasonCode *string }
+	updateCall struct {
+		status    string
+		phase     int16
+		lastError *string
+	}
+	parkCall struct {
+		phase      int16
+		reasonCode string
+		ctxErr     error
+	}
+	failCall struct {
+		phase      int16
+		lastError  string
+		reasonCode *string
+	}
 	savedArtifactCall struct {
 		chunkID    string
 		summary    *string
@@ -137,8 +141,11 @@ type (
 		reasonCode *string
 		candidates []m2m.CandidatePayload
 	}
-	failedChunkCall struct{ chunkID, reason string; reasonCode *string }
-	deliverCall     struct{ outcome, reasonCode *string }
+	failedChunkCall struct {
+		chunkID, reason string
+		reasonCode      *string
+	}
+	deliverCall struct{ outcome, reasonCode *string }
 )
 
 type fakeStore struct {
@@ -212,6 +219,13 @@ func (s *fakeStore) GetJob(ctx context.Context, _ string) (*m2m.PipelineJob, err
 func (s *fakeStore) UpdateJobStatus(ctx context.Context, _ string, status string, phase int16, lastError *string) error {
 	s.mu.Lock()
 	s.updateCalls = append(s.updateCalls, updateCall{status: status, phase: phase, lastError: lastError})
+	if s.job != nil && status == "processing" && s.updateErr == nil {
+		s.job.Status = status
+		if phase > s.job.Phase {
+			s.job.Phase = phase
+		}
+		s.job.WaitingOn = nil
+	}
 	call, fn, err := len(s.updateCalls), s.onUpdate, s.updateErr
 	s.mu.Unlock()
 	if fn != nil {

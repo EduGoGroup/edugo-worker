@@ -27,28 +27,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// StepStopError señala que el motor de flujo detuvo un paso de reduce (por ejemplo,
-// ParkFlow por caída de servicio o FailFlow por error irrecuperable de datos).
-type StepStopError struct {
-	Effect flow.Effect
-	Step   flow.StepKind
-	Cause  flow.Cause
-	Reason flow.Reason
-	Err    error
-}
-
-func (e *StepStopError) Error() string {
-	if e == nil {
-		return ""
-	}
-	if e.Err != nil {
-		return fmt.Sprintf("step %s stopped (%s): %v", e.Step, e.Reason, e.Err)
-	}
-	return fmt.Sprintf("step %s stopped (%s)", e.Step, e.Reason)
-}
-
-func (e *StepStopError) Unwrap() error { return e.Err }
-
 // EngineConfig agrupa el motor de flujo y los traductores de causa para embed y judge_pair.
 type EngineConfig struct {
 	Engine     *flow.Engine
@@ -248,6 +226,13 @@ func (d *DedupePass) Run(ctx context.Context, jobID string) (DedupeReport, error
 	return report, nil
 }
 
+func (d *DedupePass) flowKind() flow.Kind {
+	if d.eng.Flow != "" {
+		return d.eng.Flow
+	}
+	return "material"
+}
+
 // ensureEmbeddings garantiza que cada item tenga su embedding: reusa el persistido y
 // calcula en UN lote (question_text CRUDO, sin normalizar — así lo fijó F1b) los que
 // falten, persistiéndolos vía UpdateCandidates. Devuelve cuántos calculó.
@@ -268,12 +253,33 @@ func (d *DedupePass) ensureEmbeddings(ctx context.Context, jobID string, items [
 		return 0, nil
 	}
 
-	vecs, err := d.embedder.Embed(ctx, missingText)
-	if err != nil {
-		return 0, fmt.Errorf("calculando embeddings del job %s: %w", jobID, err)
-	}
-	if len(vecs) != len(missingIdx) {
-		return 0, fmt.Errorf("embedder devolvió %d vectores para %d textos (job %s)", len(vecs), len(missingIdx), jobID)
+	var vecs [][]float32
+	if d.eng.Engine != nil {
+		res := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[[]string, [][]float32]{
+			kind: "embed",
+			run: func(stepCtx context.Context, texts []string, _ flow.Attempt) flow.Result[[][]float32] {
+				out, err := d.embedder.Embed(stepCtx, texts)
+				if err == nil && len(out) != len(texts) {
+					err = fmt.Errorf("ollama embed returned %d vectors for %d texts (job %s)", len(out), len(texts), jobID)
+				}
+				return flow.FromError(stepCtx, d.eng.EmbedCause, out, err)
+			},
+		}, missingText)
+		if res.Effect != flow.Proceed {
+			return 0, &StepStopError{
+				Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
+			}
+		}
+		vecs = res.Value
+	} else {
+		var err error
+		vecs, err = d.embedder.Embed(ctx, missingText)
+		if err != nil {
+			return 0, fmt.Errorf("calculando embeddings del job %s: %w", jobID, err)
+		}
+		if len(vecs) != len(missingIdx) {
+			return 0, fmt.Errorf("embedder devolvió %d vectores para %d textos (job %s)", len(vecs), len(missingIdx), jobID)
+		}
 	}
 
 	updates := make([]m2m.CandidateUpdate, 0, len(missingIdx))
@@ -343,11 +349,41 @@ func (d *DedupePass) arePairDuplicate(ctx context.Context, jobID string, cascade
 		Candidate:    b.payload.QuestionText,
 		Language:     "es",
 	}
-	verdict, err := d.judge.JudgePairEquivalence(ctx, req)
-	if err != nil {
-		return false, tierLLM, 1, fmt.Errorf("juez de equivalencia en dedupe (job %s): %w", jobID, err)
+	if d.eng.Engine == nil {
+		verdict, err := d.judge.JudgePairEquivalence(ctx, req)
+		if err != nil {
+			return false, tierLLM, 1, fmt.Errorf("juez de equivalencia en dedupe (job %s): %w", jobID, err)
+		}
+		return verdict.Verdict == llm.VerdictCorrect, tierLLM, 1, nil
 	}
-	return verdict.Verdict == llm.VerdictCorrect, tierLLM, 1, nil
+	calls := 0
+	settled := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[llm.PairEquivalenceRequest, llm.ReviewResult]{
+		kind: "judge_pair",
+		run: func(stepCtx context.Context, r llm.PairEquivalenceRequest, at flow.Attempt) flow.Result[llm.ReviewResult] {
+			calls++
+			if at.Temperature != nil {
+				t := *at.Temperature
+				r.Temperature = &t
+				d.logger.Warn("el juez de duplicadas falló; se reintenta con otra temperatura",
+					"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID, "temp_retry", t)
+			}
+			v, jerr := d.judge.JudgePairEquivalence(stepCtx, r)
+			return flow.FromError(stepCtx, d.eng.JudgeCause, v, jerr)
+		},
+	}, req)
+
+	switch settled.Effect {
+	case flow.Proceed:
+		return settled.Value.Verdict == llm.VerdictCorrect, tierLLM, calls, nil
+	case flow.DegradeItem:
+		d.logger.Warn("el juez de duplicadas no decidió tras reintentos; el par no se agrupa y queda sin decidir",
+			"job_id", jobID, "candidate_a", a.record.ID, "candidate_b", b.record.ID, "reason", string(settled.Reason))
+		return false, tierUndecided, calls, nil
+	default:
+		return false, tierLLM, calls, &StepStopError{
+			Effect: settled.Effect, Step: settled.Step, Cause: settled.Cause, Reason: settled.Reason, Err: settled.Err,
+		}
+	}
 }
 
 // resolveGroups convierte el union-find en updates M2M: por cada grupo con ≥2 miembros
