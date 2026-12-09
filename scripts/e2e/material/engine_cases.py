@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import e2e_env  # noqa: E402
 from material import run as mat_run  # noqa: E402
-from material.ollama_double import OllamaDouble  # noqa: E402
+from material.ollama_double import QUESTION_TYPES, OllamaDouble  # noqa: E402
 
 CASES = {
     "M6": {
@@ -78,6 +78,29 @@ def _candidate_score_rows(job_id):
     )
 
 
+# Call kinds that must not reach the double once M7 brings it back up: phase 1 and the
+# phase 2 steps that ran before the park are already persisted. The preparation that
+# learning enqueues when the draft is delivered (prepare_question) and the review lane
+# (review_answer) are traffic born inside the case, not a repetition.
+FORBIDDEN_AFTER_RESUME = frozenset(
+    ("digest_summary", "digest_ideas", "verify_candidate", "embed", "judge_pair")
+)
+
+
+def is_forbidden_after_resume(kind):
+    return kind in FORBIDDEN_AFTER_RESUME or kind.startswith("propose_")
+
+
+def unscored_live_candidates(rows):
+    """Candidates the relevance pass still has to score: status=candidate and no score."""
+    return [r for r in rows if r.get("status") == "candidate" and r.get("score") is None]
+
+
+def relevance_calls_after(calls):
+    """score_relevance calls the double answered (HTTP 200) in the given slice."""
+    return [c for c in calls if c["kind"] == "score_relevance" and c["status"] == 200]
+
+
 def _stop_worker():
     if not mat_run.worker_up():
         return
@@ -127,6 +150,25 @@ def _start_worker_env(extra_env=None, timeout=180):
     return False
 
 
+def restarting_start(tail, start_fn):
+    """Wraps a worker start so `tail` keeps seeing the whole log across a restart.
+
+    Starting the worker truncates the log, and the first line is make's fixed banner, so
+    by the time `tail` polls again the new log may already be longer than the old offset
+    and nothing tells it the file was replaced: it would skip the new start. The wrapper
+    reads what the old log still holds, starts the worker and rereads from offset 0.
+    """
+
+    def start(timeout=240):
+        tail.poll()
+        try:
+            return start_fn(timeout=timeout)
+        finally:
+            tail.restarted()
+
+    return start
+
+
 @contextlib.contextmanager
 def _worker_with_double(res, double):
     double.start()
@@ -143,7 +185,9 @@ def _worker_with_double(res, double):
         raise mat_run.ApiError("el worker con OllamaDouble no reportó «Worker listo»")
     tail = mat_run.LogTail()
     orig_start_worker = mat_run.start_worker
-    mat_run.start_worker = lambda timeout=240: _start_worker_env(extra_env=extra_env, timeout=timeout)
+    mat_run.start_worker = restarting_start(
+        tail, lambda timeout=240: _start_worker_env(extra_env=extra_env, timeout=timeout)
+    )
     try:
         yield tail
     finally:
@@ -338,6 +382,9 @@ def case_m7(res, args, cfg):
             len(scored_at_park) == drop_k - 1,
             cands_at_park,
         )
+        # Read while the double is still down, so nothing can score in between.
+        pending_at_park = unscored_live_candidates(cands_at_park)
+        res.measure("unscored_live_at_park", len(pending_at_park))
 
         snap_park = double.snapshot()
         calls_before_up = snap_park["total_calls"]
@@ -358,17 +405,42 @@ def case_m7(res, args, cfg):
         after_calls = snap_after["calls"][calls_before_up:]
         res.measure("calls_after_bring_up", [c["kind"] for c in after_calls])
 
-        forbidden = [
-            c["kind"]
-            for c in after_calls
-            if c["kind"] in ("digest_summary", "digest_ideas", "verify_candidate", "embed", "judge_pair")
-            or c["kind"].startswith("propose_")
-        ]
+        must_forbid = ["digest_summary", "digest_ideas", "verify_candidate", "embed", "judge_pair"]
+        must_forbid += [f"propose_{qt}" for qt in QUESTION_TYPES]
+        must_allow = ["prepare_question", "review_answer", "score_relevance"]
+        res.check(
+            "la lista de prohibidas cubre digest/propose/verify/embed/judge y deja fuera "
+            "prepare_question, review_answer y score_relevance",
+            {"prohibidas": must_forbid, "permitidas": must_allow},
+            {
+                "prohibidas": [k for k in must_forbid if is_forbidden_after_resume(k)],
+                "permitidas": [k for k in must_allow if not is_forbidden_after_resume(k)],
+            },
+            all(is_forbidden_after_resume(k) for k in must_forbid)
+            and not any(is_forbidden_after_resume(k) for k in must_allow),
+        )
+        forbidden = [c["kind"] for c in after_calls if is_forbidden_after_resume(c["kind"])]
         res.check(
             "0 llamadas a digest/propose/verify/embed/judge tras bring_up()",
             [],
             forbidden,
             not forbidden,
+        )
+        # Relevance has to go on after the resume, not just "nothing forbidden happened".
+        # score_relevance has attempts=2 in internal/policy/default.json, but the second
+        # attempt only follows a failed first one, and once brought up the double answers
+        # every score_relevance with a valid 200 ("central"). So the resumed pass makes
+        # exactly one call per live candidate left unscored at the park (the one whose call
+        # was dropped included); already scored ones are skipped (RelevancePass.Run). Only
+        # 200s are counted: a sweep that resumed against the downed double before
+        # bring_up() would have left 503s, which belong to the park, not the resume.
+        relevance_after = relevance_calls_after(after_calls)
+        res.check(
+            "tras bring_up(), score_relevance = candidatas vivas sin puntuar al aparcar",
+            len(pending_at_park),
+            len(relevance_after),
+            len(relevance_after) == len(pending_at_park) and len(pending_at_park) > 0,
+            {"pending_at_park": pending_at_park},
         )
         res.check(
             "el job termina en done con phase=2 tras reanudar",

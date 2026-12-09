@@ -53,6 +53,19 @@ def _extract_ideas(prompt):
     return ideas
 
 
+# Section header of the student's answer in both review prompts (BuildReviewPrompt, short
+# and open). The judge_pair prompt names its input "FRAGMENTO DEL ALUMNO" instead, and the
+# review schema for short answers is byte-identical to judge_pair's, so the prompt is the
+# only thing that tells them apart.
+_REVIEW_ANSWER_MARK = "RESPUESTA DEL ALUMNO (texto a evaluar"
+
+# Output keys that only the question preparation prompts ask for (BuildPrepPrompt). The
+# open_ended one also asks for main_ideas/secondary_ideas, so it must be recognised before
+# digest_ideas.
+_PREP_OPEN_ENDED_MARK = "question_intent"
+_PREP_SHORT_ANSWER_MARK = "content_kind"
+
+
 def _classify_generate(payload):
     """Clasifica un POST /api/generate en su kind de llamada del worker."""
     fmt = payload.get("format")
@@ -76,19 +89,25 @@ def _classify_generate(payload):
                 return "verify_candidate", None
             return "check_criterion", None
         if "verdict" in props and "score" in props:
+            # Review first: judge_pair never allows "partial" and never carries the
+            # review's answer header. Anything else with this schema stays judge_pair.
+            enum = props["verdict"].get("enum") or []
+            if "partial" in enum or _REVIEW_ANSWER_MARK in prompt:
+                return "review_answer", None
             return "judge_pair", None
 
     if fmt == "json":
+        # Preparation first: the open_ended prompt also names main_ideas/secondary_ideas.
+        if _PREP_OPEN_ENDED_MARK in prompt:
+            return "prepare_question", "open_ended"
+        if _PREP_SHORT_ANSWER_MARK in prompt:
+            return "prepare_question", "short_answer"
         if "chunk_topic" in prompt:
             return "digest_summary", None
         if "main_ideas" in prompt and "secondary_ideas" in prompt:
             return "digest_ideas", None
         if "central|peripheral|unanswerable" in prompt:
             return "score_relevance", None
-        if "question_intent" in prompt:
-            return "prepare_question", "open_ended"
-        if "content_kind" in prompt:
-            return "prepare_question", "short_answer"
 
     return "unknown", None
 
@@ -183,6 +202,8 @@ def _generate_response_obj(kind, extra, chunk_idx, prompt):
         body = {"verdict": "supported"}
     elif kind == "judge_pair":
         body = {"verdict": "incorrect", "score": 0, "feedback": "distintas"}
+    elif kind == "review_answer":
+        body = {"verdict": "incorrect", "score": 0, "feedback": "no equivale a la esperada"}
     elif kind == "score_relevance":
         body = {"category": "central", "rationale": "idea central"}
     elif kind == "prepare_question":

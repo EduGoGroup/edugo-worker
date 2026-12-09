@@ -58,13 +58,18 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
     `outcome=degraded`, `chunks_degraded=1`, `reason_code=no_multiple_select_quality`).
   - `M7`: caída de socket en la llamada `k=2` de `score_relevance` → aparca con `waiting_on=service`,
     `reason_code=score_relevance_service`, `k-1` scores persistidos y cola vacía; tras `bring_up()`, el
-    barrido reanuda con 0 llamadas a `digest`/`propose`/`verify`/`embed`/`judge` y entrega `done`.
+    barrido reanuda con 0 llamadas a `digest`/`propose`/`verify`/`embed`/`judge`, tantas llamadas
+    `score_relevance` respondidas como candidatas vivas (`candidate`, `score` nulo) quedaban al aparcar, y
+    entrega `done`.
   - `M2`: reanudación tras `SIGKILL` en fase 1 contra el doble con demora (`0.5s`); si no se acierta la
-    ventana de fase 1 el caso se marca `not_tested` y falla con salida distinta de 0 (nunca falso verde).
+    ventana de fase 1 el caso se marca `not_tested` y falla con salida distinta de 0 (nunca falso verde). La
+    cuenta de `Mensaje fallido: se reintenta` lee el log del arranque anterior hasta el `SIGKILL` y el del
+    arranque nuevo entero.
   - `M3`: escuela con pipeline apagado (`failed` en fase 0 sin pasar por `processing`, y segundo disparo `202`).
-  - **Requisito de colas vacías**: antes de correr `engine_cases.py`, las colas `review`
-    (`edugo.attempt.review_requested`) y `prep` (`edugo.question.prep_requested`) deben estar vacías, porque
-    `ollama_double.py` clasifica `review_answer` como `judge_pair` y `prepare_question` como `digest_ideas`.
+  - El doble clasifica aparte la preparación (`prepare_question`) y la revisión (`review_answer`): la
+    preparación de las `short_answer` y `open_ended` que learning encola al recibir el borrador llega al
+    doble, y no cuenta como llamada prohibida en `M7`. Qué hace falta antes de correrlo, en
+    «Antes de correr `engine_cases.py`».
 - Un caso cada vez, en serie: hay un solo entorno.
 
 ## El caso de concurrencia (C1)
@@ -129,6 +134,54 @@ Lo que vive fuera de este repo se busca en `EduBack/`, la carpeta madre del work
 Otras variables, todas con su valor local por defecto: `EDUGO_IDENTITY_URL`, `EDUGO_LEARNING_URL`,
 `EDUGO_ACADEMIC_URL`, `EDUGO_OLLAMA_URL`, `RABBIT_API`, `RABBIT_USER`, `RABBIT_PASS`,
 `EDUGO_PG_CONTAINER`, `EDUGO_PG_USER`, `EDUGO_PG_DB`, `EDUGO_ANSWER_TIMEOUT`.
+
+## Antes de correr `engine_cases.py`
+
+Todo es en la Mac y contra la base local `edugo`. Cada paso se comprueba antes del siguiente. Las órdenes
+`make -C EduBack…` se corren desde la raíz del ecosistema; la del guion, desde la raíz del worker.
+
+1. **Ramas.** `edugo-api-learning` en `dev`, en `f4a3de2` o posterior (trae `chunks_degraded` en la ruta
+   interna del job), y `edugo-infrastructure` en `dev` (esquema `3.115.0`, tag `postgres/v0.900.39`).
+2. **Esquema `3.115.0` en local.** Se llega con
+   `make -C EduBack/edugo-dev-environment/migrator docker-recreate`, que **borra la base local `edugo`** y la
+   vuelve a sembrar con `system` + `base`: lo decide quien es dueño de la máquina, nadie lo corre por su
+   cuenta. Se comprueba así:
+
+   ```bash
+   docker exec edugo-migrator-postgres psql -U edugo -d edugo -tA -c \
+     "SELECT version FROM public.schema_version ORDER BY id DESC LIMIT 1"
+   docker exec edugo-migrator-postgres psql -U edugo -d edugo -tA -c \
+     "SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'content' AND table_name = 'material_pipeline_job'
+        AND column_name IN ('outcome','waiting_on','reason_code','resume_count','next_resume_at')
+      ORDER BY column_name"
+   ```
+
+   La primera da `3.115.0`; la segunda, las cinco columnas.
+3. **Docker.** El contexto activo es el de la Mac (`docker context show`), no `mint`: `sql()` hace
+   `docker exec edugo-migrator-postgres`. Arriba `edugo-migrator-postgres` y `edugo-minio` (el pre-vuelo de
+   `up-local` no los arranca) y `edugo-rabbitmq` (ese sí lo arranca si está parado), y después
+   `make -C EduBack up-local` (escribe `local` en `/tmp/edugo-mode`, que pide la guarda).
+4. **La base limpia, no solo las colas.** El guion corre el worker con el barrido de rescate a 3 s: un job
+   aparcado o una fila viva de `assessment.ai_failure` de otra corrida se reanuda contra el doble y desplaza
+   los índices de trozo y de embeddings que el doble asigna por orden de llegada. Lo seguro es partir de la
+   base recién recreada del paso 2. Las colas de trabajo, vacías también.
+5. **El PDF de `M2`** tiene que dar dos trozos o más: con uno solo la ventana de la fase 1 no existe y el caso
+   sale `not_tested` con código 1. `--pdf` cambia el PDF de **todos** los casos de la corrida: si `M2` necesita
+   otro, se corre aparte (`--cases M2 --pdf <ruta>`).
+6. **La orden**, desde la raíz del worker, con la clave de las cuentas `@edugo.test` del seed `base`
+   (`edugo-infrastructure/postgres/seeds/`) en `EDUGO_BASE_PASSWORD`; aquí no se escribe:
+
+   ```bash
+   EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/engine_cases.py --cases M6,M8,M7,M2,M3 --out-dir <carpeta>
+   echo $?
+   ```
+
+   El código de salida se lee sin pipe (`0`, `1`, `2` o `3`, en «La marca y el código de salida»). Por cada
+   caso el guion levanta el doble en `127.0.0.1:0`, para el worker y lo arranca con `make _start-worker-local`
+   y las variables del doble (`LLM_LOCAL_BASE_URL`, `AI_RESCUE_*`), y al terminar para el doble y vuelve a
+   arrancar el worker con su configuración por defecto. El worker no hereda `EDUGO_BASE_PASSWORD` ni
+   `RABBIT_PASS`.
 
 ## La guarda de entorno local
 

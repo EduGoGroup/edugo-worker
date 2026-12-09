@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import e2e_env  # noqa: E402
 from material import engine_cases, run as mat_run  # noqa: E402
-from material.ollama_double import OllamaDouble, QUESTION_TYPES  # noqa: E402
+from material.ollama_double import OllamaDouble, QUESTION_TYPES, _classify_generate  # noqa: E402
 
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -316,6 +316,244 @@ class OllamaDoubleTest(unittest.TestCase):
         self.assertAlmostEqual(cos(vecs[1], vecs[2]), 0.0, places=6)
         self.assertAlmostEqual(cos(vecs[0], vecs[3]), 0.0, places=6)
         self.assertAlmostEqual(cos(vecs[2], vecs[3]), 0.0, places=6)
+
+
+GOLDEN_PATH = os.path.join(
+    e2e_env.WORKER_ROOT, "internal", "llm", "ollama", "testdata", "request_bytes.golden.json"
+)
+
+# Expected kind for every /api/generate entry of the golden, keyed by its position (the
+# names repeat: digest_chunk is both halves of the digest).
+GOLDEN_EXPECTED = {
+    0: ("generate_assessment", "unknown"),
+    1: ("review_answer_short", "review_answer"),
+    2: ("review_answer_open", "review_answer"),
+    3: ("review_answer_retry", "review_answer"),
+    4: ("prepare_question", "prepare_question"),
+    5: ("judge_pair", "judge_pair"),
+    6: ("check_criterion", "check_criterion"),
+    7: ("extract_ideas", "unknown"),
+    8: ("score_relevance", "score_relevance"),
+    9: ("digest_chunk", "digest_summary"),
+    10: ("digest_chunk", "digest_ideas"),
+    11: ("digest_chunk_retry", "digest_summary"),
+    12: ("digest_chunk_retry", "digest_ideas"),
+    13: ("propose_multiple_choice", "propose_multiple_choice"),
+    14: ("propose_multiple_choice_retry", "propose_multiple_choice"),
+    15: ("propose_multiple_select", "propose_multiple_select"),
+    16: ("propose_multiple_select_retry", "propose_multiple_select"),
+    17: ("propose_true_false", "propose_true_false"),
+    18: ("propose_true_false_retry", "propose_true_false"),
+    19: ("propose_short_answer", "propose_short_answer"),
+    20: ("propose_short_answer_retry", "propose_short_answer"),
+    21: ("propose_open_ended", "propose_open_ended"),
+    22: ("propose_open_ended_retry", "propose_open_ended"),
+    23: ("verify_candidate", "verify_candidate"),
+    24: ("verify_candidate_retry", "verify_candidate"),
+}
+GOLDEN_EMBED = {25}
+
+# The golden has no short_answer preparation; these are the opening and the "Forma exacta"
+# lines of buildPrepShortAnswerPrompt (internal/llm/prompt_prep.go), copied literally.
+PREP_SHORT_ANSWER_PROMPT = (
+    "Eres un preparador determinista de respuestas cortas. Descompones la RESPUESTA CANÓNICA "
+    "(la que escribió el profesor) en ítems, para que otro modelo pueda comparar la respuesta "
+    "del alumno contra ellos.\n\n"
+    "- Forma exacta: {\"version\":1,\"question_type\":\"short_answer\",\"content_kind\":"
+    "\"list|number|date|term|free\",\"items\":[\"…\"],\"items_verbatim\":[\"…\"],\"unit\":null}.\n"
+    "PREGUNTA:\n¿Capital de Chile?\n\nRESPUESTA CANÓNICA (texto del profesor a descomponer):\nSantiago\n"
+)
+
+
+def _load_golden():
+    with open(GOLDEN_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class GoldenClassificationTest(unittest.TestCase):
+    """Every real request of the golden lands in its kind, material and lanes alike."""
+
+    def test_every_golden_entry_has_its_kind(self):
+        golden = _load_golden()
+        self.assertEqual(set(range(len(golden))), set(GOLDEN_EXPECTED) | GOLDEN_EMBED,
+                         "a golden entry without an expected kind: add it to GOLDEN_EXPECTED")
+        for idx in GOLDEN_EMBED:
+            self.assertEqual(golden[idx]["path"], "/api/embed")
+        for idx, (name, kind) in sorted(GOLDEN_EXPECTED.items()):
+            entry = golden[idx]
+            with self.subTest(idx=idx, name=name):
+                self.assertEqual(entry["name"], name)
+                self.assertEqual(entry["path"], "/api/generate")
+                got, _ = _classify_generate(json.loads(entry["body"]))
+                self.assertEqual(got, kind)
+
+    def test_open_ended_preparation_is_not_digest_ideas(self):
+        payload = json.loads(_load_golden()[4]["body"])
+        self.assertIn("main_ideas", payload["prompt"])
+        self.assertIn("secondary_ideas", payload["prompt"])
+        self.assertEqual(_classify_generate(payload), ("prepare_question", "open_ended"))
+
+    def test_short_answer_preparation(self):
+        payload = {"model": "m", "prompt": PREP_SHORT_ANSWER_PROMPT, "format": "json"}
+        self.assertEqual(_classify_generate(payload), ("prepare_question", "short_answer"))
+
+    def test_review_short_schema_equals_judge_pair_and_prompt_decides(self):
+        golden = _load_golden()
+        review, judge = json.loads(golden[1]["body"]), json.loads(golden[5]["body"])
+        self.assertEqual(review["format"], judge["format"])
+        self.assertEqual(_classify_generate(review)[0], "review_answer")
+        self.assertEqual(_classify_generate(judge)[0], "judge_pair")
+
+    def test_double_answers_review_and_preparation_with_valid_shapes(self):
+        golden = _load_golden()
+        with OllamaDouble() as double:
+            for idx in (1, 2):
+                st, out = _post_json(double.url, "/api/generate", json.loads(golden[idx]["body"]))
+                self.assertEqual(st, 200)
+                body = json.loads(out["response"])
+                self.assertEqual(set(body), {"verdict", "score", "feedback"})
+                self.assertIn(body["verdict"], ("correct", "partial", "incorrect"))
+            st, out = _post_json(double.url, "/api/generate", json.loads(golden[4]["body"]))
+            self.assertEqual(st, 200)
+            prep = json.loads(out["response"])
+            self.assertEqual(prep["question_type"], "open_ended")
+            self.assertTrue(prep["question_intent"] and prep["main_ideas"])
+            st, out = _post_json(double.url, "/api/generate",
+                                 {"model": "m", "prompt": PREP_SHORT_ANSWER_PROMPT, "format": "json"})
+            self.assertEqual(st, 200)
+            prep = json.loads(out["response"])
+            self.assertEqual(prep["question_type"], "short_answer")
+            self.assertEqual(len(prep["items"]), len(prep["items_verbatim"]))
+            self.assertEqual(
+                double.snapshot()["call_counts"], {"review_answer": 2, "prepare_question": 2}
+            )
+
+
+class M7HelpersTest(unittest.TestCase):
+    def test_forbidden_after_resume(self):
+        for kind in ("digest_summary", "digest_ideas", "verify_candidate", "embed", "judge_pair"):
+            self.assertTrue(engine_cases.is_forbidden_after_resume(kind), kind)
+        for qt in QUESTION_TYPES:
+            self.assertTrue(engine_cases.is_forbidden_after_resume(f"propose_{qt}"), qt)
+        for kind in ("prepare_question", "review_answer", "score_relevance", "warmup"):
+            self.assertFalse(engine_cases.is_forbidden_after_resume(kind), kind)
+
+    def test_unscored_live_candidates(self):
+        rows = [
+            {"id": "a", "status": "candidate", "score": 0.9},
+            {"id": "b", "status": "candidate", "score": None},
+            {"id": "c", "status": "merged", "score": None},
+            {"id": "d", "status": "dropped_irrelevant", "score": 0.1},
+            {"id": "e", "status": "candidate", "score": None},
+        ]
+        self.assertEqual([r["id"] for r in engine_cases.unscored_live_candidates(rows)], ["b", "e"])
+
+    def test_relevance_calls_after_counts_only_answered_ones(self):
+        calls = [
+            {"kind": "score_relevance", "status": 503},
+            {"kind": "score_relevance", "status": 200},
+            {"kind": "prepare_question", "status": 200},
+            {"kind": "score_relevance", "status": None},
+            {"kind": "score_relevance", "status": 200},
+        ]
+        self.assertEqual(len(engine_cases.relevance_calls_after(calls)), 2)
+
+
+class LogTailRestartTest(unittest.TestCase):
+    BANNER = "make: arrancando el worker\n"
+
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(suffix=".log")
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(self.path) and os.remove(self.path))
+
+    def _write(self, mode, lines):
+        with open(self.path, mode, encoding="utf-8") as fh:
+            fh.write("".join(f'time=2026-12-09T10:00:00Z level=INFO msg="{m}"\n' for m in lines))
+
+    def _msgs(self, tail):
+        return [line["msg"] for line in tail.poll()]
+
+    def test_shrunk_log_is_read_again_from_zero(self):
+        self._write("w", ["viejo 1", "viejo 2", "viejo 3"])
+        tail = mat_run.LogTail(path=self.path)
+        self._write("a", ["viejo 4"])
+        self.assertEqual(self._msgs(tail), ["viejo 4"])
+        self._write("w", ["nuevo"])  # truncated, shorter than the offset
+        self.assertEqual(self._msgs(tail), ["viejo 4", "nuevo"])
+
+    def _restart_longer(self):
+        """The new log keeps make's banner and outgrows the old offset before any poll."""
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(self.BANNER)
+        self._write("a", ["Worker listo", "Mensaje fallido: se reintenta"] + [f"linea {i}" for i in range(6)])
+
+    def test_plain_poll_misses_a_restart_that_outgrew_the_offset(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(self.BANNER)
+        self._write("a", [f"viejo {i}" for i in range(5)])
+        tail = mat_run.LogTail(path=self.path)
+        self._restart_longer()
+        # This is the M2 hole: the old offset lands past the retry line of the new start,
+        # the banner did not change and the file did not shrink, so it is never seen.
+        self.assertEqual(tail.truncations, 0)
+        self.assertEqual(tail.find("Mensaje fallido: se reintenta"), [])
+        self.assertEqual(tail.truncations, 0)
+
+    def test_restarting_start_reads_the_old_tail_and_the_whole_new_log(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(self.BANNER)
+        self._write("a", ["viejo 1"])
+        tail = mat_run.LogTail(path=self.path)
+        self._write("a", ["viejo 2"])  # written before the SIGKILL, never polled
+        calls = []
+
+        def fake_start(timeout=240):
+            calls.append(timeout)
+            self._restart_longer()
+            return True
+
+        start = engine_cases.restarting_start(tail, fake_start)
+        self.assertTrue(start(timeout=7))
+        self.assertEqual(calls, [7])
+        self.assertEqual(len(tail.find("Mensaje fallido: se reintenta")), 1)
+        msgs = [line["msg"] for line in tail.lines]
+        self.assertEqual(msgs[0], "viejo 2")
+        self.assertIn("Worker listo", msgs)
+
+    def test_worker_with_double_patches_start_worker_with_the_restart_hook(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(self.BANNER)
+        self._write("a", ["viejo 1"])
+        res = mat_run.Result("M2", "test")
+        double = mock.Mock(url="http://127.0.0.1:1")
+        starts = []
+
+        def fake_env_start(extra_env=None, timeout=180):
+            starts.append(extra_env)
+            if len(starts) == 1:  # the start that enters the case: a short log
+                with open(self.path, "w", encoding="utf-8") as fh:
+                    fh.write(self.BANNER)
+                self._write("a", ["Worker listo"])
+            else:  # the restart after the SIGKILL: longer than the first one
+                self._restart_longer()
+            return True
+
+        with (
+            mock.patch.object(mat_run.LogTail.__init__, "__defaults__", (self.path,)),
+            mock.patch.object(engine_cases, "_stop_worker"),
+            mock.patch.object(engine_cases, "_start_worker_env", side_effect=fake_env_start),
+            mock.patch.object(mat_run, "start_worker") as restore,
+        ):
+            with engine_cases._worker_with_double(res, double) as tail:
+                self._write("a", ["chunk procesado (fase 1)"])  # before the SIGKILL
+                self.assertTrue(mat_run.start_worker(timeout=5))  # the restart inside M2
+                self.assertEqual(len(tail.find("Mensaje fallido: se reintenta")), 1)
+                msgs = [line["msg"] for line in tail.lines]
+                self.assertEqual(msgs[0], "chunk procesado (fase 1)")
+            self.assertEqual(len(starts), 2)
+            self.assertEqual(starts[1]["LLM_LOCAL_BASE_URL"], double.url)
+            restore.assert_called_once_with()
 
 
 class _FakeTail:
