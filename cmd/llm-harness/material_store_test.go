@@ -213,7 +213,7 @@ func TestMemoryStore_CandidateReasonsAndValidation(t *testing.T) {
 	ctx := context.Background()
 	s := newChunkedStore(t, 2)
 
-	// dropped_irrelevant sin reason_code y status inválido deben rechazarse como permanentes sin mutar el trozo.
+	// dropped_irrelevant without reason_code and invalid status must fail as permanent without mutating the chunk.
 	if err := s.SaveChunkArtifacts(ctx, "chunk-000", strPtr("r"), json.RawMessage(`{}`), nil, []m2m.CandidatePayload{
 		{Payload: json.RawMessage(`{"n":1}`), Status: candStatusDroppedIrrelevant},
 	}); !errors.Is(err, m2m.ErrLearningPermanent) {
@@ -228,7 +228,7 @@ func TestMemoryStore_CandidateReasonsAndValidation(t *testing.T) {
 		t.Fatalf("error de validación no debe mutar trozo ni candidatas: status=%s cands=%d", s.chunks[0].status, len(s.candidates))
 	}
 
-	// Guarda un trozo degradado con candidatas verificada, rechazada y sin verificar.
+	// Save a degraded chunk with verified, rejected, and unverified candidates.
 	err := s.SaveChunkArtifacts(ctx, "chunk-000", strPtr("r"), json.RawMessage(`{}`), strPtr("no_multiple_select_quality"), []m2m.CandidatePayload{
 		{Payload: json.RawMessage(`{"n":1}`)},
 		{Payload: json.RawMessage(`{"n":2}`), Status: candStatusDroppedIrrelevant, ReasonCode: strPtr("verifier_unsupported")},
@@ -277,7 +277,7 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 		t.Fatalf("job tras resumeForSweep: %+v", job)
 	}
 
-	// UpdateJobStatus("processing", ..., nil) limpia waiting_on pero conserva reason_code previo.
+	// UpdateJobStatus("processing", ..., nil) clears waiting_on while preserving prior reason_code.
 	if err := s.UpdateJobStatus(ctx, "job-park", storeStatusProcessing, 1, nil); err != nil {
 		t.Fatalf("UpdateJobStatus processing: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 		t.Fatalf("UpdateJobStatus debe limpiar waiting_on y preservar reason_code: %+v", job)
 	}
 
-	// DeliverJob con outcome/reasonCode nil limpia el reason_code de aparcado previo.
+	// DeliverJob with nil outcome/reasonCode clears the prior park reason_code.
 	sel := candStatusSelected
 	if _, err := s.UpdateCandidates(ctx, []m2m.CandidateUpdate{{ID: "cand-0001", Status: &sel}}); err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 		t.Fatalf("DeliverJob limpio debía limpiar reason_code/waiting_on: %+v", job)
 	}
 
-	// DeliverJob degradado conserva outcome y reason_code.
+	// Degraded DeliverJob preserves outcome and reason_code.
 	sDeg := newMemoryStore("job-deg", "")
 	sDeg.seedCandidates(json.RawMessage(`{}`))
 	_, _ = sDeg.UpdateCandidates(ctx, []m2m.CandidateUpdate{{ID: "cand-0001", Status: &sel}})
@@ -311,7 +311,7 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 		t.Fatalf("job degradado: %+v", jobDeg)
 	}
 
-	// FailJob cierra failed, limpia waiting_on y rechaza cambios posteriores.
+	// FailJob closes as failed, clears waiting_on, and rejects further transitions.
 	sFail := newMemoryStore("job-fail", "")
 	_ = sFail.ParkJob(ctx, "job-fail", 1, "digest_chunk_service")
 	if err := sFail.FailJob(ctx, "job-fail", 1, "fallo definitivo", strPtr("no_selected")); err != nil {
@@ -323,5 +323,46 @@ func TestMemoryStore_ParkResumeFailAndDeliverReasons(t *testing.T) {
 	}
 	if err := sFail.ParkJob(ctx, "job-fail", 1, "otro"); !errors.Is(err, m2m.ErrPipelineConflict) {
 		t.Fatalf("ParkJob sobre job failed: %v (se espera conflicto)", err)
+	}
+}
+
+func TestMemoryStore_GetJobComputesChunksDegraded(t *testing.T) {
+	ctx := context.Background()
+	s := newChunkedStore(t, 3)
+
+	// Healthy done chunk leaves ChunksDegraded at 0.
+	if err := s.SaveChunkArtifacts(ctx, "chunk-000", strPtr("r0"), json.RawMessage(`{}`), nil, nil); err != nil {
+		t.Fatalf("SaveChunkArtifacts healthy: %v", err)
+	}
+	job, err := s.GetJob(ctx, "job-1")
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if job.ChunksDegraded != 0 || job.ChunkCounts["done"] != 1 {
+		t.Fatalf("after healthy chunk: chunks_degraded=%d chunk_counts=%v, want 0 and done=1", job.ChunksDegraded, job.ChunkCounts)
+	}
+
+	// Done chunk with non-empty reason_code increments ChunksDegraded and remains in chunk_counts["done"].
+	if err := s.SaveChunkArtifacts(ctx, "chunk-001", strPtr("r1"), json.RawMessage(`{}`), strPtr("no_multiple_select_quality"), nil); err != nil {
+		t.Fatalf("SaveChunkArtifacts degraded: %v", err)
+	}
+	job, err = s.GetJob(ctx, "job-1")
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if job.ChunksDegraded != 1 || job.ChunkCounts["done"] != 2 {
+		t.Fatalf("after degraded chunk: chunks_degraded=%d chunk_counts=%v, want 1 and done=2", job.ChunksDegraded, job.ChunkCounts)
+	}
+
+	// Failed chunk with reason_code is counted under failed, not ChunksDegraded.
+	if err := s.MarkChunkFailed(ctx, "chunk-002", "isolated", strPtr("digest_exhausted_quality")); err != nil {
+		t.Fatalf("MarkChunkFailed: %v", err)
+	}
+	job, err = s.GetJob(ctx, "job-1")
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if job.ChunksDegraded != 1 || job.ChunkCounts["done"] != 2 || job.ChunkCounts["failed"] != 1 {
+		t.Fatalf("after failed chunk: chunks_degraded=%d chunk_counts=%v, want degraded=1 done=2 failed=1", job.ChunksDegraded, job.ChunkCounts)
 	}
 }

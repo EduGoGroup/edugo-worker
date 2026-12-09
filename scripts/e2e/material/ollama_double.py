@@ -462,7 +462,13 @@ class OllamaDouble:
                     self._embed_index[txt] = len(self._embed_index)
                 idx = self._embed_index[txt]
                 vec = [0.0] * EMBED_DIM
-                vec[idx % EMBED_DIM] = 1.0
+                if idx == 2:
+                    # Cosine 0.80 against idx 0 ([1,0,...]) puts pair (0,2) in the dedupe
+                    # gray zone [0.50, 0.93) while staying orthogonal to idx 1 and idx >= 3.
+                    vec[0] = 0.8
+                    vec[2] = 0.6
+                else:
+                    vec[idx % EMBED_DIM] = 1.0
                 vectors.append(vec)
             self._record_locked("embed", None, {}, model, 200)
             return 200, {"model": model, "embeddings": vectors}

@@ -711,23 +711,34 @@ def measure_job(res, job_id, tail):
                                        "words": c["words"]} for c in chunks]})
     res.measure("candidates", candidate_stats(job_id))
     passes = {}
-    for line in tail.find("fase 2 · pasada", job_id=job_id):
-        m = re.match(r"fase 2 · pasada (\d)", line["msg"])
+    for line in tail.find("pasada ", job_id=job_id):
+        m = re.match(r"pasada ([1-4]) de ", line["msg"])
+        if not m:
+            continue
         keep = {k: v for k, v in line["fields"].items()
                 if k not in ("time", "level", "msg", "severity", "service", "env", "version",
                              "source", "job_id")}
         passes[f"pasada_{m.group(1)}"] = {"msg": line["msg"], **keep}
+    if "pasada_4" not in passes:
+        already = tail.find("selección final: el job ya tenía", job_id=job_id)
+        if already:
+            line = already[-1]
+            keep = {k: v for k, v in line["fields"].items()
+                    if k not in ("time", "level", "msg", "severity", "service", "env", "version",
+                                 "source", "job_id")}
+            passes["pasada_4"] = {"msg": line["msg"], **keep}
     res.measure("reduce_passes", passes)
     warnings = {}
     for line in tail.find("", job_id=job_id):
         if line["fields"].get("level") in ("WARN", "ERROR"):
             warnings[line["msg"][:90]] = warnings.get(line["msg"][:90], 0) + 1
     res.measure("job_log_warnings", warnings)
-    res.measure("chunks_isolated_in_log",
-                len(tail.find("chunk envenenado aislado", job_id=job_id)))
+    isolated_lines = tail.find("chunk aislado (fase 1)", job_id=job_id)
+    res.measure("chunks_isolated_in_log", len(isolated_lines))
     res.measure("delivery_events_in_log", len(tail.find("Error procesando evento")))
     times = {}
-    for key, prefix in (("phase0_done", "fase 0 completa"), ("phase1_done", "fase 1 completa"),
+    for key, prefix in (("phase0_done", "material porcionado y persistido (fase 0)"),
+                        ("phase1_done", "chunk procesado (fase 1)"),
                         ("phase2_done", "fase 2 completa")):
         found = tail.find(prefix, job_id=job_id)
         if found and log_time(found[-1]):
@@ -847,7 +858,8 @@ def generation_case(res, args, cfg, school, material_id, token):
               len(delivered), bool(delivered), delivered[-1]["raw"] if delivered else None)
     passes = sorted(res.data["measured"]["reduce_passes"])
     res.check("el log trae las cuatro pasadas de la fase 2",
-              ["pasada_1", "pasada_2", "pasada_3", "pasada_4"], passes, len(passes) == 4)
+              ["pasada_1", "pasada_2", "pasada_3", "pasada_4"], passes,
+              passes == ["pasada_1", "pasada_2", "pasada_3", "pasada_4"])
     if job["status"] == "failed" or reason in ("dead_lettered", "timeout"):
         res.note(f"el job no llegó a done/phase=2 ({reason}); last_error: {job['last_error']}")
     if job["status"] == "done" and job["phase"] == 2:

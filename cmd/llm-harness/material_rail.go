@@ -1,9 +1,9 @@
 package main
 
-// material_rail.go — monta el flujo de PRODUCCIÓN del riel material→evaluación
-// (internal/flow/material) gobernado por *flow.Engine sobre el almacén en memoria
-// (material_store.go). Reemplaza la antigua bucle de reentregas por el ciclo de
-// aparcado y reanudación del motor (ParkJob / resumeForSweep) hasta maxResumes.
+// material_rail.go — mounts the production material->assessment flow
+// (internal/flow/material) driven by *flow.Engine over the in-memory store
+// (material_store.go). Replaces the legacy redelivery loop with the engine's
+// park-and-resume cycle (ParkJob / resumeForSweep) up to maxResumes.
 
 import (
 	"context"
@@ -12,10 +12,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
@@ -25,24 +27,23 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
-// maxResumes es cuántas reanudaciones por aparcado de servicio permite el arnés antes
-// de marcar el caso como incompleto.
+// maxRedeliveries preserves the historical queue-redelivery cap reported in params.max_redeliveries.
+const maxRedeliveries = 3
+
+// maxResumes caps how many rescue-sweep resumes after a service park the harness allows
+// before marking the case as incomplete.
 const maxResumes = 5
 
-// maxRedeliveries conserva el nombre esperado por materialParams en material.go.
-const maxRedeliveries = maxResumes
-
-// Desenlaces de un caso.
+// Case outcomes.
 const (
-	outcomeComplete   = "complete"   // el job quedó done con borrador
-	outcomeNoDraft    = "no_draft"   // terminó sin borrador por fallo permanente o sin error transitorio
-	outcomeIncomplete = "incomplete" // se agotaron las reanudaciones tras aparcar por servicio
+	outcomeComplete   = "complete"   // job reached done with a draft
+	outcomeNoDraft    = "no_draft"   // ended without draft due to permanent failure or non-parked exit
+	outcomeIncomplete = "incomplete" // exhausted service-park resumes
 )
 
 // chunkConfigFrom arma la configuración del troceo desde la del riel.
@@ -77,8 +78,8 @@ func localFileDownload(_ context.Context, url string, maxBytes int64) ([]byte, e
 	return data, nil
 }
 
-// passRun es una ejecución de una pasada de la fase 2: su informe, su error y lo que
-// tardó. Con reanudaciones puede haber más de una por pasada.
+// passRun records one execution of a phase-2 pass, its report, error, and elapsed time.
+// Resumes may produce more than one entry per pass.
 type passRun[R any] struct {
 	Report    R      `json:"report"`
 	Error     string `json:"error,omitempty"`
@@ -116,30 +117,77 @@ func (l *passLog[R]) elapsedMS() int64 {
 	return total
 }
 
+// Spy wrappers around the four real reduce passes to capture their actual reports,
+// errors, and timings directly without parsing logs.
 type (
-	dedupeProbe    struct{ log passLog[reduce.DedupeReport] }
-	relevanceProbe struct {
-		log passLog[reduce.RelevanceReport]
+	dedupeProbe struct {
+		inner *reduce.DedupePass
+		log   passLog[reduce.DedupeReport]
 	}
-	qualityProbe   struct{ log passLog[reduce.QualityReport] }
+	relevanceProbe struct {
+		inner *reduce.RelevancePass
+		log   passLog[reduce.RelevanceReport]
+	}
+	qualityProbe struct {
+		inner *reduce.QualityPass
+		log   passLog[reduce.QualityReport]
+	}
 	selectionProbe struct {
-		log passLog[reduce.SelectionReport]
+		inner *reduce.SelectionPass
+		log   passLog[reduce.SelectionReport]
 	}
 )
 
-// railDeps es lo que el montaje recibe de fuera: el modelo, el embedder, la
-// configuración del riel y el logger; opcionalmente política y sonda de disponibilidad.
-type railDeps struct {
-	model    railModel
-	embedder llm.Embedder
-	cfg      config.MaterialPipelineConfig
-	log      logger.Logger
-	calls    *callRecorder
-	policy   *policy.Policy
-	probe    readiness.ProbeFunc
+var (
+	_ material.DedupeRunner    = (*dedupeProbe)(nil)
+	_ material.RelevanceRunner = (*relevanceProbe)(nil)
+	_ material.QualityRunner   = (*qualityProbe)(nil)
+	_ material.SelectionRunner = (*selectionProbe)(nil)
+)
+
+func (d *dedupeProbe) Run(ctx context.Context, jobID string) (reduce.DedupeReport, error) {
+	start := time.Now()
+	rep, err := d.inner.Run(ctx, jobID)
+	d.log.record(rep, err, start)
+	return rep, err
 }
 
-// processAttempt es una llamada a Process (la entrega inicial o una reanudación).
+func (r *relevanceProbe) Run(ctx context.Context, jobID string) (reduce.RelevanceReport, error) {
+	start := time.Now()
+	rep, err := r.inner.Run(ctx, jobID)
+	r.log.record(rep, err, start)
+	return rep, err
+}
+
+func (q *qualityProbe) Run(ctx context.Context, jobID string) (reduce.QualityReport, error) {
+	start := time.Now()
+	rep, err := q.inner.Run(ctx, jobID)
+	q.log.record(rep, err, start)
+	return rep, err
+}
+
+func (s *selectionProbe) Run(ctx context.Context, jobID string, target int) (reduce.SelectionReport, error) {
+	start := time.Now()
+	rep, err := s.inner.Run(ctx, jobID, target)
+	s.log.record(rep, err, start)
+	return rep, err
+}
+
+// railDeps holds external dependencies for mounting the rail: model, embedder,
+// pipeline config, logger, and optional policy, host probes, and policy search dirs.
+type railDeps struct {
+	model      railModel
+	embedder   llm.Embedder
+	cfg        config.MaterialPipelineConfig
+	log        logger.Logger
+	calls      *callRecorder
+	policy     *policy.Policy
+	policyDirs []string
+	probe      readiness.ProbeFunc
+	embedProbe readiness.ProbeFunc
+}
+
+// processAttempt records one Process invocation (initial delivery or resume).
 type processAttempt struct {
 	ElapsedMS  int64  `json:"elapsed_ms"`
 	Error      string `json:"error,omitempty"`
@@ -167,7 +215,7 @@ type railResult struct {
 	tries     []flow.TryEvent
 }
 
-// runRail pasa UN PDF por el flujo material real y devuelve lo que quedó.
+// runRail runs one PDF through the real material flow and returns the collected result.
 func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railResult {
 	store := newMemoryStore(jobID, pdfPath)
 	model := newProbeModel(deps.model)
@@ -184,8 +232,15 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		selection: &selectionProbe{},
 	}
 
-	pol := resolveRailPolicy(deps)
-	baseObs := material.NewObserver(deps.log)
+	pol, err := resolveRailPolicy(deps)
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+	baseObs := bootstrap.NewFlowObserver(deps.log)
 	eng, err := flow.New(pol, []flow.Spec{material.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
 		tryCol.record(ev)
 		baseObs(ev)
@@ -198,9 +253,24 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		return res
 	}
 
-	genCause := ollama.NewTranslator(deps.probe, model)
+	hosts := resolveRailHosts(deps, pol, "material")
+	genCause := ollama.NewTranslator(hosts.genProbe, railTimeoutCounter(model, pol, hosts.genHost))
+	embCause := ollama.NewTranslator(hosts.embedProbe, nil)
 	m2mCause := m2m.NewTranslator()
-	tracker := newRailPassTracker(store, res, tryCol, deps.cfg, deps.log)
+
+	res.dedupe.inner = reduce.NewDedupePass(store, embedder, model, reduce.EngineConfig{
+		Engine: eng, Flow: material.Kind, EmbedCause: embCause, JudgeCause: genCause,
+	}, reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}, deps.log)
+	res.relevance.inner = reduce.NewRelevancePass(store, model, nil, store, reduce.RelevanceEngine{
+		Engine: eng, Flow: material.Kind, LocalCause: genCause, APICause: nil,
+	}, reduce.RelevanceConfig{
+		RelevanceMin:      deps.cfg.RelevanceMin,
+		Mode:              deps.cfg.RelevanceMode,
+		VerbatimMaxWords:  deps.cfg.VerbatimMaxWords,
+		RelevanceMaxIdeas: deps.cfg.RelevanceMaxIdeas,
+	}, deps.log)
+	res.quality.inner = reduce.NewQualityPass(store, deps.log)
+	res.selection.inner = reduce.NewSelectionPass(store, store, deps.log)
 
 	matFlow := material.New(material.Config{
 		Engine:           eng,
@@ -220,19 +290,10 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		Running:          material.NewRunning(),
 		Logger:           deps.log,
 		Reduce: material.ReducePasses{
-			Dedupe: reduce.NewDedupePass(tracker.storeFor("dedupe"), embedder, model, reduce.EngineConfig{
-				Engine: eng, Flow: material.Kind, EmbedCause: genCause, JudgeCause: genCause,
-			}, reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}, tracker.logFor("dedupe")),
-			Relevance: reduce.NewRelevancePass(tracker.storeFor("relevance"), model, nil, store, reduce.RelevanceEngine{
-				Engine: eng, Flow: material.Kind, LocalCause: genCause, APICause: genCause,
-			}, reduce.RelevanceConfig{
-				RelevanceMin:      deps.cfg.RelevanceMin,
-				Mode:              deps.cfg.RelevanceMode,
-				VerbatimMaxWords:  deps.cfg.VerbatimMaxWords,
-				RelevanceMaxIdeas: deps.cfg.RelevanceMaxIdeas,
-			}, tracker.logFor("relevance")),
-			Quality:                reduce.NewQualityPass(tracker.storeFor("quality"), tracker.logFor("quality")),
-			Selection:              reduce.NewSelectionPass(tracker.storeFor("selection"), store, tracker.logFor("selection")),
+			Dedupe:                 res.dedupe,
+			Relevance:              res.relevance,
+			Quality:                res.quality,
+			Selection:              res.selection,
 			TargetQuestionsDefault: deps.cfg.TargetQuestionsDefault,
 		},
 	})
@@ -252,10 +313,8 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 	res.StartedAt = time.Now()
 	res.Outcome = outcomeIncomplete
 	for attempt := 0; attempt <= maxResumes; attempt++ {
-		tracker.beginAttempt()
 		start := time.Now()
 		err := matFlow.Process(ctx, payload)
-		tracker.endAttempt(ctx)
 
 		jobSnap, _ := store.GetJob(ctx, jobID)
 		a := processAttempt{
@@ -301,243 +360,125 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 	return res
 }
 
-func resolveRailPolicy(deps railDeps) policy.Policy {
+func resolveRailPolicy(deps railDeps) (policy.Policy, error) {
 	if deps.policy != nil {
-		return *deps.policy
+		return *deps.policy, nil
 	}
 	policyEnv := "local"
 	if f := flag.Lookup("policy-env"); f != nil && f.Value.String() != "" {
 		policyEnv = f.Value.String()
 	}
-	if loaded, _, err := loadHarnessPolicy(policyEnv, 0, nil); err == nil {
-		return loaded
-	}
-	return policy.Default()
-}
-
-// railPassTracker observa el inicio y el informe final de cada pasada del reduce sin
-// alterar el contrato concreto de material.ReducePasses.
-type railPassTracker struct {
-	store  *memoryStore
-	res    *railResult
-	tryCol *flowTryCollector
-	cfg    config.MaterialPipelineConfig
-	base   logger.Logger
-
-	activePass   string
-	startedAt    time.Time
-	before       []m2m.CandidateRecord
-	tryStartIdx  int
-	recordedPass map[string]bool
-}
-
-func newRailPassTracker(store *memoryStore, res *railResult, tryCol *flowTryCollector, cfg config.MaterialPipelineConfig, base logger.Logger) *railPassTracker {
-	return &railPassTracker{store: store, res: res, tryCol: tryCol, cfg: cfg, base: base}
-}
-
-func (t *railPassTracker) beginAttempt() {
-	t.activePass = ""
-	t.before = nil
-	t.recordedPass = map[string]bool{}
-}
-
-func (t *railPassTracker) endAttempt(ctx context.Context) {
-	if t.activePass != "" && !t.recordedPass[t.activePass] {
-		t.finalizeOpenPass(ctx)
-	}
-}
-
-func (t *railPassTracker) onListCandidates(ctx context.Context, pass, jobID string) {
-	if t.activePass != "" && t.activePass != pass && !t.recordedPass[t.activePass] {
-		t.finalizeOpenPass(ctx)
-	}
-	if t.activePass != pass {
-		t.activePass = pass
-		t.startedAt = time.Now()
-		t.tryStartIdx = len(t.tryCol.snapshot())
-		t.before, _ = t.store.ListCandidates(ctx, jobID)
-	}
-}
-
-func (t *railPassTracker) finalizeOpenPass(ctx context.Context) {
-	pass := t.activePass
-	t.recordedPass[pass] = true
-	evErr := t.lastAttemptError()
-	if pass == "dedupe" && evErr == nil {
-		// DedupePass retorna temprano sin loguear cuando hay menos de 2 candidatas vivas.
-		live := countLiveValidCandidates(t.before)
-		t.res.dedupe.log.record(reduce.DedupeReport{Candidates: len(t.before), Processed: live}, nil, t.startedAt)
-		return
-	}
-	if evErr == nil {
-		evErr = fmt.Errorf("pasada %s interrumpida", pass)
-	}
-	switch pass {
-	case "dedupe":
-		t.res.dedupe.log.record(reduce.DedupeReport{Candidates: len(t.before)}, evErr, t.startedAt)
-	case "relevance":
-		t.res.relevance.log.record(reduce.RelevanceReport{Candidates: len(t.before)}, evErr, t.startedAt)
-	case "quality":
-		t.res.quality.log.record(reduce.QualityReport{Candidates: len(t.before)}, evErr, t.startedAt)
-	case "selection":
-		t.res.selection.log.record(reduce.SelectionReport{}, evErr, t.startedAt)
-	}
-	_ = ctx
-}
-
-func countLiveValidCandidates(records []m2m.CandidateRecord) int {
-	n := 0
-	for _, r := range records {
-		if r.Status != candStatusCandidate {
-			continue
-		}
-		if p, err := materialpipeline.ValidateCandidatePayload(r.Payload); err == nil && p != nil {
-			n++
+	var clientTimeout time.Duration
+	if f := flag.Lookup("timeout"); f != nil {
+		if d, err := time.ParseDuration(f.Value.String()); err == nil && d > 0 {
+			clientTimeout = d
 		}
 	}
-	return n
+	loaded, _, err := loadHarnessPolicy(policyEnv, clientTimeout, deps.policyDirs)
+	if err != nil {
+		return policy.Policy{}, fmt.Errorf("loading harness policy (%s): %w", policyEnv, err)
+	}
+	return loaded, nil
 }
 
-func (t *railPassTracker) lastAttemptError() error {
-	events := t.tryCol.snapshot()
-	var last error
-	for i := t.tryStartIdx; i < len(events); i++ {
-		if events[i].Outcome != flow.Passed && events[i].Err != nil {
-			last = events[i].Err
+type consecutiveTimeoutReader interface {
+	TimedOutInARow() int
+}
+
+// policyTimeoutCounter pairs a provider's consecutive-timeout counter with the
+// timeouts_to_service threshold declared on its policy host.
+type policyTimeoutCounter struct {
+	inner consecutiveTimeoutReader
+	limit int
+}
+
+func (c policyTimeoutCounter) TimedOutInARow() int    { return c.inner.TimedOutInARow() }
+func (c policyTimeoutCounter) TimeoutsToService() int { return c.limit }
+
+func railTimeoutCounter(source any, pol policy.Policy, hostName string) ollama.TimeoutCounter {
+	reader, ok := source.(consecutiveTimeoutReader)
+	if !ok {
+		return nil
+	}
+	if tc, ok := source.(ollama.TimeoutCounter); ok && tc.TimeoutsToService() > 0 {
+		return tc
+	}
+	if h, ok := policyHostByName(pol, hostName); ok && h.TimeoutsToService > 0 {
+		return policyTimeoutCounter{inner: reader, limit: h.TimeoutsToService}
+	}
+	if tc, ok := source.(ollama.TimeoutCounter); ok {
+		return tc
+	}
+	return policyTimeoutCounter{inner: reader}
+}
+
+func policyHostByName(pol policy.Policy, name string) (policy.Host, bool) {
+	for _, h := range pol.Hosts() {
+		if h.Name == name {
+			return h, true
 		}
 	}
-	return last
+	return policy.Host{}, false
 }
 
-func (t *railPassTracker) storeFor(pass string) *railPassStore {
-	return &railPassStore{tracker: t, pass: pass, inner: t.store}
-}
-
-func (t *railPassTracker) logFor(pass string) logger.Logger {
-	return &railPassLogger{tracker: t, pass: pass, inner: t.base}
-}
-
-type railPassStore struct {
-	tracker *railPassTracker
-	pass    string
-	inner   *memoryStore
-}
-
-func (s *railPassStore) ListCandidates(ctx context.Context, jobID string) ([]m2m.CandidateRecord, error) {
-	s.tracker.onListCandidates(ctx, s.pass, jobID)
-	return s.inner.ListCandidates(ctx, jobID)
-}
-
-func (s *railPassStore) UpdateCandidates(ctx context.Context, updates []m2m.CandidateUpdate) (int, error) {
-	return s.inner.UpdateCandidates(ctx, updates)
-}
-
-func (s *railPassStore) GetJobIdeas(ctx context.Context, jobID string) ([]string, error) {
-	return s.inner.GetJobIdeas(ctx, jobID)
-}
-
-type railPassLogger struct {
-	tracker *railPassTracker
-	pass    string
-	inner   logger.Logger
-}
-
-func (l *railPassLogger) Debug(msg string, kvs ...any) { l.inner.Debug(msg, kvs...) }
-func (l *railPassLogger) Warn(msg string, kvs ...any)  { l.inner.Warn(msg, kvs...) }
-func (l *railPassLogger) Error(msg string, kvs ...any) { l.inner.Error(msg, kvs...) }
-func (l *railPassLogger) Fatal(msg string, kvs ...any) { l.inner.Fatal(msg, kvs...) }
-func (l *railPassLogger) Sync() error                  { return l.inner.Sync() }
-func (l *railPassLogger) With(...any) logger.Logger    { return l }
-
-func (l *railPassLogger) Info(msg string, kvs ...any) {
-	l.inner.Info(msg, kvs...)
-	f := kvToMap(kvs...)
-	t := l.tracker
-	switch {
-	case l.pass == "dedupe" && msg == "pasada 1 de dedupe completa":
-		after, _ := t.store.ListCandidates(context.Background(), t.store.job.JobID)
-		pText, pEmbed := countDedupeTextEmbedPairs(context.Background(), t.before, after, t.cfg.DedupeHigh, t.cfg.DedupeLow)
-		pLLM, _ := l.countJudgeOutcomes()
-		t.res.dedupe.log.record(reduce.DedupeReport{
-			Candidates:         kvInt(f, "candidatas"),
-			Processed:          kvInt(f, "procesadas"),
-			Clusters:           kvInt(f, "grupos"),
-			DroppedDup:         kvInt(f, "dropped_dup"),
-			EmbeddingsComputed: kvInt(f, "embeddings_nuevos"),
-			LLMCalls:           kvInt(f, "llm_calls"),
-			PairsText:          pText,
-			PairsEmbed:         pEmbed,
-			PairsLLM:           pLLM,
-			PairsUndecided:     kvInt(f, "pares_sin_decidir"),
-		}, nil, t.startedAt)
-		t.recordedPass["dedupe"] = true
-	case l.pass == "relevance" && msg == "pasada 2 de relevancia completa":
-		t.res.relevance.log.record(reduce.RelevanceReport{
-			Candidates:        kvInt(f, "candidatas"),
-			Processed:         kvInt(f, "procesadas"),
-			Scored:            kvInt(f, "puntuadas"),
-			DroppedIrrelevant: kvInt(f, "dropped_irrelevant"),
-			Unscored:          kvInt(f, "sin_score"),
-			LocalForced:       kvInt(f, "local_forzado"),
-			LLMCalls:          kvInt(f, "llm_calls"),
-			IdeasFromSource:   true,
-		}, nil, t.startedAt)
-		t.recordedPass["relevance"] = true
-	case l.pass == "quality" && msg == "pasada 3 de calidad completa":
-		t.res.quality.log.record(reduce.QualityReport{
-			Candidates:     kvInt(f, "candidatas"),
-			Processed:      kvInt(f, "procesadas"),
-			Valid:          kvInt(f, "validas"),
-			DroppedInvalid: kvInt(f, "dropped_invalid"),
-		}, nil, t.startedAt)
-		t.recordedPass["quality"] = true
-	case l.pass == "selection" && msg == "pasada 4 de selección final completa":
-		uncov := make([]string, kvInt(f, "ideas_sin_cubrir"))
-		t.res.selection.log.record(reduce.SelectionReport{
-			CandidatasVivas: kvInt(f, "vivas"),
-			Selected:        kvInt(f, "seleccionadas"),
-			TargetQuestions: kvInt(f, "target"),
-			IdeasCubiertas:  kvInt(f, "ideas_cubiertas"),
-			IdeasSinCubrir:  uncov,
-		}, nil, t.startedAt)
-		t.recordedPass["selection"] = true
-	case l.pass == "selection" && msg == "selección final: el job ya tenía ≥target seleccionadas, no se re-selecciona":
-		t.res.selection.log.record(reduce.SelectionReport{
-			Selected:        kvInt(f, "ya_seleccionadas"),
-			TargetQuestions: kvInt(f, "target"),
-			AlreadySelected: true,
-		}, nil, t.startedAt)
-		t.recordedPass["selection"] = true
+func hostVersionProbe(pol policy.Policy, hostName, baseURL string) readiness.ProbeFunc {
+	h, ok := policyHostByName(pol, hostName)
+	if !ok || !h.Probe.Enabled || strings.TrimSpace(baseURL) == "" {
+		return nil
 	}
+	return readiness.NewVersionProbe([]string{baseURL}, h.Probe.Timeout)
 }
 
-func (l *railPassLogger) countJudgeOutcomes() (llmPairs, undecidedPairs int) {
-	events := l.tracker.tryCol.snapshot()
-	for i := l.tracker.tryStartIdx; i < len(events); i++ {
-		ev := events[i]
-		if ev.Step != material.StepJudgePair {
-			continue
-		}
-		if ev.Outcome == flow.Passed {
-			llmPairs++
+type railRuntimeHosts struct {
+	genHost    string
+	genProbe   readiness.ProbeFunc
+	embedProbe readiness.ProbeFunc
+}
+
+// resolveRailHosts resolves the generation host name and per-host readiness probes
+// from railDeps overrides, CLI flags, or the call recorder without modifying main.go.
+func resolveRailHosts(deps railDeps, pol policy.Policy, mode string) railRuntimeHosts {
+	out := railRuntimeHosts{
+		genProbe:   deps.probe,
+		embedProbe: deps.embedProbe,
+	}
+
+	var executorFlag, ollamaURL string
+	var hosts map[string]string
+	if f := flag.Lookup("executor"); f != nil {
+		executorFlag = f.Value.String()
+	}
+	if f := flag.Lookup("ollama-url"); f != nil {
+		ollamaURL = f.Value.String()
+	}
+	if f := flag.Lookup("host"); f != nil {
+		if hf, ok := f.Value.(*hostURLFlag); ok && hf != nil && len(*hf) > 0 {
+			hosts = *hf
 		}
 	}
-	// pares_sin_decidir viene en el log de dedupe cuando la pasada agotó los reintentos.
-	return llmPairs, 0
-}
+	if ollamaURL == "" && deps.calls != nil && len(deps.calls.psURLs) > 0 {
+		ollamaURL = deps.calls.psURLs[0]
+	}
 
-func kvToMap(kvs ...any) map[string]int {
-	out := make(map[string]int, len(kvs)/2)
-	for i := 0; i+1 < len(kvs); i += 2 {
-		key, ok := kvs[i].(string)
-		if !ok {
-			continue
-		}
-		if val, ok := kvs[i+1].(int); ok {
-			out[key] = val
+	if genExec, err := resolveHarnessExecutor(pol, mode, executorFlag); err == nil {
+		out.genHost = genExec.Host
+	}
+	if ollamaURL == "" && len(hosts) == 0 {
+		return out
+	}
+
+	resolved, err := resolveHarnessExecutors(pol, mode, executorFlag, "", "", ollamaURL, hosts)
+	if err != nil {
+		return out
+	}
+	out.genHost = resolved.Host
+	if out.genProbe == nil {
+		out.genProbe = hostVersionProbe(pol, resolved.Host, resolved.GenURL)
+	}
+	if out.embedProbe == nil {
+		if embExec, ok := pol.Assigned("material", policy.ClassEmbed); ok {
+			out.embedProbe = hostVersionProbe(pol, embExec.Host, resolved.EmbedURL)
 		}
 	}
 	return out
 }
-
-func kvInt(m map[string]int, key string) int { return m[key] }

@@ -25,7 +25,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -36,6 +35,7 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/textmatch"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // defaultEmbedPairs es la batería por defecto del modo embed (relativa a la raíz del worker,
@@ -127,7 +127,7 @@ type modelResult struct {
 // modelo se guarda como una corrida nueva del historial (o, con -embed-out-dir, como
 // results-<modelo>.json en esa carpeta, sin pisar uno que ya exista). Sale con código
 // != 0 si un modelo no responde: sin modelo no hay medida.
-func runEmbed(ollamaURL, modelsCSV, pairsPath, outDir, runsDir string, timeout time.Duration) {
+func runEmbed(ollamaURL, modelsCSV, pairsPath, outDir, runsDir string, timeout time.Duration, polSrc policy.Source) {
 	pairs, err := loadEmbedPairs(pairsPath)
 	if err != nil {
 		fatalf("cargando batería %q: %v", pairsPath, err)
@@ -142,18 +142,10 @@ func runEmbed(ollamaURL, modelsCSV, pairsPath, outDir, runsDir string, timeout t
 	fmt.Printf("batería : %s (%d pares: %d dup / %d no_dup)\n", pairsPath, len(pairs), nDup, nNoDup)
 	fmt.Printf("modelos : %s\n\n", strings.Join(models, ", "))
 
-	policyEnv := "local"
-	if f := flag.Lookup("policy-env"); f != nil && f.Value.String() != "" {
-		policyEnv = f.Value.String()
-	}
-	_, polSrc, polErr := loadHarnessPolicy(policyEnv, timeout, nil)
-
 	results := make([]modelResult, 0, len(models))
 	for _, model := range models {
 		info := newRunInfo("embed", "ollama", model, modelInfo{})
-		if polErr == nil {
-			info.Policy = &polSrc
-		}
+		info.Policy = &polSrc
 		res, err := runEmbedModel(ollamaURL, model, pairs, timeout)
 		if err != nil {
 			fatalf("modelo %q: %v", model, err)

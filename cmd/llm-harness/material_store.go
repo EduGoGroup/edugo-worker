@@ -117,7 +117,7 @@ func nonEmptyStrPtr(s string) *string {
 	return &s
 }
 
-// GetJob devuelve una copia del job con los conteos de trozos por estado.
+// GetJob returns a copy of the job with chunk counts by status and degraded chunk count.
 func (s *memoryStore) GetJob(_ context.Context, jobID string) (*m2m.PipelineJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -133,8 +133,12 @@ func (s *memoryStore) GetJob(_ context.Context, jobID string) (*m2m.PipelineJob,
 	job.NextResumeAt = cloneStrPtr(s.job.NextResumeAt)
 	job.CompletedAt = cloneStrPtr(s.job.CompletedAt)
 	job.ChunkCounts = map[string]int{}
+	job.ChunksDegraded = 0
 	for _, c := range s.chunks {
 		job.ChunkCounts[c.status]++
+		if c.status == storeStatusDone && c.reasonCode != nil && strings.TrimSpace(*c.reasonCode) != "" {
+			job.ChunksDegraded++
+		}
 	}
 	return &job, nil
 }
@@ -207,9 +211,9 @@ func (s *memoryStore) chunkByID(chunkID string) *memChunk {
 	return nil
 }
 
-// SaveChunkArtifacts cierra el trozo con su resumen y sus artefactos e inserta sus
-// candidatas. Un trozo ya cerrado es un conflicto; una candidata con status inválido o
-// dropped_irrelevant sin reason_code falla con ErrLearningPermanent (como learning).
+// SaveChunkArtifacts closes the chunk with its summary and artifacts and inserts its
+// candidates. A closed chunk returns conflict; an invalid candidate status or
+// dropped_irrelevant without reason_code fails with ErrLearningPermanent (matching learning).
 func (s *memoryStore) SaveChunkArtifacts(_ context.Context, chunkID string, summary *string, artifacts json.RawMessage, reasonCode *string, candidates []m2m.CandidatePayload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,10 +294,10 @@ func (s *memoryStore) MarkChunkFailed(_ context.Context, chunkID, reason string,
 	return nil
 }
 
-// UpdateJobStatus aplica la máquina de estados del job de learning: a processing o
-// a failed desde pending o processing; done no es un destino (lo escribe la entrega);
-// la fase nunca retrocede. Al pasar a processing limpia waiting_on y conserva
-// last_error/reason_code previos salvo que lastError != nil (AR-WORKER.1).
+// UpdateJobStatus applies learning's job state machine: pending or processing to
+// processing or failed; done is not a PATCH target (only delivery writes done);
+// phase never regresses. Moving to processing clears waiting_on and preserves prior
+// last_error/reason_code unless lastError != nil (AR-WORKER.1).
 func (s *memoryStore) UpdateJobStatus(_ context.Context, jobID, status string, phase int16, lastError *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -325,8 +329,8 @@ func (s *memoryStore) UpdateJobStatus(_ context.Context, jobID, status string, p
 	return nil
 }
 
-// ParkJob deja el job en processing esperando reanudación por servicio (waiting_on="service")
-// con su reason_code estructurado.
+// ParkJob leaves the job in processing waiting for service resumption (waiting_on="service")
+// with its structured reason_code.
 func (s *memoryStore) ParkJob(_ context.Context, jobID string, phase int16, reasonCode string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -351,7 +355,7 @@ func (s *memoryStore) ParkJob(_ context.Context, jobID string, phase int16, reas
 	return nil
 }
 
-// FailJob cierra el job como failed con last_error y reason_code opcionales, limpiando waiting_on.
+// FailJob closes the job as failed with optional last_error and reason_code, clearing waiting_on.
 func (s *memoryStore) FailJob(_ context.Context, jobID string, phase int16, lastError string, reasonCode *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -371,9 +375,9 @@ func (s *memoryStore) FailJob(_ context.Context, jobID string, phase int16, last
 	return nil
 }
 
-// DeliverJob arma el borrador con las seleccionadas y cierra el job en done, fase 2:
-// una reentrega sobre un job ya entregado devuelve el mismo borrador; sin seleccionadas
-// falla con el permanente tipado (422); solo procede desde processing con fase == 1.
+// DeliverJob builds the draft from selected candidates and closes the job as done/phase 2:
+// a redelivery on an already-delivered job returns the same draft; with no selected candidates
+// it fails with the typed permanent error (422); only proceeds from processing/phase 1.
 func (s *memoryStore) DeliverJob(_ context.Context, jobID string, outcome, reasonCode *string) (string, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -520,21 +524,21 @@ func (s *memoryStore) delivered() bool {
 	return s.job.Status == storeStatusDone && s.job.AssessmentID != nil && *s.job.AssessmentID != ""
 }
 
-// failed dice si el job quedó en estado terminal failed.
+// failed reports whether the job reached the terminal failed state.
 func (s *memoryStore) failed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.job.Status == storeStatusFailed
 }
 
-// parked dice si el job está aparcado esperando reanudación de servicio.
+// parked reports whether the job is parked waiting for service resumption.
 func (s *memoryStore) parked() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.job.Status == storeStatusProcessing && s.job.WaitingOn != nil && *s.job.WaitingOn == m2m.WaitingOnService
 }
 
-// resumeForSweep simula el barrido de rescate antes de re-entregar el evento al flujo.
+// resumeForSweep simulates the rescue sweep before redelivering the event to the flow.
 func (s *memoryStore) resumeForSweep() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -548,7 +552,7 @@ func (s *memoryStore) resumeForSweep() {
 	s.resumes = append(s.resumes, rc)
 }
 
-// candidateReason devuelve el reason_code guardado para una candidata, o "" si no tiene.
+// candidateReason returns the stored reason_code for a candidate, or "" if none.
 func (s *memoryStore) candidateReason(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

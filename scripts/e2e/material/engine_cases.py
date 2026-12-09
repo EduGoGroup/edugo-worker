@@ -70,9 +70,11 @@ def _chunk_reason_rows(job_id):
 
 def _candidate_score_rows(job_id):
     return mat_run.sql(
-        "SELECT id, status, score "
-        f"FROM content.material_pipeline_candidate WHERE job_id = '{mat_run.uid(job_id)}' "
-        "ORDER BY chunk_sequence, id"
+        "SELECT c.id, c.status, c.score "
+        "FROM content.material_pipeline_candidate c "
+        "JOIN content.material_pipeline_chunk ch ON ch.id = c.chunk_id "
+        f"WHERE c.job_id = '{mat_run.uid(job_id)}' "
+        "ORDER BY ch.seq, c.id"
     )
 
 
@@ -340,6 +342,14 @@ def case_m7(res, args, cfg):
         snap_park = double.snapshot()
         calls_before_up = snap_park["total_calls"]
         res.measure("snapshot_at_park", snap_park["call_counts"])
+        judge_before_park = snap_park["call_counts"].get("judge_pair", 0)
+        res.check(
+            "al menos 1 llamada a judge_pair antes de aparcar (zona gris ejercitada)",
+            "≥1",
+            judge_before_park,
+            judge_before_park >= 1,
+            snap_park["call_counts"],
+        )
 
         double.bring_up()
         job, reason, marks = mat_run.follow_job(res, job_id, tail, timeout, dlq_base)
@@ -387,6 +397,17 @@ def case_m2(res, args, cfg):
     double.set_delay(0.5)
     with _worker_with_double(res, double) as tail:
         mat_run.case_m2(res, args, cfg)
+        window = res.data["measured"].get("window") or {}
+        window_hit = window.get("result") == "acertada"
+        if not window_hit:
+            res.data["status"] = "not_tested"
+        res.check(
+            "M2: ventana de fase 1 acertada (SIGKILL ejecutado)",
+            "acertada",
+            window.get("result"),
+            window_hit,
+            window,
+        )
         retry_lines = tail.find("Mensaje fallido: se reintenta")
         res.check(
             "M2: cero líneas «Mensaje fallido: se reintenta»",
@@ -431,20 +452,24 @@ def run_case(name, args):
     finally:
         res.data["finished_at"] = mat_run.now_iso()
         res.data["needs_model"] = cfg["needs_model"]
+        status = res.data.get("status") or ("passed" if res.passed() else "failed")
+        res.data["status"] = status
         os.makedirs(args.out_dir, exist_ok=True)
         path = os.path.join(args.out_dir, f"{name}.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(res.data, fh, indent=2, ensure_ascii=False, default=str)
             fh.write("\n")
         failed = [a["name"] for a in res.data["asserted"] if not a["pass"]]
+        status_label = "NO PROBADO" if status == "not_tested" else ("PASA" if res.passed() else "NO PASA")
         print(
-            f"== {name}: {'PASA' if res.passed() else 'NO PASA'} · "
+            f"== {name}: {status_label} · "
             f"{len(res.data['asserted'])} afirmaciones, {len(failed)} en rojo · {path}",
             flush=True,
         )
     return {
         "case": name,
         "needs_model": cfg["needs_model"],
+        "status": status,
         "error": res.data["error"],
         "seeded": bool(res.data["ids"]),
         "asserted": len(res.data["asserted"]),

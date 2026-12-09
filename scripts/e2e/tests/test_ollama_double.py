@@ -1,14 +1,20 @@
-"""Tests unitarios para `scripts/e2e/material/ollama_double.py`. Sin Docker ni red."""
+"""Tests unitarios para `scripts/e2e/material/ollama_double.py`, `engine_cases.py` y `run.py`. Sin Docker ni red."""
+import contextlib
 import http.client
 import json
 import os
 import sys
+import tempfile
+import types
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import e2e_env  # noqa: E402
+from material import engine_cases, run as mat_run  # noqa: E402
 from material.ollama_double import OllamaDouble, QUESTION_TYPES  # noqa: E402
 
 _DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -288,6 +294,151 @@ class OllamaDoubleTest(unittest.TestCase):
         self.assertEqual(st2, 200)
         self.assertEqual(json.loads(body2["response"])["category"], "central")
         self.assertEqual(self.double.snapshot()["call_counts"]["score_relevance"], 3)
+
+    def test_embed_places_pair_0_2_in_dedupe_gray_zone(self):
+        st, emb = _post_json(
+            self.url,
+            "/api/embed",
+            {"model": "embeddinggemma", "input": ["c0", "c1", "c2", "c3"]},
+        )
+        self.assertEqual(st, 200)
+        vecs = emb["embeddings"]
+        self.assertEqual(len(vecs), 4)
+
+        def cos(a, b):
+            dot = sum(x * y for x, y in zip(a, b))
+            na = sum(x * x for x in a) ** 0.5
+            nb = sum(x * x for x in b) ** 0.5
+            return dot / (na * nb)
+
+        self.assertAlmostEqual(cos(vecs[0], vecs[1]), 0.0, places=6)
+        self.assertAlmostEqual(cos(vecs[0], vecs[2]), 0.80, places=6)
+        self.assertAlmostEqual(cos(vecs[1], vecs[2]), 0.0, places=6)
+        self.assertAlmostEqual(cos(vecs[0], vecs[3]), 0.0, places=6)
+        self.assertAlmostEqual(cos(vecs[2], vecs[3]), 0.0, places=6)
+
+
+class _FakeTail:
+    def __init__(self, retry_lines=None):
+        self._retry_lines = list(retry_lines or [])
+
+    def find(self, msg_prefix, start=0, **fields):
+        if msg_prefix == "Mensaje fallido: se reintenta":
+            return list(self._retry_lines)
+        return []
+
+
+class EngineCasesHelpersTest(unittest.TestCase):
+    def test_candidate_score_rows_joins_chunk_without_bare_chunk_sequence(self):
+        captured = []
+
+        def fake_sql(query):
+            captured.append(query)
+            return [{"id": "c1", "status": "candidate", "score": 0.9}]
+
+        job_id = "11111111-1111-1111-1111-111111111111"
+        with mock.patch.object(mat_run, "sql", side_effect=fake_sql):
+            rows = engine_cases._candidate_score_rows(job_id)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(captured), 1)
+        sql_text = captured[0]
+        self.assertNotIn("ORDER BY chunk_sequence", sql_text)
+        self.assertNotIn("chunk_sequence", sql_text)
+        self.assertIn("JOIN content.material_pipeline_chunk ch ON ch.id = c.chunk_id", sql_text)
+        self.assertIn("ORDER BY ch.seq, c.id", sql_text)
+        self.assertIn(job_id, sql_text)
+
+    def test_m2_fails_and_exits_nonzero_when_kill_window_missed(self):
+        for miss_reason in ("ventana_pasada", "un_solo_trozo", "timeout"):
+            with self.subTest(miss_reason=miss_reason):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    args = types.SimpleNamespace(out_dir=tmpdir, pdf=None, timeout_min=None)
+
+                    @contextlib.contextmanager
+                    def fake_worker(res, double):
+                        yield _FakeTail()
+
+                    def fake_run_m2(res, _args, _cfg):
+                        res.ids["job_id"] = "22222222-2222-2222-2222-222222222222"
+                        res.check("generate-assessment responde 202", 202, 202, True)
+                        res.measure("window", {"result": miss_reason, "waited_s": 1.0, "chunks_total": 1})
+                        res.check("la cola del material queda vacía", 0, 0, True)
+
+                    with (
+                        mock.patch.object(engine_cases, "_worker_with_double", side_effect=fake_worker),
+                        mock.patch.object(mat_run, "case_m2", side_effect=fake_run_m2),
+                    ):
+                        summary = engine_cases.run_case("M2", args)
+
+                    self.assertEqual(summary["status"], "not_tested")
+                    self.assertTrue(summary["failed"], "missed M2 kill window must fail at least one assertion")
+                    self.assertEqual(e2e_env.exit_code([summary]), e2e_env.EXIT_FAILED)
+                    with open(os.path.join(tmpdir, "M2.json"), encoding="utf-8") as fh:
+                        saved = json.load(fh)
+                    self.assertEqual(saved["status"], "not_tested")
+
+    def test_m2_passes_when_kill_window_hit_and_no_retries(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = types.SimpleNamespace(out_dir=tmpdir, pdf=None, timeout_min=None)
+
+            @contextlib.contextmanager
+            def fake_worker(res, double):
+                yield _FakeTail()
+
+            def fake_run_m2(res, _args, _cfg):
+                res.ids["job_id"] = "33333333-3333-3333-3333-333333333333"
+                res.check("generate-assessment responde 202", 202, 202, True)
+                res.measure("window", {"result": "acertada", "waited_s": 2.0, "chunks_total": 2})
+
+            with (
+                mock.patch.object(engine_cases, "_worker_with_double", side_effect=fake_worker),
+                mock.patch.object(mat_run, "case_m2", side_effect=fake_run_m2),
+            ):
+                summary = engine_cases.run_case("M2", args)
+
+            self.assertEqual(summary["status"], "passed")
+            self.assertEqual(summary["failed"], [])
+            self.assertEqual(e2e_env.exit_code([summary]), e2e_env.EXIT_OK)
+
+    def test_measure_job_parses_real_reduce_and_phase_log_lines(self):
+        job_id = "44444444-4444-4444-4444-444444444444"
+        with tempfile.NamedTemporaryFile("w+", encoding="utf-8", delete=False) as fh:
+            log_path = fh.name
+        self.addCleanup(lambda: os.path.exists(log_path) and os.remove(log_path))
+
+        tail = mat_run.LogTail(path=log_path)
+        lines = [
+            f'time=2026-12-09T10:00:00Z level=INFO msg="material porcionado y persistido (fase 0)" job_id={job_id} chunks=2\n',
+            f'time=2026-12-09T10:00:05Z level=INFO msg="chunk procesado (fase 1)" job_id={job_id} seq=0\n',
+            f'time=2026-12-09T10:00:07Z level=WARN msg="chunk aislado (fase 1)" job_id={job_id} seq=1 reason_code=digest_exhausted_quality\n',
+            f'time=2026-12-09T10:00:10Z level=INFO msg="chunk procesado (fase 1)" job_id={job_id} seq=2\n',
+            f'time=2026-12-09T10:00:12Z level=INFO msg="pasada 1 de dedupe completa" job_id={job_id} candidatas=6\n',
+            f'time=2026-12-09T10:00:14Z level=INFO msg="pasada 2 de relevancia completa" job_id={job_id} puntuadas=6\n',
+            f'time=2026-12-09T10:00:15Z level=INFO msg="pasada 3 de calidad completa" job_id={job_id} validas=6\n',
+            f'time=2026-12-09T10:00:16Z level=INFO msg="pasada 4 de selección final completa" job_id={job_id} seleccionadas=6\n',
+            f'time=2026-12-09T10:00:17Z level=INFO msg="fase 2 completa: draft entregado" job_id={job_id} assessment_id=a1\n',
+        ]
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.writelines(lines)
+
+        res = mat_run.Result("M1", "test")
+        with (
+            mock.patch.object(mat_run, "chunk_rows", return_value=[]),
+            mock.patch.object(mat_run, "candidate_stats", return_value={"total": 6, "by_status": {}, "by_type_and_status": {}}),
+            mock.patch.object(mat_run, "job_row", return_value={"created_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:00:17Z"}),
+        ):
+            mat_run.measure_job(res, job_id, tail)
+
+        self.assertEqual(
+            sorted(res.data["measured"]["reduce_passes"]),
+            ["pasada_1", "pasada_2", "pasada_3", "pasada_4"],
+        )
+        self.assertEqual(res.data["measured"]["chunks_isolated_in_log"], 1)
+        timing = res.data["measured"]["timing"]
+        self.assertEqual(timing["phase1_s"], 10.0)
+        self.assertEqual(timing["phase2_s"], 7.0)
+        self.assertEqual(timing["total_s"], 17.0)
 
 
 if __name__ == "__main__":

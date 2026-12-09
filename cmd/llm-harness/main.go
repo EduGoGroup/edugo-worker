@@ -138,7 +138,7 @@ func main() {
 	// El modo embed no genera texto: usa el puerto Embedder (no LLMProvider), así que
 	// no construye el provider LLM ni necesita material. Se resuelve y retorna aquí.
 	if *mode == "embed" {
-		runEmbed(*ollamaURL, *embedModelsCSV, *embedPairsPath, *embedOutDir, *runsDir, *timeout)
+		runEmbed(*ollamaURL, *embedModelsCSV, *embedPairsPath, *embedOutDir, *runsDir, *timeout, polSrc)
 		return
 	}
 

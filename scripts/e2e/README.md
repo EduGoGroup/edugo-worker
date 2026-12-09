@@ -48,9 +48,10 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
 - Motor de flujo (`material/engine_cases.py` + `material/ollama_double.py`): levanta un servidor HTTP
   determinista en `127.0.0.1:0` y reinicia el worker con `LLM_LOCAL_BASE_URL` apuntando al doble y
   `AI_RESCUE_ENABLED=true` (`AI_RESCUE_SWEEP_INTERVAL=3s`, `AI_RESCUE_RETRY_BACKOFF=3s,3s,3s,3s,3s`),
-  restaurando el worker por defecto en `finally`:
+  restaurando el worker por defecto en `finally`. Además de `M6`, `M8` y `M7`, `engine_cases.py` también
+  corre `M2` y `M3` (todos con `needs_model=False` sobre el doble):
   - `python3 scripts/e2e/material/engine_cases.py --list`
-  - `EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/engine_cases.py --cases M6,M8,M7 --out-dir <carpeta>`
+  - `EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/engine_cases.py --cases M6,M8,M7,M2,M3 --out-dir <carpeta>`
   - `M6`: bucle de repetición en los 5 tipos de un trozo (10 llamadas `propose_*`, 0 `verify_candidate`,
     `done`, `outcome=degraded`, `chunks_degraded=1`, `reason_code=no_candidates_quality`).
   - `M8`: bucle de repetición en 1 tipo (`multiple_select`, 6 llamadas `propose_*` en el trozo, `done`,
@@ -58,6 +59,12 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
   - `M7`: caída de socket en la llamada `k=2` de `score_relevance` → aparca con `waiting_on=service`,
     `reason_code=score_relevance_service`, `k-1` scores persistidos y cola vacía; tras `bring_up()`, el
     barrido reanuda con 0 llamadas a `digest`/`propose`/`verify`/`embed`/`judge` y entrega `done`.
+  - `M2`: reanudación tras `SIGKILL` en fase 1 contra el doble con demora (`0.5s`); si no se acierta la
+    ventana de fase 1 el caso se marca `not_tested` y falla con salida distinta de 0 (nunca falso verde).
+  - `M3`: escuela con pipeline apagado (`failed` en fase 0 sin pasar por `processing`, y segundo disparo `202`).
+  - **Requisito de colas vacías**: antes de correr `engine_cases.py`, las colas `review`
+    (`edugo.attempt.review_requested`) y `prep` (`edugo.question.prep_requested`) deben estar vacías, porque
+    `ollama_double.py` clasifica `review_answer` como `judge_pair` y `prepare_question` como `digest_ideas`.
 - Un caso cada vez, en serie: hay un solo entorno.
 
 ## El caso de concurrencia (C1)
@@ -108,10 +115,11 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/pause/run.py --cases PZ1,PZ2 --o
 
 ## Qué necesita levantado
 
-`make -C EduBack up-local` (Postgres `:5433`, RabbitMQ, las API y el worker), `edugo-minio` arriba para los
-casos de material que suben un PDF y la clave de las cuentas `@edugo.test` en `EDUGO_BASE_PASSWORD`. El
-login pasa por identity-core, por internet. Los casos con modelo piden además Ollama con el modelo de
-revisión y, en material, `embeddinggemma`.
+`make -C EduBack up-local` (Postgres `:5433` en esquema **`3.115.0`**, RabbitMQ, las API y el worker),
+`edugo-minio` arriba para los casos de material que suben un PDF y la clave de las cuentas `@edugo.test` en
+`EDUGO_BASE_PASSWORD`. `edugo-worker` corre **nativamente en la Mac** (no dentro de Docker), administrado
+por `make -C EduBack _start-worker-local` / `_stop-worker`. El login pasa por identity-core, por internet.
+Los casos con modelo piden además Ollama con el modelo de revisión y, en material, `embeddinggemma`.
 
 Lo que vive fuera de este repo se busca en `EduBack/`, la carpeta madre del worker: su `Makefile` (targets
 `_stop-worker`, `_start-worker-local`, `_stop-ollama`, `_ensure-ollama`) y el `.env.local` de
@@ -137,7 +145,7 @@ Falla cerrado: lo que no se pudo leer cuenta como problema.
 
 ## La marca y el código de salida
 
-Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, M6, M7, M8, PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
+Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, M6, M7, M8 (más M2 cuando corre en `engine_cases.py` sobre `OllamaDouble`), PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
 Solo esos pueden ser un gate (ADR 0048 del ecosistema: la salida de un modelo se mide, no se prueba).
 
 | `rc` | Qué significa |

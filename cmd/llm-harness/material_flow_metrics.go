@@ -1,32 +1,25 @@
 package main
 
-// material_flow_metrics.go — métricas del motor de flujo para el modo material
-// (AR-WORKER.3): estado/razón/aparcados/reanudaciones del job, razones por trozo,
-// veredicto del verificador (incluyendo unverified_<causa>) y conteo de intentos del
-// observer por causa y paso.
+// material_flow_metrics.go — flow-engine metrics for material mode (AR-WORKER.3):
+// job outcome/reason/parks/resumes, per-chunk reasons, verifier verdicts (including
+// unverified_<cause>), and observer attempt counts by cause and step.
 
 import (
-	"context"
-	"encoding/json"
-	"math"
 	"strings"
 	"sync"
 
-	"github.com/EduGoGroup/edugo-shared/textmatch"
-	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// chunkFlowMetrics resume el estado y reason_code final de un trozo.
+// chunkFlowMetrics summarizes the final status and reason_code of a chunk.
 type chunkFlowMetrics struct {
 	Seq        int    `json:"seq"`
 	Status     string `json:"status"`
 	ReasonCode string `json:"reason_code,omitempty"`
 }
 
-// flowCaseMetrics reúne las métricas propias del motor de flujo para un caso material.
+// flowCaseMetrics holds flow-engine-specific metrics for a material case.
 type flowCaseMetrics struct {
 	Outcome              string             `json:"outcome,omitempty"`
 	ReasonCode           string             `json:"reason_code,omitempty"`
@@ -44,7 +37,7 @@ type flowCaseMetrics struct {
 	TriesByStep          map[string]int     `json:"tries_by_step,omitempty"`
 }
 
-// computeFlowMetrics calcula las métricas del motor de flujo a partir del resultado del riel.
+// computeFlowMetrics computes flow-engine metrics from the rail execution result.
 func computeFlowMetrics(res *railResult) *flowCaseMetrics {
 	if res == nil || res.store == nil {
 		return nil
@@ -126,7 +119,7 @@ func computeFlowMetrics(res *railResult) *flowCaseMetrics {
 	return m
 }
 
-// flowTryCollector captura los flow.TryEvent emitidos por el motor durante la corrida.
+// flowTryCollector captures flow.TryEvent values emitted by the engine during the run.
 type flowTryCollector struct {
 	mu     sync.Mutex
 	events []flow.TryEvent
@@ -144,68 +137,4 @@ func (c *flowTryCollector) snapshot() []flow.TryEvent {
 	out := make([]flow.TryEvent, len(c.events))
 	copy(out, c.events)
 	return out
-}
-
-// countDedupeTextEmbedPairs clasifica los pares de dedupe resueltos por letras o coseno
-// a partir del estado de candidatas vivas al entrar y al salir de la pasada.
-func countDedupeTextEmbedPairs(ctx context.Context, before, after []m2m.CandidateRecord, dupHigh, dupLow float64) (pairsText, pairsEmbed int) {
-	if dupHigh == 0 {
-		dupHigh = 0.93
-	}
-	if dupLow == 0 {
-		dupLow = 0.50
-	}
-	embedByID := make(map[string][]float32, len(after))
-	for _, r := range after {
-		var vec []float32
-		if len(r.Embedding) > 0 && json.Unmarshal(r.Embedding, &vec) == nil && len(vec) > 0 {
-			embedByID[r.ID] = vec
-		}
-	}
-	type liveItem struct {
-		text  string
-		embed []float32
-	}
-	var items []liveItem
-	for _, r := range before {
-		if r.Status != candStatusCandidate {
-			continue
-		}
-		p, err := materialpipeline.ValidateCandidatePayload(r.Payload)
-		if err != nil || p == nil {
-			continue
-		}
-		items = append(items, liveItem{text: p.QuestionText, embed: embedByID[r.ID]})
-	}
-	cascade := textmatch.NewCascade(textmatch.Exact{}, textmatch.NewFuzzy(0.85))
-	for i := 0; i < len(items); i++ {
-		for j := i + 1; j < len(items); j++ {
-			res, err := cascade.Compare(ctx, items[i].text, items[j].text)
-			if err == nil && res.Outcome == textmatch.OutcomeMatch {
-				pairsText++
-				continue
-			}
-			if cos, ok := cosineSim(items[i].embed, items[j].embed); ok && (cos >= dupHigh || cos < dupLow) {
-				pairsEmbed++
-			}
-		}
-	}
-	return pairsText, pairsEmbed
-}
-
-func cosineSim(a, b []float32) (float64, bool) {
-	if len(a) == 0 || len(a) != len(b) {
-		return 0, false
-	}
-	var dot, na, nb float64
-	for i := range a {
-		fa, fb := float64(a[i]), float64(b[i])
-		dot += fa * fb
-		na += fa * fa
-		nb += fb * fb
-	}
-	if na == 0 || nb == 0 {
-		return 0, false
-	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb)), true
 }

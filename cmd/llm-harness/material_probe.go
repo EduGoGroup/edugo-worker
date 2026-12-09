@@ -115,7 +115,7 @@ func newProbeModel(inner railModel) *probeModel { return &probeModel{inner: inne
 
 func (p *probeModel) Name() string { return p.inner.Name() }
 
-// TimedOutInARow delega al proveedor interno si implementa ollama.TimeoutCounter.
+// TimedOutInARow delegates to the inner provider when it implements ollama.TimeoutCounter.
 func (p *probeModel) TimedOutInARow() int {
 	if tc, ok := p.inner.(ollama.TimeoutCounter); ok {
 		return tc.TimedOutInARow()
@@ -123,7 +123,7 @@ func (p *probeModel) TimedOutInARow() int {
 	return 0
 }
 
-// TimeoutsToService delega al proveedor interno si implementa ollama.TimeoutCounter.
+// TimeoutsToService delegates to the inner provider when it implements ollama.TimeoutCounter.
 func (p *probeModel) TimeoutsToService() int {
 	if tc, ok := p.inner.(ollama.TimeoutCounter); ok {
 		return tc.TimeoutsToService()

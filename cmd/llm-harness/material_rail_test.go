@@ -3,16 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 const (
@@ -212,8 +216,8 @@ func TestRail_RepeatLoopChunkEndsRail(t *testing.T) {
 	if len(run.Candidates) != 3*c.ExpectedChunks-1 || run.Metrics.Propose.ExhaustedByType["true_false"] != 1 {
 		t.Fatalf("hay %d candidatas y agotados %v", len(run.Candidates), run.Metrics.Propose.ExhaustedByType)
 	}
-	if run.Flow == nil || run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "" || run.Flow.Chunks[0].ReasonCode != "no_true_false_quality" {
-		t.Fatalf("métricas de flujo inesperadas: %+v", run.Flow)
+	if run.Metrics.Flow == nil || run.Metrics.Flow.Outcome != "degraded" || run.Metrics.Flow.ReasonCode != "" || run.Metrics.Flow.Chunks[0].ReasonCode != "no_true_false_quality" {
+		t.Fatalf("métricas de flujo inesperadas: %+v", run.Metrics.Flow)
 	}
 	saveCaseRun(t, run)
 }
@@ -224,7 +228,7 @@ func TestRail_ServiceParkResumesAndCompletes(t *testing.T) {
 		t.Fatalf("el PDF de prueba da %d trozo: hace falta un segundo trozo", c.ExpectedChunks)
 	}
 
-	// Caso 1: el servicio cae en la segunda lectura y no vuelve -> aparca hasta maxResumes.
+	// Case 1: service drops on the second digest and stays down -> parks up to maxResumes.
 	model := workingModel()
 	okDigest := model.digest
 	calls := 0
@@ -245,15 +249,15 @@ func TestRail_ServiceParkResumesAndCompletes(t *testing.T) {
 			t.Fatalf("intento %d: %+v (se espera parked waiting_on=service reason_code=digest_chunk_service)", i, a)
 		}
 	}
-	if run.Flow == nil || run.Flow.Parks != 1+maxResumes || run.Flow.Resumes != maxResumes || run.Flow.WaitingOn != "service" || run.Flow.ReasonCode != "digest_chunk_service" {
-		t.Fatalf("flow metrics tras agotar reanudaciones: %+v", run.Flow)
+	if run.Metrics.Flow == nil || run.Metrics.Flow.Parks != 1+maxResumes || run.Metrics.Flow.Resumes != maxResumes || run.Metrics.Flow.WaitingOn != "service" || run.Metrics.Flow.ReasonCode != "digest_chunk_service" {
+		t.Fatalf("flow metrics tras agotar reanudaciones: %+v", run.Metrics.Flow)
 	}
 	if run.Chunks[0].Status != storeStatusDone || len(run.Candidates) != 3 || run.JobStatus != storeStatusProcessing {
 		t.Fatalf("lo parcial: trozo 0 %s, %d candidatas, job %s", run.Chunks[0].Status, len(run.Candidates), run.JobStatus)
 	}
 	saveCaseRun(t, run)
 
-	// Caso 2: el servicio cae en la 2da llamada de score_relevance, aparca y recupera al reanudar sin repetir fase 1 ni dedupe.
+	// Case 2: service drops on the 2nd score_relevance call, parks, and recovers on resume without repeating phase 1 or dedupe.
 	recovered := workingModel()
 	var digestCount, proposeCount, relCount atomic.Int32
 	origDigest := recovered.digest
@@ -285,8 +289,8 @@ func TestRail_ServiceParkResumesAndCompletes(t *testing.T) {
 	if run.Attempts[1].Parked || run.Attempts[1].WaitingOn != "" || run.Attempts[1].ReasonCode != "" {
 		t.Fatalf("segundo intento debía limpiar waiting_on y reason_code: %+v", run.Attempts[1])
 	}
-	if run.Flow == nil || run.Flow.Parks != 1 || run.Flow.Resumes != 1 || run.Flow.WaitingOn != "" || run.Flow.ReasonCode != "" || run.Flow.Outcome != "" {
-		t.Fatalf("flow metrics tras reanudación exitosa: %+v", run.Flow)
+	if run.Metrics.Flow == nil || run.Metrics.Flow.Parks != 1 || run.Metrics.Flow.Resumes != 1 || run.Metrics.Flow.WaitingOn != "" || run.Metrics.Flow.ReasonCode != "" || run.Metrics.Flow.Outcome != "" {
+		t.Fatalf("flow metrics tras reanudación exitosa: %+v", run.Metrics.Flow)
 	}
 	if int(digestCount.Load()) != c.ExpectedChunks || int(proposeCount.Load()) != 5*c.ExpectedChunks {
 		t.Fatalf("no debía repetir fase 1 al reanudar fase 2: digest=%d propose=%d", digestCount.Load(), proposeCount.Load())
@@ -306,7 +310,7 @@ func TestRail_AssertionsOnJobAndChunkReasons(t *testing.T) {
 	model.propose = func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
 		if in.QuestionType == "multiple_select" {
 			proposeMSCalls++
-			if proposeMSCalls <= 2 { // chunk 0: llamada y reintento agotan por calidad
+			if proposeMSCalls <= 2 { // chunk 0: initial call and retry exhaust on quality
 				return nil, fmt.Errorf("proponiendo: %w", ollama.ErrRepeatLimit)
 			}
 		}
@@ -316,9 +320,9 @@ func TestRail_AssertionsOnJobAndChunkReasons(t *testing.T) {
 	model.verify = func(llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
 		verifyCalls++
 		switch verifyCalls {
-		case 3: // primera candidata del chunk 1 -> unsupported
+		case 3: // first candidate of chunk 1 -> unsupported
 			return llm.VerifyUnsupported, nil
-		case 4, 5: // segunda candidata del chunk 1 -> dos fallos de calidad -> unverified_quality
+		case 4, 5: // second candidate of chunk 1 -> two quality failures -> unverified_quality
 			return "", fmt.Errorf("%w: json roto", llm.ErrLLMQuality)
 		default:
 			return llm.VerifySupported, nil
@@ -330,26 +334,26 @@ func TestRail_AssertionsOnJobAndChunkReasons(t *testing.T) {
 	if run.Outcome != outcomeComplete || run.JobStatus != storeStatusDone || run.JobPhase != 2 {
 		t.Fatalf("desenlace inesperado: outcome=%s status=%s phase=%d", run.Outcome, run.JobStatus, run.JobPhase)
 	}
-	if run.Flow == nil {
-		t.Fatal("run.Flow es nil")
+	if run.Metrics.Flow == nil {
+		t.Fatal("run.Metrics.Flow es nil")
 	}
-	if run.Flow.Outcome != "degraded" || run.Flow.ReasonCode != "" {
-		t.Fatalf("job outcome/reason_code = %q / %q (esperado degraded / vacío por Menor 14)", run.Flow.Outcome, run.Flow.ReasonCode)
+	if run.Metrics.Flow.Outcome != "degraded" || run.Metrics.Flow.ReasonCode != "" {
+		t.Fatalf("job outcome/reason_code = %q / %q (esperado degraded / vacío por Menor 14)", run.Metrics.Flow.Outcome, run.Metrics.Flow.ReasonCode)
 	}
-	if run.Flow.WaitingOn != "" || run.Flow.Resumes != 0 || run.Flow.Parks != 0 {
-		t.Fatalf("no debía aparcar/reanudar: %+v", run.Flow)
+	if run.Metrics.Flow.WaitingOn != "" || run.Metrics.Flow.Resumes != 0 || run.Metrics.Flow.Parks != 0 {
+		t.Fatalf("no debía aparcar/reanudar: %+v", run.Metrics.Flow)
 	}
-	if run.Flow.ChunksDegraded != 1 || run.Flow.ChunksFailed != 0 {
-		t.Fatalf("chunks degraded/failed = %d/%d", run.Flow.ChunksDegraded, run.Flow.ChunksFailed)
+	if run.Metrics.Flow.ChunksDegraded != 1 || run.Metrics.Flow.ChunksFailed != 0 {
+		t.Fatalf("chunks degraded/failed = %d/%d", run.Metrics.Flow.ChunksDegraded, run.Metrics.Flow.ChunksFailed)
 	}
-	if len(run.Flow.Chunks) < 2 || run.Flow.Chunks[0].ReasonCode != "no_multiple_select_quality" || run.Flow.Chunks[1].ReasonCode != "" {
-		t.Fatalf("razones por trozo inesperadas: %+v", run.Flow.Chunks)
+	if len(run.Metrics.Flow.Chunks) < 2 || run.Metrics.Flow.Chunks[0].ReasonCode != "no_multiple_select_quality" || run.Metrics.Flow.Chunks[1].ReasonCode != "" {
+		t.Fatalf("razones por trozo inesperadas: %+v", run.Metrics.Flow.Chunks)
 	}
-	if run.Flow.CandidatesRejected != 1 || run.Flow.CandidatesUnverified != 1 || run.Flow.UnverifiedByReason["unverified_quality"] != 1 {
-		t.Fatalf("conteos de verificación inesperados: %+v", run.Flow)
+	if run.Metrics.Flow.CandidatesRejected != 1 || run.Metrics.Flow.CandidatesUnverified != 1 || run.Metrics.Flow.UnverifiedByReason["unverified_quality"] != 1 {
+		t.Fatalf("conteos de verificación inesperados: %+v", run.Metrics.Flow)
 	}
-	if run.Flow.TriesByCause["quality"] != 4 {
-		t.Fatalf("tries_by_cause[quality] = %d, quiero 4 (2 propose + 2 verify)", run.Flow.TriesByCause["quality"])
+	if run.Metrics.Flow.TriesByCause["quality"] != 4 {
+		t.Fatalf("tries_by_cause[quality] = %d, quiero 4 (2 propose + 2 verify)", run.Metrics.Flow.TriesByCause["quality"])
 	}
 	saveCaseRun(t, run)
 }
@@ -361,18 +365,193 @@ func TestRail_NoSelectedIsDataNotRedelivery(t *testing.T) {
 	}
 	run := runMaterialCase(context.Background(), testDeps(model), prepareTestCase(t))
 
-	// Sin seleccionadas la entrega falla como failed/2 con reason_code no_selected, sin reanudaciones.
+	// With no selected candidates, phase-2 delivery closes as failed/1 with reason_code no_selected and no resumes (B1).
 	if run.Outcome != outcomeNoDraft || len(run.Attempts) != 1 {
 		t.Fatalf("desenlace %q con entregas %+v (se espera sin borrador en 1 intento)", run.Outcome, run.Attempts)
 	}
 	if run.Metrics.Draft.Selected != 0 || run.Metrics.Reduction.DroppedIrrelevant != len(run.Candidates) {
 		t.Fatalf("reducción: %+v", run.Metrics.Reduction)
 	}
-	if run.JobStatus != storeStatusFailed || run.JobPhase != 2 || run.JobLastError != "Ninguna pregunta generada pasó los filtros: no hay borrador." {
-		t.Fatalf("job en %s fase %d con %q (se espera failed fase 2)", run.JobStatus, run.JobPhase, run.JobLastError)
+	if run.JobStatus != storeStatusFailed || run.JobPhase != 1 || run.JobLastError != "Ninguna pregunta generada pasó los filtros: no hay borrador." {
+		t.Fatalf("job en %s fase %d con %q (se espera failed fase 1)", run.JobStatus, run.JobPhase, run.JobLastError)
 	}
-	if run.Flow == nil || run.Flow.ReasonCode != "no_selected" || run.Flow.WaitingOn != "" {
-		t.Fatalf("flow metrics no_selected: %+v", run.Flow)
+	if run.Metrics.Flow == nil || run.Metrics.Flow.ReasonCode != "no_selected" || run.Metrics.Flow.WaitingOn != "" {
+		t.Fatalf("flow metrics no_selected: %+v", run.Metrics.Flow)
 	}
 	saveCaseRun(t, run)
+}
+
+func TestResolveRailPolicy_PropagatesLoadError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy-local.json"), []byte(`{"version": 1, "broken":`), 0o644); err != nil {
+		t.Fatalf("write invalid overlay: %v", err)
+	}
+	deps := testDeps(workingModel())
+	deps.policyDirs = []string{dir}
+
+	if _, err := resolveRailPolicy(deps); !errors.Is(err, policy.ErrInvalidPolicy) {
+		t.Fatalf("resolveRailPolicy error = %v, want ErrInvalidPolicy", err)
+	}
+
+	run := runMaterialCase(context.Background(), deps, prepareTestCase(t))
+	if run.Outcome != outcomeNoDraft || len(run.Attempts) != 1 || run.Attempts[0].Error == "" || !run.Attempts[0].Permanent {
+		t.Fatalf("runMaterialCase with invalid policy: outcome=%q attempts=%+v", run.Outcome, run.Attempts)
+	}
+}
+
+func TestMaterialCaseRun_JSONEmitsFlowOnceAndPreservesMaxRedeliveries(t *testing.T) {
+	run := runMaterialCase(context.Background(), testDeps(workingModel()), prepareTestCase(t))
+	raw, err := json.Marshal(run)
+	if err != nil {
+		t.Fatalf("marshal materialCaseRun: %v", err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatalf("unmarshal top-level: %v", err)
+	}
+	if _, hasTopFlow := top["flow"]; hasTopFlow {
+		t.Fatalf("materialCaseRun JSON must not emit duplicate top-level flow key: %s", string(raw))
+	}
+	var metrics map[string]json.RawMessage
+	if err := json.Unmarshal(top["metrics"], &metrics); err != nil {
+		t.Fatalf("unmarshal metrics: %v", err)
+	}
+	if _, hasMetricsFlow := metrics["flow"]; !hasMetricsFlow {
+		t.Fatalf("materialCaseRun JSON must include metrics.flow")
+	}
+
+	params := newMaterialParams((&config.Config{}).GetMaterialPipelineConfigWithDefaults(), 0, 0)
+	if params.MaxRedeliveries != 3 || params.MaxResumes != maxResumes {
+		t.Fatalf("params max_redeliveries=%d max_resumes=%d, want 3 and %d", params.MaxRedeliveries, params.MaxResumes, maxResumes)
+	}
+}
+
+func TestRunPairsWithDeps_PropagatesPolicyError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "policy-local.json"), []byte(`{"version": 1, "bad":`), 0o644); err != nil {
+		t.Fatalf("write invalid overlay: %v", err)
+	}
+	deps := testDeps(workingModel())
+	deps.policyDirs = []string{dir}
+	f := pairsFile{
+		Categories: []string{"c"},
+		Pairs: []materialPair{{
+			ID: "p1", Category: "c", Label: pairLabelNoDup,
+			A: json.RawMessage(`{"version":1,"question_type":"short_answer","question_text":"alfa","correct_answer":"x"}`),
+			B: json.RawMessage(`{"version":1,"question_type":"short_answer","question_text":"beta","correct_answer":"y"}`),
+		}},
+	}
+	if _, _, _, err := runPairsWithDeps(context.Background(), f, deps, nil); !errors.Is(err, policy.ErrInvalidPolicy) {
+		t.Fatalf("runPairsWithDeps error = %v, want ErrInvalidPolicy", err)
+	}
+}
+
+type stubTimeoutReader int
+
+func (s stubTimeoutReader) TimedOutInARow() int { return int(s) }
+
+func TestHarness_TimeoutsToServiceAndHostProbeWiring(t *testing.T) {
+	pol, _, err := loadHarnessPolicy("local", 0, []string{"../../config"})
+	if err != nil {
+		t.Fatalf("loadHarnessPolicy: %v", err)
+	}
+	h, ok := policyHostByName(pol, "local")
+	if !ok {
+		t.Fatal("expected local host in policy")
+	}
+
+	// Production provider from main.go has TimeoutsToService=0; railTimeoutCounter applies policy host's limit.
+	p, err := buildProvider("local", providerFlags{
+		ollamaURL:   "http://127.0.0.1:11434",
+		ollamaModel: "gemma4:e4b",
+	})
+	if err != nil {
+		t.Fatalf("buildProvider: %v", err)
+	}
+	pm := newProbeModel(p.(railModel))
+	tc := railTimeoutCounter(pm, pol, "local")
+	if tc == nil || tc.TimeoutsToService() != h.TimeoutsToService {
+		t.Fatalf("railTimeoutCounter TimeoutsToService = %v, want %d", tc, h.TimeoutsToService)
+	}
+
+	// Verify consecutive timeouts escalate to flow.CauseService via policyTimeoutCounter even when probe succeeds.
+	overlayDir := t.TempDir()
+	overlay := `{"version":1,"environment":"local","hosts":{"local":{"timeouts_to_service":2,"probe":{"enabled":true,"interval":"5s","timeout":"1s","failures_to_pause":2}}}}`
+	if err := os.WriteFile(filepath.Join(overlayDir, "policy-local.json"), []byte(overlay), 0o644); err != nil {
+		t.Fatalf("write overlay: %v", err)
+	}
+	pol2, _, err := loadHarnessPolicy("local", 0, []string{overlayDir})
+	if err != nil {
+		t.Fatalf("loadHarnessPolicy overlay: %v", err)
+	}
+	tr := ollama.NewTranslator(func(context.Context) error { return nil }, railTimeoutCounter(stubTimeoutReader(2), pol2, "local"))
+	if got := tr.Cause(context.Background(), context.DeadlineExceeded); got != flow.CauseService {
+		t.Fatalf("cause at timeout threshold = %q, want %q", got, flow.CauseService)
+	}
+
+	// resolveRailHosts derives per-host probes when a host URL is present via callRecorder.
+	deps := railDeps{calls: newCallRecorder("http://127.0.0.1:11434")}
+	hosts := resolveRailHosts(deps, pol2, "material")
+	if hosts.genHost != "local" || hosts.genProbe == nil || hosts.embedProbe == nil {
+		t.Fatalf("resolveRailHosts = %+v, want local host with non-nil genProbe and embedProbe", hosts)
+	}
+	if hostVersionProbe(pol2, "local", "") != nil {
+		t.Fatal("expected nil hostVersionProbe for empty URL")
+	}
+}
+
+func TestRail_CapturesRealReduceReports(t *testing.T) {
+	model := workingModel()
+	model.digest = func(llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
+		return &llm.DigestChunkResult{
+			Artifacts: materialpipeline.ChunkArtifactsV1{
+				Version:    1,
+				MainIdeas:  []string{"idea uno", "idea dos", "idea sin cubrir"},
+				ChunkTopic: "el agua",
+			},
+			Summary: "Resumen corto del trozo.",
+		}, nil
+	}
+	basePropose := model.propose
+	model.propose = func(in llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
+		// Pass only the first two ideas so "idea sin cubrir" remains uncovered in selection.
+		in.Artifacts.MainIdeas = in.Artifacts.MainIdeas[:2]
+		return basePropose(in)
+	}
+	deps := testDeps(model)
+	deps.embedder = greyZoneEmbedder{}
+
+	run := runMaterialCase(context.Background(), deps, prepareTestCase(t))
+	if run.Outcome != outcomeComplete {
+		t.Fatalf("outcome = %q, want %q", run.Outcome, outcomeComplete)
+	}
+	if len(run.Passes.Dedupe) != 1 || len(run.Passes.Relevance) != 1 || len(run.Passes.Quality) != 1 || len(run.Passes.Selection) != 1 {
+		t.Fatalf("pass counts = %d/%d/%d/%d, want 1/1/1/1",
+			len(run.Passes.Dedupe), len(run.Passes.Relevance), len(run.Passes.Quality), len(run.Passes.Selection))
+	}
+
+	// greyZoneEmbedder alternates [1,0] and [0.8,0.6]: pair (0,2) hits cosine 1.0 (embed dup),
+	// while pairs (0,1) and (1,2) hit cosine 0.80 (gray zone -> judge_pair).
+	ded := run.Passes.Dedupe[0].Report
+	if ded.Candidates != 3 || ded.Processed != 3 || ded.PairsEmbed != 1 || ded.PairsLLM != 2 || ded.LLMCalls != 2 || ded.Clusters != 1 || ded.DroppedDup != 1 {
+		t.Fatalf("dedupe report mismatch: %+v", ded)
+	}
+	rel := run.Passes.Relevance[0].Report
+	if !rel.IdeasFromSource || rel.Candidates != 3 || rel.Processed != 2 || rel.Scored != 2 || rel.LLMCalls != 2 {
+		t.Fatalf("relevance report mismatch: %+v", rel)
+	}
+	qual := run.Passes.Quality[0].Report
+	if qual.Candidates != 3 || qual.Processed != 2 || qual.Valid != 2 || qual.DroppedInvalid != 0 {
+		t.Fatalf("quality report mismatch: %+v", qual)
+	}
+	sel := run.Passes.Selection[0].Report
+	if sel.IdeasFromSource {
+		t.Fatalf("selection IdeasFromSource = true, want false (store provides job ideas)")
+	}
+	if sel.Selected != 2 || sel.PorTipo["short_answer"] != 1 || sel.PorTipo["open_ended"] != 1 {
+		t.Fatalf("selection PorTipo mismatch: %+v", sel)
+	}
+	if sel.IdeasCubiertas != 2 || len(sel.IdeasSinCubrir) != 1 || sel.IdeasSinCubrir[0] != "idea sin cubrir" {
+		t.Fatalf("selection coverage mismatch: cubiertas=%d sin_cubrir=%q", sel.IdeasCubiertas, sel.IdeasSinCubrir)
+	}
 }
