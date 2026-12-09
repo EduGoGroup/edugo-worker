@@ -116,11 +116,21 @@ func main() {
 	bankPath := flag.String("bank", "", "modo bank: ruta al banco de learning (internal/core/domain/testdata/answer_bank.json)")
 	deterministicPath := flag.String("deterministic", "", "modo bank: ruta al informe que escribe la prueba de learning con ANSWER_BANK_REPORT")
 	runsDir := flag.String("runs-dir", defaultRunsDir, "carpeta del historial de corridas (un fichero nuevo por corrida, nunca se pisa)")
+	policyEnv := flag.String("policy-env", "local", "ambiente de la política de inferencia (config/policy-<env>.json sobre el embebido)")
 
 	flag.Parse()
 	// 0 es el valor por defecto, como en el worker: el arnés nunca manda 0 (AR-MINT.3).
 	if *keepAlive == 0 {
 		*keepAlive = config.DefaultLocalKeepAlive
+	}
+
+	pol, polSrc, err := loadHarnessPolicy(*policyEnv, *timeout, nil)
+	if err != nil {
+		fatalf("política de inferencia inválida: %v", err)
+	}
+	outputCaps, err := harnessOutputCaps(pol)
+	if err != nil {
+		fatalf("política de inferencia inválida: %v", err)
 	}
 
 	// El modo embed no genera texto: usa el puerto Embedder (no LLMProvider), así que
@@ -159,6 +169,7 @@ func main() {
 	p, err := buildProvider(*provider, providerFlags{
 		onCall:      calls.observer(),
 		keepAlive:   *keepAlive,
+		outputCaps:  outputCaps,
 		ollamaURL:   *ollamaURL,
 		ollamaModel: *ollamaModel,
 		timeout:     *timeout,
@@ -191,6 +202,7 @@ func main() {
 		}
 	}
 	info := newRunInfo(*mode, *provider, modelName, mi)
+	info.Policy = &polSrc
 	warmupHeader(&info, p, calls, *keepAlive, *warmup, *timeout)
 	var deps railDeps
 	if *mode == "material" || *mode == "material-pairs" {
@@ -375,6 +387,7 @@ type providerFlags struct {
 	onCall llm.ModelCallObserver
 	// keepAlive es el keep_alive de cada petición a Ollama (AR-MINT.3).
 	keepAlive   time.Duration
+	outputCaps  map[llm.CallKind]int
 	ollamaURL   string
 	ollamaModel string
 	timeout     time.Duration
@@ -391,11 +404,12 @@ func buildProvider(kind string, f providerFlags) (llm.LLMProvider, error) {
 	// (no hay generación que medir sin provider).
 	case "local", "ollama":
 		return ollama.New(ollama.Config{
-			BaseURL:   f.ollamaURL,
-			Model:     f.ollamaModel,
-			Timeout:   f.timeout,
-			OnCall:    f.onCall,
-			KeepAlive: f.keepAlive,
+			BaseURL:    f.ollamaURL,
+			Model:      f.ollamaModel,
+			Timeout:    f.timeout,
+			OnCall:     f.onCall,
+			KeepAlive:  f.keepAlive,
+			OutputCaps: f.outputCaps,
 		}), nil
 	case "api":
 		return llmapi.New(llmapi.Config{

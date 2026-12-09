@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // El historial de corridas (AR-INF.1, decisión 7; ADR 0048, punto 4). Cada corrida
@@ -53,6 +55,8 @@ type runInfo struct {
 	KeepAlive string `json:"keep_alive,omitempty"`
 	// Warmup es la carga pedida con -warmup antes del primer caso (AR-MINT.3).
 	Warmup *warmupRun `json:"warmup,omitempty"`
+	// Policy registra la versión, el ambiente, el fichero y el digest de la política cargada (AR-WORKER.3).
+	Policy *policy.Source `json:"policy,omitempty"`
 }
 
 // warmupRun es la petición de carga de -warmup, en la cabecera: lo que Ollama dijo de

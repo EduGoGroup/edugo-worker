@@ -72,6 +72,8 @@ type Config struct {
 	KeepAlive time.Duration
 	// Readiness recibe un Kick() ante fallos de transporte sin cancelación del contexto.
 	Readiness ReadinessKicker
+	// OutputCaps holds the per-CallKind output token caps (options.num_predict) from policy; nil means no caps.
+	OutputCaps map[llm.CallKind]int
 }
 
 // Provider es la implementación Ollama de llm.LLMProvider.
@@ -84,6 +86,7 @@ type Provider struct {
 	onCall      llm.ModelCallObserver
 	keepAlive   time.Duration
 	readiness   ReadinessKicker
+	outputCaps  map[llm.CallKind]int
 }
 
 // New construye el provider Ollama a partir de su config.
@@ -101,6 +104,7 @@ func New(cfg Config) *Provider {
 		onCall:      cfg.OnCall,
 		keepAlive:   cfg.KeepAlive,
 		readiness:   cfg.Readiness,
+		outputCaps:  cloneOutputCaps(cfg.OutputCaps),
 	}
 }
 
@@ -386,7 +390,7 @@ func (p *Provider) generateFormat(ctx context.Context, kind llm.CallKind, prompt
 // (calidad) antes de parsear, incluso si el JSON quedara cerrado.
 // Toda petición abierta deja su registro (kind dice para qué fue) antes de devolver nada.
 func (p *Provider) generateWith(ctx context.Context, kind llm.CallKind, prompt string, options generateOptions, format json.RawMessage) (out generation, err error) {
-	options.NumPredict = outputCapFor(kind)
+	options.NumPredict = outputCapFor(p.outputCaps, kind)
 	reqBody := generateRequest{
 		Model:     p.model,
 		Prompt:    prompt,

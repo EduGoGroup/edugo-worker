@@ -170,7 +170,7 @@ func captureRequests(t *testing.T, onCall llm.ModelCallObserver, keepAlive time.
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
 
-	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0, OnCall: onCall, KeepAlive: keepAlive})
+	p := New(Config{BaseURL: srv.URL, Model: "golden-model", Temperature: 0, OnCall: onCall, KeepAlive: keepAlive, OutputCaps: defaultOutputCaps(t)})
 	emb := NewEmbedder(EmbedConfig{BaseURL: srv.URL, Model: "golden-embed", OnCall: onCall, KeepAlive: keepAlive})
 	ctx := context.Background()
 	retry := 0.3

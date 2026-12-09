@@ -48,8 +48,8 @@ func (s *localReopenState) stopAndWait() {
 }
 
 // WithLocalReadiness arma la puerta y la sonda barata (GET /api/version) delante del
-// modelo local (AR-MINT.4). Con llm.local.health.enabled=false (Decisión 11) deja la
-// puerta en nil, preservando la conducta sin sonda.
+// modelo local (AR-MINT.4), leyendo hosts.<host>.probe de la política (AR-WORKER.3, D1).
+// Con probe.enabled=false deja la puerta en nil, preservando la conducta sin sonda.
 func (b *ResourceBuilder) WithLocalReadiness() *ResourceBuilder {
 	if b.err != nil {
 		return b
@@ -59,23 +59,24 @@ func (b *ResourceBuilder) WithLocalReadiness() *ResourceBuilder {
 		return b
 	}
 
-	healthCfg, err := b.config.LLM.Local.Health.Settings()
+	host, err := b.materialHost()
 	if err != nil {
 		b.err = err
 		return b
 	}
-	if !healthCfg.Enabled {
-		b.logger.Info("sonda de salud de Ollama apagada (llm.local.health.enabled=false)")
+	probeCfg := host.Probe
+	if !probeCfg.Enabled {
+		b.logger.Info("sonda de salud de Ollama apagada", "host", host.Name)
 		return b
 	}
 
 	llmCfg := b.config.GetLLMConfigWithDefaults()
 	reopen := &localReopenState{}
-	probe := readiness.NewVersionProbe([]string{llmCfg.Local.BaseURL, llmCfg.Embed.BaseURL}, healthCfg.Timeout)
+	probe := readiness.NewVersionProbe([]string{llmCfg.Local.BaseURL, llmCfg.Embed.BaseURL}, probeCfg.Timeout)
 	gate := readiness.NewGate(readiness.GateConfig{
 		Probe:           probe,
-		Interval:        healthCfg.Interval,
-		FailuresToPause: healthCfg.FailuresToPause,
+		Interval:        probeCfg.Interval,
+		FailuresToPause: probeCfg.FailuresToPause,
 		Logger:          b.logger,
 		OnStateChange:   workermetrics.SetLocalInferencePaused,
 		OnReopen:        reopen.trigger,
@@ -96,9 +97,10 @@ func (b *ResourceBuilder) WithLocalReadiness() *ResourceBuilder {
 	})
 
 	b.logger.Info("✅ Sonda de salud de Ollama iniciada",
-		"interval", healthCfg.Interval.String(),
-		"timeout", healthCfg.Timeout.String(),
-		"failures_to_pause", healthCfg.FailuresToPause,
+		"host", host.Name,
+		"interval", probeCfg.Interval.String(),
+		"timeout", probeCfg.Timeout.String(),
+		"failures_to_pause", probeCfg.FailuresToPause,
 		"local_base_url", llmCfg.Local.BaseURL,
 		"embed_base_url", llmCfg.Embed.BaseURL,
 	)

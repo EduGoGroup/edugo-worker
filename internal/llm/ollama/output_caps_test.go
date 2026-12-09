@@ -13,12 +13,23 @@ import (
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
+
+func defaultOutputCaps(t *testing.T) map[llm.CallKind]int {
+	t.Helper()
+	ex, ok := policy.Default().Executor("gen_main")
+	if !ok {
+		t.Fatal("default policy missing executor gen_main")
+	}
+	return ex.OutputCaps
+}
 
 func TestGenerate_LengthCutIsQuality(t *testing.T) {
 	ctx := context.Background()
 	truncated := `{"verdict":"cor`
 	validA1 := `{"version":1,"chunk_topic":"t","summary":"s"}`
+	caps := defaultOutputCaps(t)
 
 	cases := []struct {
 		name      string
@@ -27,69 +38,42 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 		onCall    int
 		run       func(p *Provider) error
 	}{
-		{
-			name: "ReviewAnswer", evalCount: 251, wantCap: "256",
-			run: func(p *Provider) error {
-				_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer})
-				return err
-			},
-		},
-		{
-			name: "JudgePairEquivalence", evalCount: 251, wantCap: "256",
-			run: func(p *Provider) error {
-				_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{})
-				return err
-			},
-		},
-		{
-			name: "CheckCriterion", evalCount: 251, wantCap: "256",
-			run: func(p *Provider) error {
-				_, err := p.CheckCriterion(ctx, llm.CriterionCheckRequest{})
-				return err
-			},
-		},
-		{
-			name: "ExtractIdeas", evalCount: 251, wantCap: "256",
-			run: func(p *Provider) error {
-				_, err := p.ExtractIdeas(ctx, llm.ExtractIdeasRequest{})
-				return err
-			},
-		},
-		{
-			name: "ScoreRelevance", evalCount: 251, wantCap: "256",
-			run: func(p *Provider) error {
-				_, err := p.ScoreRelevance(ctx, llm.RelevanceRequest{})
-				return err
-			},
-		},
-		{
-			name: "DigestChunk_A1", evalCount: 507, wantCap: "512",
-			run: func(p *Provider) error {
-				_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
-				return err
-			},
-		},
-		{
-			name: "DigestChunk_A2", evalCount: 763, wantCap: "768", onCall: 2,
-			run: func(p *Provider) error {
-				_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
-				return err
-			},
-		},
-		{
-			name: "ProposeQuestions", evalCount: 1019, wantCap: "1024",
-			run: func(p *Provider) error {
-				_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
-				return err
-			},
-		},
-		{
-			name: "PrepareQuestion", evalCount: 900,
-			run: func(p *Provider) error {
-				_, err := p.PrepareQuestion(ctx, llm.PrepRequest{})
-				return err
-			},
-		},
+		{"ReviewAnswer", 251, "256", 0, func(p *Provider) error {
+			_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer})
+			return err
+		}},
+		{"JudgePairEquivalence", 251, "256", 0, func(p *Provider) error {
+			_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{})
+			return err
+		}},
+		{"CheckCriterion", 251, "256", 0, func(p *Provider) error {
+			_, err := p.CheckCriterion(ctx, llm.CriterionCheckRequest{})
+			return err
+		}},
+		{"ExtractIdeas", 251, "256", 0, func(p *Provider) error {
+			_, err := p.ExtractIdeas(ctx, llm.ExtractIdeasRequest{})
+			return err
+		}},
+		{"ScoreRelevance", 251, "256", 0, func(p *Provider) error {
+			_, err := p.ScoreRelevance(ctx, llm.RelevanceRequest{})
+			return err
+		}},
+		{"DigestChunk_A1", 507, "512", 0, func(p *Provider) error {
+			_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
+			return err
+		}},
+		{"DigestChunk_A2", 763, "768", 2, func(p *Provider) error {
+			_, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"})
+			return err
+		}},
+		{"ProposeQuestions", 1019, "1024", 0, func(p *Provider) error {
+			_, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"})
+			return err
+		}},
+		{"PrepareQuestion", 900, "", 0, func(p *Provider) error {
+			_, err := p.PrepareQuestion(ctx, llm.PrepRequest{})
+			return err
+		}},
 	}
 
 	for _, tc := range cases {
@@ -113,7 +97,7 @@ func TestGenerate_LengthCutIsQuality(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			err := tc.run(New(Config{BaseURL: srv.URL, Model: "m"}))
+			err := tc.run(New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps}))
 			if err == nil {
 				t.Fatal("se esperaba error al cortar por longitud")
 			}
@@ -147,7 +131,7 @@ func TestGenerate_LengthCutWithClosedJSONIsDiscarded(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: defaultOutputCaps(t)})
 
 	calls := []struct {
 		name string
@@ -178,6 +162,7 @@ func TestGenerate_LengthCutWithClosedJSONIsDiscarded(t *testing.T) {
 
 func TestGenerate_StopReasonAsToday(t *testing.T) {
 	ctx := context.Background()
+	caps := defaultOutputCaps(t)
 	for _, reason := range []string{"stop", ""} {
 		name := reason
 		if name == "" {
@@ -192,7 +177,7 @@ func TestGenerate_StopReasonAsToday(t *testing.T) {
 				})
 			}))
 			defer srv.Close()
-			p := New(Config{BaseURL: srv.URL, Model: "m"})
+			p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 
 			if res, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer}); err != nil || res.Verdict != llm.VerdictCorrect {
 				t.Fatalf("ReviewAnswer con done_reason=%q: res=%+v err=%v", reason, res, err)
@@ -209,7 +194,8 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 	response := `{"category":"central",` + strings.TrimPrefix(universalModelOutput, "{")
 	srv := capturingServer(t, response, &bodies)
 	defer srv.Close()
-	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	caps := defaultOutputCaps(t)
+	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 	ctx := context.Background()
 	retry := llm.InvalidOutputRetryTemperature
 
@@ -230,44 +216,45 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 			_, err := p.PrepareQuestion(ctx, llm.PrepRequest{Temperature: &retry})
 			return err
 		}},
-		{"review_answer", intPtr(outputCapReview), func() error {
+		{"review_answer", intPtr(caps[llm.CallReviewAnswer]), func() error {
 			_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer})
 			return err
 		}},
-		{"review_answer_retry", intPtr(outputCapReview), func() error {
+		{"review_answer_retry", intPtr(caps[llm.CallReviewAnswer]), func() error {
 			_, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer, Temperature: &retry})
 			return err
 		}},
-		{"judge_pair", intPtr(outputCapPairJudge), func() error {
+		{"judge_pair", intPtr(caps[llm.CallJudgePair]), func() error {
 			_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{})
 			return err
 		}},
-		{"judge_pair_retry", intPtr(outputCapPairJudge), func() error {
+		{"judge_pair_retry", intPtr(caps[llm.CallJudgePair]), func() error {
 			_, err := p.JudgePairEquivalence(ctx, llm.PairEquivalenceRequest{Temperature: &retry})
 			return err
 		}},
-		{"check_criterion", intPtr(outputCapCriterion), func() error {
+		{"check_criterion", intPtr(caps[llm.CallCheckCriterion]), func() error {
 			_, err := p.CheckCriterion(ctx, llm.CriterionCheckRequest{})
 			return err
 		}},
-		{"check_criterion_retry", intPtr(outputCapCriterion), func() error {
+		{"check_criterion_retry", intPtr(caps[llm.CallCheckCriterion]), func() error {
 			_, err := p.CheckCriterion(ctx, llm.CriterionCheckRequest{Temperature: &retry})
 			return err
 		}},
-		{"extract_ideas", intPtr(outputCapExtractIdeas), func() error {
+		{"extract_ideas", intPtr(caps[llm.CallExtractIdeas]), func() error {
 			_, err := p.ExtractIdeas(ctx, llm.ExtractIdeasRequest{})
 			return err
 		}},
-		{"score_relevance", intPtr(outputCapRelevance), func() error {
+		{"score_relevance", intPtr(caps[llm.CallScoreRelevance]), func() error {
 			_, err := p.ScoreRelevance(ctx, llm.RelevanceRequest{})
 			return err
 		}},
 	}
-	// The five calls of «preguntar» (HU-WORKER.5): each one, plain and retry, sends the
-	// cap of its type.
 	proposeCaps := map[string]int{
-		"multiple_choice": outputCapProposeMultipleChoice, "multiple_select": outputCapProposeMultipleSelect,
-		"true_false": outputCapProposeTrueFalse, "short_answer": outputCapProposeShortAnswer, "open_ended": outputCapProposeOpenEnded,
+		"multiple_choice": caps[llm.CallProposeMultipleChoice],
+		"multiple_select": caps[llm.CallProposeMultipleSelect],
+		"true_false":      caps[llm.CallProposeTrueFalse],
+		"short_answer":    caps[llm.CallProposeShortAnswer],
+		"open_ended":      caps[llm.CallProposeOpenEnded],
 	}
 	for _, qt := range llm.ProposeQuestionTypes() {
 		for _, temp := range []*float64{nil, &retry} {
@@ -285,7 +272,6 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 			}})
 		}
 	}
-	// The verifier (HU-WORKER.5, D2), plain and retry, sends 256 like the other verdicts.
 	for _, temp := range []*float64{nil, &retry} {
 		name := "verify_candidate"
 		if temp != nil {
@@ -295,9 +281,7 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 			name    string
 			wantCap *int
 			run     func() error
-		}{name, intPtr(outputCapVerify), func() error {
-			// The universal output has no verdict of the verifier: this test reads only the
-			// request, so a quality error of the decode is not its business.
+		}{name, intPtr(caps[llm.CallVerifyCandidate]), func() error {
 			if _, err := p.VerifyCandidate(ctx, llm.VerifyCandidateRequest{Temperature: temp}); !errors.Is(err, llm.ErrLLMQuality) {
 				return err
 			}
@@ -338,11 +322,36 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 		}
 		optsA1 := bodies[before]["options"].(map[string]any)
 		optsA2 := bodies[before+1]["options"].(map[string]any)
-		if optsA1["num_predict"] != float64(outputCapDigestSummary) {
-			t.Errorf("DigestChunk A1 (temp=%v): num_predict = %v, se esperaba %d", temp, optsA1["num_predict"], outputCapDigestSummary)
+		if optsA1["num_predict"] != float64(caps[llm.CallDigestSummary]) {
+			t.Errorf("DigestChunk A1 (temp=%v): num_predict = %v, se esperaba %d", temp, optsA1["num_predict"], caps[llm.CallDigestSummary])
 		}
-		if optsA2["num_predict"] != float64(outputCapDigestIdeas) {
-			t.Errorf("DigestChunk A2 (temp=%v): num_predict = %v, se esperaba %d", temp, optsA2["num_predict"], outputCapDigestIdeas)
+		if optsA2["num_predict"] != float64(caps[llm.CallDigestIdeas]) {
+			t.Errorf("DigestChunk A2 (temp=%v): num_predict = %v, se esperaba %d", temp, optsA2["num_predict"], caps[llm.CallDigestIdeas])
+		}
+	}
+}
+
+func TestGenerate_WithoutOutputCapsSendsNone(t *testing.T) {
+	var bodies []map[string]any
+	response := `{"category":"central",` + strings.TrimPrefix(universalModelOutput, "{")
+	srv := capturingServer(t, response, &bodies)
+	defer srv.Close()
+	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	ctx := context.Background()
+
+	if _, err := p.ReviewAnswer(ctx, llm.ReviewRequest{QuestionType: llm.QuestionTypeShortAnswer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DigestChunk(ctx, llm.DigestChunkInput{ChunkText: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ProposeQuestions(ctx, llm.ProposeQuestionsInput{QuestionType: "true_false"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range bodies {
+		opts := b["options"].(map[string]any)
+		if rawCap, hasCap := opts["num_predict"]; hasCap {
+			t.Errorf("petición %d sin OutputCaps no debía enviar num_predict, envió %v", i, rawCap)
 		}
 	}
 }
@@ -366,17 +375,18 @@ func TestGenerate_ReviewBodiesOnlyGainNumPredict(t *testing.T) {
 		return stripped
 	}
 
+	caps := defaultOutputCaps(t)
 	got := captureRequests(t, nil, 0)
 	wantReview := map[string]struct {
 		temp string
 		cap  int
 	}{
-		"review_answer_short": {"0", outputCapReview},
-		"review_answer_open":  {"0", outputCapReview},
-		"review_answer_retry": {"0.3", outputCapReview},
-		"judge_pair":          {"0", outputCapPairJudge},
-		"check_criterion":     {"0", outputCapCriterion},
-		"extract_ideas":       {"0", outputCapExtractIdeas},
+		"review_answer_short": {"0", caps[llm.CallReviewAnswer]},
+		"review_answer_open":  {"0", caps[llm.CallReviewAnswer]},
+		"review_answer_retry": {"0.3", caps[llm.CallReviewAnswer]},
+		"judge_pair":          {"0", caps[llm.CallJudgePair]},
+		"check_criterion":     {"0", caps[llm.CallCheckCriterion]},
+		"extract_ideas":       {"0", caps[llm.CallExtractIdeas]},
 	}
 
 	seen := 0
@@ -392,11 +402,10 @@ func TestGenerate_ReviewBodiesOnlyGainNumPredict(t *testing.T) {
 		t.Fatalf("se comprobaron %d peticiones de revisión, se esperaban %d", seen, len(wantReview))
 	}
 
-	// Los reintentos de par y criterio difieren de su primera llamada únicamente en options.temperature.
 	rec := &bytesRecorder{}
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
-	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 	ctx := context.Background()
 	retry := llm.InvalidOutputRetryTemperature
 
@@ -432,8 +441,8 @@ func TestGenerate_ReviewBodiesOnlyGainNumPredict(t *testing.T) {
 		ret  capturedRequest
 		cap  int
 	}{
-		{"judge_pair", pairBase, pairRetry, outputCapPairJudge},
-		{"check_criterion", critBase, critRetry, outputCapCriterion},
+		{"judge_pair", pairBase, pairRetry, caps[llm.CallJudgePair]},
+		{"check_criterion", critBase, critRetry, caps[llm.CallCheckCriterion]},
 	} {
 		assertBodyShape(t, pair.base.Name, pair.base.Body, "0", pair.cap)
 		assertBodyShape(t, pair.ret.Name, pair.ret.Body, "0.3", pair.cap)
@@ -476,6 +485,8 @@ func topLevelJSONKeys(t *testing.T, raw string) []string {
 
 func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 	ctx := context.Background()
+	caps := defaultOutputCaps(t)
+	reviewCap := caps[llm.CallReviewAnswer]
 
 	t.Run("corte y luego válido", func(t *testing.T) {
 		var calls []map[string]any
@@ -489,7 +500,7 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(generateResponse{
 					Response:        `{"verdict":"cor`,
 					Done:            true,
-					generateMetrics: generateMetrics{DoneReason: "length", EvalCount: outputCapReview},
+					generateMetrics: generateMetrics{DoneReason: "length", EvalCount: reviewCap},
 				})
 				return
 			}
@@ -501,7 +512,7 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New(Config{BaseURL: srv.URL, Model: "m"})
+		p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 		res, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
 			return p.ReviewAnswer(ctx, llm.ReviewRequest{
 				QuestionType: llm.QuestionTypeShortAnswer,
@@ -519,10 +530,10 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 		}
 		opts1 := calls[0]["options"].(map[string]any)
 		opts2 := calls[1]["options"].(map[string]any)
-		if opts1["temperature"] != float64(0) || opts1["num_predict"] != float64(outputCapReview) || opts1["seed"] != nil {
+		if opts1["temperature"] != float64(0) || opts1["num_predict"] != float64(reviewCap) || opts1["seed"] != nil {
 			t.Errorf("llamada 1 inesperada: %v", opts1)
 		}
-		if opts2["temperature"] != llm.InvalidOutputRetryTemperature || opts2["num_predict"] != float64(outputCapReview) || opts2["seed"] != nil {
+		if opts2["temperature"] != llm.InvalidOutputRetryTemperature || opts2["num_predict"] != float64(reviewCap) || opts2["seed"] != nil {
 			t.Errorf("llamada 2 inesperada: %v", opts2)
 		}
 	})
@@ -534,12 +545,12 @@ func TestCallVerdict_LengthCutRetriesOnce(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(generateResponse{
 				Response:        `{"verdict":"cor`,
 				Done:            true,
-				generateMetrics: generateMetrics{DoneReason: "length", EvalCount: outputCapReview},
+				generateMetrics: generateMetrics{DoneReason: "length", EvalCount: reviewCap},
 			})
 		}))
 		defer srv.Close()
 
-		p := New(Config{BaseURL: srv.URL, Model: "m"})
+		p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 		_, err := llm.CallVerdict(ctx, llm.BinaryVerdicts, func(ctx context.Context, temp *float64) (llm.ReviewResult, error) {
 			return p.ReviewAnswer(ctx, llm.ReviewRequest{
 				QuestionType: llm.QuestionTypeShortAnswer,
@@ -559,15 +570,12 @@ func intPtr(v int) *int {
 	return &v
 }
 
-// The single «preguntar» call is gone (HU-WORKER.5, R-103): every capped kind is in the
-// closed list, which no longer names it (TestCallKinds_ClosedList), so no cap is left
-// behind for it.
 func TestOutputCaps_SingleProposeCallIsGone(t *testing.T) {
 	known := map[llm.CallKind]bool{}
 	for _, k := range llm.CallKinds() {
 		known[k] = true
 	}
-	for kind := range outputCapsByKind {
+	for kind := range defaultOutputCaps(t) {
 		if !known[kind] {
 			t.Errorf("cap for %q, which is not in llm.CallKinds", kind)
 		}

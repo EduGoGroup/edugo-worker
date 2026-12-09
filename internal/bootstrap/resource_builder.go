@@ -27,6 +27,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -73,6 +74,7 @@ type ResourceBuilder struct {
 	learningPrepClient     *m2m.LearningPrepClient
 	learningPipelineClient *m2m.LearningPipelineClient
 	learningRescueClient   *m2m.LearningRescueClient
+	policy                 *policy.Policy
 	llmProvider            llm.LLMProvider
 	llmProviders           map[string]llm.LLMProvider
 	embedder               llm.Embedder
@@ -359,11 +361,8 @@ const (
 // rescueClientTimeout es el tope de cada llamada del rescate (aviso o barrido).
 const rescueClientTimeout = 30 * time.Second
 
-// WithLLMProvider construye el provider LLM según la política de plataforma
-// (plan 039 D-039.3/D-039.4). En 039 el worker no dispara generación/corrección
-// (eso es 040/041): se elige un provider por defecto (local Ollama) listo para
-// que los planes siguientes lo seleccionen por carril/escuela vía M2M. La config
-// se inyecta al constructor; el provider NUNCA lee env.
+// WithLLMProvider construye el provider LLM según la configuración y la política
+// de inferencia; la config se inyecta al constructor (el provider NUNCA lee env).
 func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 	if b.err != nil {
 		return b
@@ -399,6 +398,7 @@ func (b *ResourceBuilder) WithLLMProvider() *ResourceBuilder {
 		Readiness:   localReadinessKicker,
 		OnCall:      observeModelCall(b.logger),
 		KeepAlive:   llmCfg.Local.EffectiveKeepAlive(),
+		OutputCaps:  b.materialOutputCaps(),
 	})
 	b.llmProvider = localProvider
 

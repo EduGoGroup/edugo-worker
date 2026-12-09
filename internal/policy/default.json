@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "environment": "default",
+  "calibrated_by": {
+    "executors.gen_main.output_cap_tokens": "20261206T150531Z-bank-gemma4-e4b y 20261206T155635Z-material-gemma4-e4b, en mint (HU-MINT.1, R-101); los cinco propose_*, 20261208T040850Z y 20261208T045132Z-material-gemma4-e4b, en la Mac (HU-WORKER.5, R-125); verify_candidate, sin corrida propia: el tope de los veredictos",
+    "hosts.local.probe": "AR-WORKER.2, en mint (2026-12-08): 543 muestras de /api/version con carga, 0 fallos, maximo 13 ms",
+    "hosts.local.timeouts_to_service": "sin corrida: lo provocado en S6 de la AR-WORKER.2; el numero es de la D3"
+  },
+  "hosts": {
+    "local": {
+      "turn_wait_max": null,
+      "warmup": "gen_main",
+      "timeouts_to_service": 4,
+      "probe": {
+        "enabled": true,
+        "interval": "5s",
+        "timeout": "3s",
+        "failures_to_pause": 2
+      }
+    }
+  },
+  "executors": {
+    "gen_main": {
+      "host": "local",
+      "class": "generate",
+      "model": "gemma4:e4b",
+      "output_cap_tokens": {
+        "review_answer": 256,
+        "judge_pair": 256,
+        "check_criterion": 256,
+        "extract_ideas": 256,
+        "score_relevance": 256,
+        "digest_summary": 512,
+        "digest_ideas": 768,
+        "propose_multiple_choice": 1024,
+        "propose_multiple_select": 1024,
+        "propose_true_false": 1024,
+        "propose_short_answer": 896,
+        "propose_open_ended": 896,
+        "verify_candidate": 256,
+        "prepare_question": null,
+        "generate_assessment": null
+      }
+    },
+    "embed_main": {
+      "host": "local",
+      "class": "embed",
+      "model": "embeddinggemma"
+    }
+  },
+  "unknown_cause": {
+    "attempts": 2
+  },
+  "flows": {
+    "material": {
+      "executors": {
+        "generate": "gen_main",
+        "embed": "embed_main"
+      }
+    },
+    "review": {
+      "executors": {
+        "generate": "gen_main"
+      }
+    },
+    "prep": {
+      "executors": {
+        "generate": "gen_main"
+      }
+    }
+  }
+}
