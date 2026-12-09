@@ -146,13 +146,17 @@ func TestPreserved_OffSchoolNeverWaits(t *testing.T) {
 	off := fakeSettings{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeOff)}
 	r := newRig(t, newFakeLearning(openAnswer("a1")), newFakeModel(nil), withSettings(off),
 		withExecutor(func(ex *Executor) { ex.Turns = limiter }))
-	ctx, cancelCtx := context.WithTimeout(context.Background(), time.Second)
+	// The context outlives the settings row (5 s); a wait for the busy turn would last it.
+	ctx, cancelCtx := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancelCtx()
+	start := time.Now()
 	if err := r.flow.Process(ctx, reviewEvent(t, "attempt-1")); err != nil {
 		t.Fatal(err)
 	}
-	if ctx.Err() != nil || r.learning.claims != 0 {
-		t.Fatalf("la escuela apagada no espera turno ni reclama: %v claims=%d", ctx.Err(), r.learning.claims)
+	reps := r.reporter.all()
+	if time.Since(start) > time.Second || r.learning.claims != 0 || len(reps) != 1 || reps[0].Kind != m2m.RescueKindNotApplicable {
+		t.Fatalf("la escuela apagada no espera turno ni reclama: %s claims=%d avisos=%+v",
+			time.Since(start), r.learning.claims, reps)
 	}
 }
 
