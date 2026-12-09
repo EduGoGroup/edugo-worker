@@ -103,6 +103,12 @@ func TestNonBlankCriteria(t *testing.T) {
 	if len(got) != 2 || got[0] != "uno" || got[1] != "dos " {
 		t.Fatalf("%q", got)
 	}
+	if got := nonBlankCriteria([]string{"", "  ", "\t"}); len(got) != 0 {
+		t.Fatalf("todo en blanco: %q", got)
+	}
+	if got := nonBlankCriteria(nil); len(got) != 0 {
+		t.Fatalf("nil: %q", got)
+	}
 }
 
 func TestParseAnswerSpec(t *testing.T) {

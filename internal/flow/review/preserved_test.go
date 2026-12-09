@@ -1,0 +1,216 @@
+package review
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
+)
+
+// The behaviors of the deleted review processor's tests that the flow keeps
+// (attempt_review_processor_test.go, attempt_review_turn_test.go, review_lane_test.go
+// and review_metering_test.go on dev).
+
+func shortNoPrep(id string) m2m.PendingAnswer {
+	return m2m.PendingAnswer{
+		AnswerID: id, QuestionID: "q-" + id, QuestionType: llm.QuestionTypeShortAnswer,
+		QuestionText: "¿Capital del Perú?", ExpectedAnswer: "Lima", StudentAnswer: "lima", Points: 2,
+	}
+}
+
+// A short answer without prep goes to the global judgment with the expected answer as it
+// is, and only the global lane logs «revisión por juicio global».
+func TestPreserved_ShortAnswerWithoutPrepIsGlobal(t *testing.T) {
+	prov := newCapturingProvider(map[string][]scriptedReply{"review_answer": {validShort}})
+	r := newRig(t, newFakeLearning(), newFakeModel(nil))
+	ex := r.executor
+	ex.Provider = prov
+	out, err := ReviewAnswerLane(context.Background(), r.eng, ex, shortNoPrep("a1"), r.log)
+	if err != nil || out.Lane != ReviewLaneGlobal || out.LLMCalls != 1 || len(prov.calls) != 1 {
+		t.Fatalf("err=%v carril=%s llamadas=%d", err, out.Lane, out.LLMCalls)
+	}
+	var req llm.ReviewRequest
+	if err := json.Unmarshal(prov.calls[0].Request, &req); err != nil || req.ExpectedAnswer != "Lima" {
+		t.Fatalf("la respuesta esperada no cambia sin prep: %q (%v)", req.ExpectedAnswer, err)
+	}
+	if n := len(r.log.byMsg("revisión por juicio global")); n != 1 {
+		t.Fatalf("una línea de juicio global, hubo %d", n)
+	}
+
+	for _, ans := range []m2m.PendingAnswer{listAnswer("a2", "Ecuador Venezuela y Colombia"), criteriaAnswer("a3", twoCriteriaPrep)} {
+		other := newRig(t, newFakeLearning(), newFakeModel(nil))
+		if _, err := ReviewAnswerLane(context.Background(), other.eng, other.executor, ans, other.log); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(other.log.byMsg("revisión por juicio global")); n != 0 {
+			t.Fatalf("%s: la lista y los criterios no son juicio global (%d líneas)", ans.AnswerID, n)
+		}
+	}
+}
+
+// A short answer judged «partial» (valid shape, verdict not allowed) is not written: it
+// spends its two tries and is marked for the teacher.
+func TestPreserved_ShortAnswerPartialIsMarked(t *testing.T) {
+	partial := scriptedReply{verdict: llm.VerdictPartial, score: 0.5, feedback: "x",
+		raw: `{"feedback":"x","score":0.5,"verdict":"partial"}`}
+	model := newFakeModel(map[string][]scriptedReply{"review_answer": {partial}})
+	r := newRig(t, newFakeLearning(shortNoPrep("a1")), model)
+	process(t, r, reviewEvent(t, "attempt-1", llm.QuestionTypeShortAnswer))
+	assertCalls(t, r, 2)
+	if r.learning.writes != 0 || r.learning.marks["a1"] != "review_answer_quality" {
+		t.Fatalf("revisiones=%d marcas=%v", r.learning.writes, r.learning.marks)
+	}
+}
+
+// The points written: the global number comes from the verdict, not the model's score;
+// the criteria lane keeps its own score; the list lane counts its items.
+func TestPreserved_PointsWritten(t *testing.T) {
+	correctLow := scriptedReply{verdict: llm.VerdictCorrect, score: 0.3, feedback: "ok",
+		raw: `{"feedback":"ok","score":0.3,"verdict":"correct"}`}
+	cases := []struct {
+		name   string
+		ans    m2m.PendingAnswer
+		script map[string][]scriptedReply
+		types  string
+		want   float64
+	}{
+		{"global: el veredicto manda", openAnswer("a1"),
+			map[string][]scriptedReply{"review_answer": {correctLow}}, llm.QuestionTypeOpenEnded, 10},
+		{"criterios: 2 de 3", criteriaAnswer("a1", threeCriteriaPrep),
+			map[string][]scriptedReply{"check_criterion": {validCriterion, noCriterion, validCriterion}},
+			llm.QuestionTypeOpenEnded, 0},
+		{"lista: los tres", listAnswer("a1", "Ecuador Venezuela y Colombia"), nil, llm.QuestionTypeShortAnswer, 3},
+		{"lista: un par rescata", listAnswer("a1", "Venezuela, Quito y Bogotá"),
+			map[string][]scriptedReply{"judge_pair": {validPair}}, llm.QuestionTypeShortAnswer, 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, newFakeLearning(c.ans), newFakeModel(c.script))
+			process(t, r, reviewEvent(t, "attempt-1", c.types))
+			got, ok := r.learning.reviewed["a1"]
+			if !ok {
+				t.Fatalf("no se escribió: marcas=%v", r.learning.marks)
+			}
+			want := c.want
+			if c.name == "criterios: 2 de 3" {
+				// The criteria lane's own score, scaled; never the verdict's fraction.
+				lane, err := ReviewAnswerLane(context.Background(), r.eng, Executor{Mode: schoolsettings.ReviewModeLocal,
+					Provider: newFakeModel(c.script), Cause: ollama.NewTranslator(nil, nil)}, c.ans, r.log)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = lane.Points
+				if want == scaledPoints(verdictFraction(lane.Result.Verdict), c.ans.Points) {
+					t.Fatalf("los criterios no deben dar el número del veredicto (%.2f)", want)
+				}
+			}
+			if got.PointsAwarded != want {
+				t.Fatalf("puntos %.2f, se esperaban %.2f", got.PointsAwarded, want)
+			}
+		})
+	}
+}
+
+// The lock is released with its own context: it survives the message's cancellation and
+// has its own short deadline.
+func TestPreserved_ReleaseSurvivesCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	model := newFakeModel(nil)
+	model.onCall = func(string) { cancel() }
+	r := newRig(t, newFakeLearning(openAnswer("a1")), model)
+	if err := r.flow.Process(ctx, reviewEvent(t, "attempt-1")); err != nil {
+		t.Fatal(err)
+	}
+	l := r.learning
+	if l.releases != 1 || l.releaseCtxErr != nil || l.releaseLeft <= 0 || l.releaseLeft > releaseClaimTimeout {
+		t.Fatalf("release=%d ctxErr=%v quedaba=%s", l.releases, l.releaseCtxErr, l.releaseLeft)
+	}
+}
+
+// A school with the review off never waits for the turn, nor claims.
+func TestPreserved_OffSchoolNeverWaits(t *testing.T) {
+	limiter, _ := watchedLimiter()
+	busy, err := limiter.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy()
+	off := fakeSettings{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeOff)}
+	r := newRig(t, newFakeLearning(openAnswer("a1")), newFakeModel(nil), withSettings(off),
+		withExecutor(func(ex *Executor) { ex.Turns = limiter }))
+	ctx, cancelCtx := context.WithTimeout(context.Background(), time.Second)
+	defer cancelCtx()
+	if err := r.flow.Process(ctx, reviewEvent(t, "attempt-1")); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil || r.learning.claims != 0 {
+		t.Fatalf("la escuela apagada no espera turno ni reclama: %v claims=%d", ctx.Err(), r.learning.claims)
+	}
+}
+
+// The turn is released on every exit: conflict, parked model, a learning failure.
+func TestPreserved_TurnReleasedOnEveryExit(t *testing.T) {
+	down := fmt.Errorf("list returned status 503: x")
+	perm := fmt.Errorf("%w: status 400", m2m.ErrLearningPermanent)
+	cases := map[string]func(*fakeLearning, *fakeModel){
+		"409 del candado": func(l *fakeLearning, _ *fakeModel) {
+			l.claimErr = fmt.Errorf("%w: {\"code\":%q}", m2m.ErrClaimConflict, claimConflictCodeActive)
+		},
+		"modelo caído":  func(_ *fakeLearning, m *fakeModel) { m.script["review_answer"] = []scriptedReply{{err: errRefused}} },
+		"lista 5xx":     func(l *fakeLearning, _ *fakeModel) { l.pendingErr = down },
+		"finalizar 4xx": func(l *fakeLearning, _ *fakeModel) { l.finalizeErr = perm },
+	}
+	for name, set := range cases {
+		t.Run(name, func(t *testing.T) {
+			limiter := inferencecap.New("local", 1, nil)
+			learning, model := newFakeLearning(openAnswer("a1")), newFakeModel(nil)
+			set(learning, model)
+			r := newRig(t, learning, model, withExecutor(func(ex *Executor) { ex.Turns = limiter }))
+			process(t, r, reviewEvent(t, "attempt-1"))
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			release, err := limiter.Acquire(ctx)
+			if err != nil {
+				t.Fatalf("el turno debe quedar libre: %v", err)
+			}
+			release()
+		})
+	}
+}
+
+// The api mode selects its own executor through Process (the processor's teacher case
+// ran with mode api).
+func TestPreserved_APIModeSelectsItsExecutor(t *testing.T) {
+	local, api := newFakeModel(nil), newFakeModel(nil)
+	learning := newFakeLearning(openAnswer("a1"))
+	r := newRig(t, learning, local)
+	lock, _ := policy.Default().Lock(string(Kind))
+	settings := fakeSettings{settings: settingsWith(schoolsettings.KeyReviewMode, schoolsettings.ReviewModeAPI,
+		schoolsettings.KeyReviewFlow, schoolsettings.ReviewFlowTeacher)}
+	f, err := New(Config{
+		Engine: r.eng, Settings: settings, Learning: learning, Reporter: r.reporter,
+		Executors: map[string]Executor{
+			schoolsettings.ReviewModeLocal: r.executor,
+			schoolsettings.ReviewModeAPI:   {Mode: schoolsettings.ReviewModeAPI, Provider: api, Cause: ollama.NewTranslator(nil, nil)},
+		},
+		Lock: lock, Clock: r.clock.Now, Logger: r.log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Process(context.Background(), reviewEvent(t, "attempt-1")); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.ops()) != 1 || len(local.ops()) != 0 || learning.writes != 1 || learning.releases != 1 || learning.finalizes != 0 {
+		t.Fatalf("api=%d local=%d revisiones=%d release=%d finalize=%d", len(api.ops()), len(local.ops()),
+			learning.writes, learning.releases, learning.finalizes)
+	}
+}

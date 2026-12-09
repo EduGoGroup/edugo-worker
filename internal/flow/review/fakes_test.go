@@ -256,6 +256,9 @@ type fakeLearning struct {
 	finalizes   int
 	writes      int
 	markWrites  int
+	// releaseCtx is what ReleaseClaim saw last: its context's error and time left.
+	releaseCtxErr error
+	releaseLeft   time.Duration
 }
 
 func newFakeLearning(answers ...m2m.PendingAnswer) *fakeLearning {
@@ -275,9 +278,13 @@ func (l *fakeLearning) Claim(context.Context, string) error {
 	return l.claimErr
 }
 
-func (l *fakeLearning) ReleaseClaim(context.Context, string) error {
+func (l *fakeLearning) ReleaseClaim(ctx context.Context, _ string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.releaseCtxErr = ctx.Err()
+	if d, ok := ctx.Deadline(); ok {
+		l.releaseLeft = time.Until(d)
+	}
 	l.releases++
 	l.event("release")
 	return nil

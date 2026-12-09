@@ -107,8 +107,9 @@ func TestReviewFlowE_ServiceParksTheAttempt(t *testing.T) {
 	process(t, r, reviewEvent(t, "attempt-1"))
 
 	assertCalls(t, r, 2)
-	if r.learning.writes != 1 || len(r.learning.marks) != 0 || r.learning.releases != 1 {
-		t.Fatalf("revisiones=%d marcas=%v release=%d", r.learning.writes, r.learning.marks, r.learning.releases)
+	if r.learning.writes != 1 || len(r.learning.marks) != 0 || r.learning.releases != 1 || r.learning.finalizes != 0 {
+		t.Fatalf("revisiones=%d marcas=%v release=%d finalize=%d", r.learning.writes, r.learning.marks,
+			r.learning.releases, r.learning.finalizes)
 	}
 	assertOneReport(t, r, m2m.RescueCauseService, "service", "review_answer_service")
 }
@@ -233,6 +234,9 @@ func TestFlow_LearningEdges(t *testing.T) {
 		{"list 4xx", func(l *fakeLearning, _ *fakeSettings) { l.pendingErr = perm }, m2m.RescueCauseData, "list_pending_rejected_data", 1},
 		{"finalize 4xx", func(l *fakeLearning, _ *fakeSettings) { l.finalizeErr = perm }, m2m.RescueCauseData, "finalize_rejected_data", 1},
 		{"mark 4xx", func(l *fakeLearning, _ *fakeSettings) { l.markErr = perm }, m2m.RescueCauseData, "write_mark_rejected_data", 1},
+		{"list 5xx", func(l *fakeLearning, _ *fakeSettings) { l.pendingErr = down }, m2m.RescueCauseService, "list_pending_service", 1},
+		{"write 5xx", func(l *fakeLearning, _ *fakeSettings) { l.writeErr["a1"] = down }, m2m.RescueCauseService, "write_review_service", 1},
+		{"finalize 5xx", func(l *fakeLearning, _ *fakeSettings) { l.finalizeErr = down }, m2m.RescueCauseService, "finalize_service", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
