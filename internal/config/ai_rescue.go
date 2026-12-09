@@ -67,16 +67,13 @@ func (c AIRescueConfig) Settings() (AIRescueSettings, error) {
 	return s, nil
 }
 
+// validate checks the block on its own. That min_age exceeds the review lock
+// (flows.review.lock) is checked with the policy: bootstrap.ValidateWorkerPolicy.
 func (s AIRescueSettings) validate() error {
 	switch {
 	case s.SweepInterval < time.Second:
 		return fmt.Errorf("%w: ai_rescue.sweep_interval=%s (AI_RESCUE_SWEEP_INTERVAL) debe ser de al menos 1s",
 			ErrInvalidAIRescue, s.SweepInterval)
-	case s.MinAge < time.Second:
-		// That it exceeds the review lock (flows.review.lock) is checked with the policy:
-		// bootstrap.ValidateWorkerPolicy.
-		return fmt.Errorf("%w: ai_rescue.min_age=%s (AI_RESCUE_MIN_AGE) debe ser de al menos 1s",
-			ErrInvalidAIRescue, s.MinAge)
 	case s.MaxRetries < 1:
 		return fmt.Errorf("%w: ai_rescue.max_retries=%d (AI_RESCUE_MAX_RETRIES) debe ser positivo",
 			ErrInvalidAIRescue, s.MaxRetries)

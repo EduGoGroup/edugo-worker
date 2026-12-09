@@ -272,7 +272,7 @@ func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m
 				append([]any{"attempt_id", attemptID, "answer_id", ans.AnswerID, "question_type", ans.QuestionType,
 					"step", string(end.Step), "cause", string(end.Cause), "reason", string(end.Reason),
 					"motivo", errText(out.stopErr)}, reviewLogFields(out.ReviewLaneResult, ex.Provider.Name())...)...)
-			return *end
+			return finalEnd(*end)
 		}
 
 		st := flow.Run(ctx, f.eng, Kind, flow.StepFunc[writeIn, bool]{K: StepWriteReview,
@@ -290,7 +290,7 @@ func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m
 			end := stop(st).End
 			f.log.Warn("no se pudo escribir la revisión de la respuesta", "attempt_id", attemptID,
 				"answer_id", ans.AnswerID, "reason", string(end.Reason), "motivo", errText(st.Err))
-			return end
+			return finalEnd(end)
 		}
 		if !st.Value {
 			// The teacher wins (minor 2): the answer is already graded, so it counts as done.
@@ -311,13 +311,25 @@ func (f *Flow) runChild(ex Executor, attemptID string) func(context.Context, m2m
 	}
 }
 
+// finalEnd keeps a child's ending inside the two the review closes: done, or waiting for
+// the teacher (with its mark). ChildFailed and ChildDegraded only come from a policy
+// overlay that gives a child step on_exhausted child: failed|degraded (childResult closes
+// the Fatal path): the answer would be left with neither review nor mark, so the flow
+// fails with the step's cause and reason instead.
+func finalEnd(end flow.ChildEnd) flow.ChildEnd {
+	if end.State == flow.ChildFailed || end.State == flow.ChildDegraded {
+		end.State = flow.ChildFlowFailed
+	}
+	return end
+}
+
 // markStep is the child's record step (write_mark): it writes the mark only for an answer
-// that goes to the teacher (waiting; also failed, as a safeguard) and leaves its reason in
-// marks. A finished answer writes nothing.
+// that goes to the teacher (ChildWaiting) and leaves its reason in marks. A finished
+// answer writes nothing.
 func (f *Flow) markStep(attemptID string, marks map[string]string) flow.Step[flow.Ended[m2m.PendingAnswer], struct{}] {
 	return flow.StepFunc[flow.Ended[m2m.PendingAnswer], struct{}]{K: StepWriteMark,
 		Fn: func(ctx context.Context, in flow.Ended[m2m.PendingAnswer], _ flow.Attempt) flow.Result[struct{}] {
-			if in.End.State != flow.ChildWaiting && in.End.State != flow.ChildFailed {
+			if in.End.State != flow.ChildWaiting {
 				return flow.Pass(struct{}{})
 			}
 			reason := string(in.End.Reason)

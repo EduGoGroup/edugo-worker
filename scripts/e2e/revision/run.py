@@ -38,7 +38,6 @@ DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
 # internal/application/rescue/sweeper.go.
 FAILURE_REPORTED_MSG = "aviso de fallo enviado a learning"
 NOT_APPLICABLE_MSG = "aviso «no aplica» enviado a learning"
-SWEEP_STARTED_MSG = "planificador del rescate arrancado"
 SWEPT_MSG = "barrido del rescate hecho"
 RESCUE_SCOPE = "ai_failures.rescue"
 # R12b restarts the worker with short waits; the minimum age cannot be short (it must

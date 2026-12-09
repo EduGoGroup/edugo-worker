@@ -51,16 +51,10 @@ func TestAIRescueConfig_Defaults(t *testing.T) {
 	if got, err = cfg.AIRescue.Settings(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("por variable: got %+v (%v), want %+v", got, err, want)
 	}
-
-	t.Setenv("AI_RESCUE_MIN_AGE", "-1m")
-	if _, err = Load(); !errors.Is(err, ErrInvalidAIRescue) {
-		t.Fatalf("una edad mínima negativa no arranca: %v", err)
-	}
 }
 
 func TestAIRescueConfig_RejectsInvalid(t *testing.T) {
 	for name, cfg := range map[string]AIRescueConfig{
-		"min_age negativa":            {MinAge: -time.Minute},
 		"intervalo negativo":          {SweepInterval: -time.Second},
 		"reintentos negativos":        {MaxRetries: -1},
 		"espera ilegible":             {RetryBackoff: "2m,diez"},

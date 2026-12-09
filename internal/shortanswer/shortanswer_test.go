@@ -3,6 +3,7 @@ package shortanswer
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
@@ -15,10 +16,12 @@ type mockProvider struct {
 	alwaysCorrect bool
 	pairCalls     int
 	pairErr       error
+	pairs         []llm.PairEquivalenceRequest // in the order they were asked
 }
 
-func (m *mockProvider) JudgePair(_ context.Context, _ llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
+func (m *mockProvider) JudgePair(_ context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
 	m.pairCalls++
+	m.pairs = append(m.pairs, req)
 	if m.pairErr != nil {
 		return llm.ReviewResult{}, m.pairErr
 	}
@@ -176,5 +179,21 @@ func TestGrade_TwoPairsEscalated(t *testing.T) {
 	}
 	if prov.pairCalls != 2 {
 		t.Fatalf("se esperaban 2 pares, hubo %d", prov.pairCalls)
+	}
+}
+
+// The pairs are asked in the order of the items (the order of the calls the flow's steps
+// receive): Ecuador before Colombia, each against its best leftover candidate.
+func TestGrade_PairsInItemOrder(t *testing.T) {
+	prov := &mockProvider{}
+	if _, err := Grade(context.Background(), prov, grandColombia("Venezuela, Quito y Bogotá")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(prov.pairs))
+	for i, p := range prov.pairs {
+		got[i] = p.Expected + "~" + p.Candidate
+	}
+	if want := []string{"Ecuador~quito", "Colombia~bogota"}; !slices.Equal(got, want) {
+		t.Fatalf("pares %v, se esperaban %v", got, want)
 	}
 }

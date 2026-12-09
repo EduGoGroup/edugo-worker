@@ -256,7 +256,7 @@ func (f *Flow) reviewAttempt(runCtx, msgCtx context.Context, attemptID, reviewFl
 		f.closeStopped(msgCtx, attemptID, *stopped, nil, true)
 		return
 	}
-	if len(marks) > 0 || tally.Waiting > 0 || tally.Failed > 0 {
+	if len(marks) > 0 || tally.Waiting > 0 {
 		f.closeMarked(msgCtx, attemptID, pending, marks)
 		return
 	}

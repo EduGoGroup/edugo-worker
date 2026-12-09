@@ -28,8 +28,8 @@ type GradeInput struct {
 	Criteria []string
 	// Language del feedback (default "es").
 	Language string
-	// Logger opcional para avisar el fallback de extracción de ideas (D-045.9). nil =
-	// sin log; la extracción es AYUDA, su falla no cambia el veredicto.
+	// Logger is optional; it reports an empty idea extraction (D-045.9). nil = no log. An
+	// exhausted extraction is logged by its step (ExtractIdeas), with the error.
 	Logger logger.Logger
 }
 
@@ -72,7 +72,8 @@ func Grade(ctx context.Context, steps Steps, in GradeInput) (llm.ReviewResult, e
 	ideasOutcome := llm.IdeasUsed
 	switch {
 	case degraded:
-		logExtractFallback(in.Logger, "extracción de ideas falló, se corrige con la respuesta cruda")
+		// The step already logged it with its error and reason («extracción de ideas
+		// degradada»): one line per degradation, the one that carries the error.
 		ideas = nil
 		ideasOutcome = llm.IdeasFailed
 	case len(ideas) == 0:
@@ -155,10 +156,8 @@ func aggregate(met, total int, unmet []string) llm.ReviewResult {
 	}
 }
 
-// logExtractFallback avisa (si hay logger) que la extracción de ideas no aportó y la
-// corrección sigue con la respuesta cruda (D-045.9). nil-safe: sin logger no hace nada.
-// El error de extracción NUNCA se propaga como fallo del intento (es AYUDA, no ruta
-// crítica); solo se registra.
+// logExtractFallback reports (if there is a logger) that the idea extraction came back
+// empty and grading continues with the raw answer (D-045.9). nil-safe.
 func logExtractFallback(log logger.Logger, msg string) {
 	if log == nil {
 		return

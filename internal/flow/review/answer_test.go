@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
 const (
@@ -86,8 +91,15 @@ func TestReviewFlowG_IdeasDegradeTheStep(t *testing.T) {
 	if len(lines) != 1 || lines[0].fields["ideas"] != string(llm.IdeasFailed) {
 		t.Fatalf("la línea del veredicto lleva la degradación: %+v", lines)
 	}
-	if len(r.log.byMsg("extracción de ideas degradada")) != 1 {
-		t.Fatal("falta la línea del paso degradado")
+	degraded := r.log.byMsg("extracción de ideas degradada")
+	if len(degraded) != 1 || degraded[0].level != "warn" || degraded[0].fields["answer_id"] != "a1" ||
+		degraded[0].fields["reason"] != "ideas_from_raw_answer_quality" ||
+		!strings.Contains(fmt.Sprint(degraded[0].fields["error"]), errQualityX.Error()) {
+		t.Fatalf("una línea del paso degradado, con su error: %+v", degraded)
+	}
+	// The lane does not log the degradation again: one line per degradation, with the error.
+	if n := len(r.log.byMsg("extracción de ideas falló, se corrige con la respuesta cruda")); n != 0 {
+		t.Fatalf("la degradación se loguea una sola vez, hubo %d líneas más", n)
 	}
 	assertNoReport(t, r)
 }
@@ -157,7 +169,7 @@ func TestReview_GlobalPointsFromVerdict(t *testing.T) {
 }
 
 // A 400 of points (the model's points do not fit) marks write_review_quality; another 4xx
-// marks write_review_data; neither ends in ChildFailed.
+// marks write_review_data; neither ends in ChildFailed: the child waits for the teacher.
 func TestReview_WriteRejected(t *testing.T) {
 	for name, c := range map[string]struct {
 		err    error
@@ -171,8 +183,17 @@ func TestReview_WriteRejected(t *testing.T) {
 			learning.writeErr["a1"] = c.err
 			r := newRig(t, learning, newFakeModel(nil))
 			process(t, r, reviewEvent(t, "attempt-1"))
-			if learning.marks["a1"] != c.reason {
-				t.Fatalf("marcas=%v", learning.marks)
+			if learning.marks["a1"] != c.reason || learning.writes != 0 {
+				t.Fatalf("marcas=%v revisiones=%d", learning.marks, learning.writes)
+			}
+
+			// The child's own ending, before the record step: waiting, never failed.
+			child := newFakeLearning(openAnswer("a1"))
+			child.writeErr["a1"] = c.err
+			cr := newRig(t, child, newFakeModel(nil))
+			end := cr.flow.runChild(cr.executor, "attempt-1")(context.Background(), openAnswer("a1"))
+			if end.State != flow.ChildWaiting || end.Step != StepWriteReview || string(end.Reason) != c.reason {
+				t.Fatalf("el hijo espera a la docente con %s, salió %+v", c.reason, end)
 			}
 		})
 	}
@@ -186,10 +207,15 @@ func TestReview_ChildStepsNeverFailTheChild(t *testing.T) {
 		answer m2m.PendingAnswer
 		script map[string][]scriptedReply
 		reason string
+		ops    []string
 	}{
-		"review_answer":   {openAnswer("a1"), map[string][]scriptedReply{"review_answer": {{err: dataErr}}}, "review_answer_data"},
-		"judge_pair":      {listAnswer("a1", "Venezuela, Quito y Bogotá"), map[string][]scriptedReply{"judge_pair": {{err: dataErr}}}, "judge_pair_data"},
-		"check_criterion": {criteriaAnswer("a1", twoCriteriaPrep), map[string][]scriptedReply{"check_criterion": {{err: dataErr}}}, "check_criterion_data"},
+		"review_answer": {openAnswer("a1"), map[string][]scriptedReply{"review_answer": {{err: dataErr}}}, "review_answer_data",
+			[]string{"review_answer", "review_answer"}},
+		"judge_pair": {listAnswer("a1", "Venezuela, Quito y Bogotá"), map[string][]scriptedReply{"judge_pair": {{err: dataErr}}}, "judge_pair_data",
+			[]string{"judge_pair", "judge_pair"}},
+		// The ideas, then the 1st criterion twice; the 2nd criterion is not asked.
+		"check_criterion": {criteriaAnswer("a1", twoCriteriaPrep), map[string][]scriptedReply{"check_criterion": {{err: dataErr}}}, "check_criterion_data",
+			[]string{"extract_ideas", "check_criterion", "check_criterion"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -200,8 +226,8 @@ func TestReview_ChildStepsNeverFailTheChild(t *testing.T) {
 			if end == nil || end.State != flow.ChildWaiting || string(end.Reason) != c.reason {
 				t.Fatalf("se esperaba en espera con %s, salió %+v (%+v)", c.reason, end, out)
 			}
-			if got := r.model.ops(); len(got) < 2 {
-				t.Fatalf("un 4xx también gasta los dos intentos: %v", got)
+			if got := r.model.ops(); !slices.Equal(got, c.ops) {
+				t.Fatalf("un 4xx también gasta los dos intentos: llamadas %v, se esperaban %v", got, c.ops)
 			}
 		})
 	}
@@ -230,4 +256,89 @@ func (dataTranslator) Cause(_ context.Context, err error) flow.Cause {
 		return flow.CauseQuality
 	}
 	return flow.CauseUnknown
+}
+
+// The record step writes only for a child waiting for the teacher: a failed or finished
+// child writes no mark (§7b).
+func TestReview_MarkStepOnlyForWaiting(t *testing.T) {
+	for state, want := range map[flow.ChildState]bool{
+		flow.ChildWaiting: true, flow.ChildFailed: false, flow.ChildDone: false, flow.ChildDegraded: false,
+	} {
+		learning := newFakeLearning(openAnswer("a1"))
+		r := newRig(t, learning, newFakeModel(nil))
+		marks := map[string]string{}
+		st := flow.Run(context.Background(), r.eng, Kind, r.flow.markStep("attempt-1", marks), flow.Ended[m2m.PendingAnswer]{
+			Child: openAnswer("a1"), End: flow.ChildEnd{State: state, Step: StepReviewAnswer, Reason: "review_answer_quality"}})
+		if st.Effect != flow.Proceed {
+			t.Fatalf("estado %d: el registro sigue, salió %+v", state, st)
+		}
+		wrote := learning.markWrites == 1 && marks["a1"] == "review_answer_quality"
+		none := learning.markWrites == 0 && len(marks) == 0
+		if (want && !wrote) || (!want && !none) {
+			t.Fatalf("estado %d: escrituras=%d marcas=%v, se esperaba marca=%v", state, learning.markWrites, marks, want)
+		}
+	}
+}
+
+// rigWithChildExhausted builds the rig on the default policy with review_answer's
+// on_exhausted changed to child: <state> (a valid overlay).
+func rigWithChildExhausted(t *testing.T, learning *fakeLearning, model *fakeModel, state string) *rig {
+	t.Helper()
+	r := newRig(t, learning, model)
+	raw, err := os.ReadFile("../../policy/default.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps := doc["flows"].(map[string]any)["review"].(map[string]any)["steps"].(map[string]any)
+	steps["review_answer"].(map[string]any)["on_exhausted"] = map[string]any{"child": state, "reason": "review_answer"}
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, _, err := policy.Parse(patched)
+	if err != nil {
+		t.Fatalf("la política con child: %s es válida: %v", state, err)
+	}
+	r.eng, err = flow.New(pol, []flow.Spec{material.Spec(), Spec()}, flow.WithClock(r.clock.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, _ := pol.Lock(string(Kind))
+	r.flow, err = New(Config{
+		Engine: r.eng, Settings: r.settings, Learning: learning, Reporter: r.reporter,
+		Executors: map[string]Executor{schoolsettings.ReviewModeLocal: r.executor},
+		Lock:      lock, Clock: r.clock.Now, Logger: r.log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// A child that ends failed or degraded (only possible with a policy overlay: childResult
+// closes the Fatal path) would leave the answer with neither review nor mark: the flow
+// fails with the step's reason instead of closing as complete or with an empty reason.
+func TestReview_FailedOrDegradedChildFailsTheFlow(t *testing.T) {
+	for _, state := range []string{"failed", "degraded"} {
+		t.Run(state, func(t *testing.T) {
+			learning := newFakeLearning(openAnswer("a1"))
+			model := newFakeModel(map[string][]scriptedReply{"review_answer": {invalidVerdict}})
+			r := rigWithChildExhausted(t, learning, model, state)
+			process(t, r, reviewEvent(t, "attempt-1"))
+
+			assertCalls(t, r, 2)
+			if learning.writes != 0 || learning.markWrites != 0 || learning.releases != 1 || learning.finalizes != 0 {
+				t.Fatalf("revisiones=%d marcas=%d release=%d finalize=%d",
+					learning.writes, learning.markWrites, learning.releases, learning.finalizes)
+			}
+			assertOneReport(t, r, m2m.RescueCauseData, "quality", "review_answer_quality")
+			if lines := r.log.byMsg("flujo fallido"); len(lines) != 1 || lines[0].fields["reason"] != "review_answer_quality" {
+				t.Fatalf("línea del flujo fallido %+v", lines)
+			}
+		})
+	}
 }

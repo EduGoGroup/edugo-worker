@@ -382,6 +382,7 @@ func TestValidateWorkerPolicy_MinAgeAgainstReviewLock(t *testing.T) {
 		"igual al candado":  {10 * time.Minute, false},
 		"con fracción":      {10*time.Minute + 500*time.Millisecond, false},
 		"bajo el candado":   {5 * time.Minute, false},
+		"negativa":          {-time.Minute, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := &config.Config{AIRescue: config.AIRescueConfig{MinAge: c.minAge}}

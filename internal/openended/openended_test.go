@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
@@ -23,10 +24,12 @@ type mockProvider struct {
 	extractErr      error
 	extractCalls    int
 	gotIdeas        [][]string
+	order           []string // every call in order: "ideas" or the criterion's text
 }
 
 func (m *mockProvider) CheckCriterion(_ context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
 	m.calls++
+	m.order = append(m.order, req.Criterion)
 	m.gotIdeas = append(m.gotIdeas, req.ExtractedIdeas)
 	if m.critError != nil {
 		return llm.ReviewResult{}, m.critError
@@ -39,6 +42,7 @@ func (m *mockProvider) CheckCriterion(_ context.Context, req llm.CriterionCheckR
 
 func (m *mockProvider) ExtractIdeas(_ context.Context, _ llm.ExtractIdeasRequest) ([]string, bool, error) {
 	m.extractCalls++
+	m.order = append(m.order, "ideas")
 	if m.extractErr != nil {
 		return nil, false, m.extractErr
 	}
@@ -307,5 +311,17 @@ func TestGrade_IdeasExtractionMark(t *testing.T) {
 				t.Fatalf("marca %q, se esperaba %q", res.Ideas, c.want)
 			}
 		})
+	}
+}
+
+// The calls keep their order: the extraction first, then each criterion in the prep's
+// order (the order of the calls the flow's steps receive).
+func TestGrade_CallOrder(t *testing.T) {
+	m := &mockProvider{ideas: []string{"la luz"}}
+	if _, err := Grade(context.Background(), m, fotosintesis([]string{"usa la luz", "  ", "produce glucosa", "libera oxígeno"})); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ideas", "usa la luz", "produce glucosa", "libera oxígeno"}; !slices.Equal(m.order, want) {
+		t.Fatalf("llamadas %v, se esperaban %v", m.order, want)
 	}
 }

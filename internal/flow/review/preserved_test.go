@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -216,5 +217,124 @@ func TestPreserved_APIModeSelectsItsExecutor(t *testing.T) {
 	if len(api.ops()) != 1 || len(local.ops()) != 0 || learning.writes != 1 || learning.releases != 1 || learning.finalizes != 0 {
 		t.Fatalf("api=%d local=%d revisiones=%d release=%d finalize=%d", len(api.ops()), len(local.ops()),
 			learning.writes, learning.releases, learning.finalizes)
+	}
+}
+
+// Each model call leaves one DEBUG line with its op, ok and duration_ms (an integer of
+// milliseconds); a call that failed says ok=false.
+func TestPreserved_PerCallLine(t *testing.T) {
+	cases := map[string]struct {
+		script map[string][]scriptedReply
+		ok     []bool
+	}{
+		"todas bien":        {nil, []bool{true, true, true}},
+		"la extracción cae": {map[string][]scriptedReply{"extract_ideas": {{err: errQualityX}}}, []bool{false, true, true}},
+	}
+	ops := []string{"extract_ideas", "check_criterion", "check_criterion"}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, newFakeLearning(criteriaAnswer("a1", twoCriteriaPrep)), newFakeModel(c.script))
+			process(t, r, reviewEvent(t, "attempt-1"))
+			lines := r.log.byMsg("llamada al modelo en revisión")
+			if len(lines) != len(ops) {
+				t.Fatalf("líneas por llamada = %d, se esperaban %d", len(lines), len(ops))
+			}
+			for i, l := range lines {
+				if l.level != "debug" || l.fields["op"] != ops[i] || l.fields["ok"] != c.ok[i] || l.fields["answer_id"] != "a1" {
+					t.Fatalf("línea %d = %s %v, se esperaba debug op=%s ok=%v answer_id=a1", i, l.level, l.fields, ops[i], c.ok[i])
+				}
+				if d, ok := l.fields["duration_ms"].(int64); !ok || d < 0 {
+					t.Fatalf("línea %d: duration_ms = %v (%T), se esperaba un entero >= 0", i, l.fields["duration_ms"], l.fields["duration_ms"])
+				}
+			}
+		})
+	}
+}
+
+// The verdict line of the list and criteria lanes carries the lane, the calls, the
+// duration and the provider, which is named only if there was a call.
+func TestPreserved_VerdictLineOfListAndCriteria(t *testing.T) {
+	cases := []struct {
+		name  string
+		ans   m2m.PendingAnswer
+		qtype string
+		lane  ReviewLane
+		calls int
+	}{
+		{"lista con dos pares", listAnswer("a1", "Venezuela, Quito y Bogotá"), llm.QuestionTypeShortAnswer, ReviewLaneList, 2},
+		{"lista determinista", listAnswer("a1", "Ecuador Venezuela y Colombia"), llm.QuestionTypeShortAnswer, ReviewLaneList, 0},
+		{"criterios", criteriaAnswer("a1", twoCriteriaPrep), llm.QuestionTypeOpenEnded, ReviewLaneCriteria, 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, newFakeLearning(c.ans), newFakeModel(nil))
+			process(t, r, reviewEvent(t, "attempt-1", c.qtype))
+			lines := r.log.byMsg("answer revisada por LLM")
+			if len(lines) != 1 {
+				t.Fatalf("%d líneas del veredicto", len(lines))
+			}
+			f := lines[0].fields
+			if f["lane"] != string(c.lane) || f["llm_calls"] != c.calls || len(r.model.ops()) != c.calls {
+				t.Fatalf("campos %+v, llamadas al doble %d", f, len(r.model.ops()))
+			}
+			if d, ok := f["duration_ms"].(int64); !ok || d < 0 {
+				t.Fatalf("duration_ms = %v (%T)", f["duration_ms"], f["duration_ms"])
+			}
+			prov, has := f["provider"]
+			if (c.calls > 0 && prov != "fake") || (c.calls == 0 && has) {
+				t.Fatalf("provider = %v (%v) con %d llamadas", prov, has, c.calls)
+			}
+		})
+	}
+}
+
+// A list short answer with an item missing and no leftover candidate gets 0 points,
+// without asking a pair.
+func TestPreserved_ListMissingItemScoresZero(t *testing.T) {
+	r := newRig(t, newFakeLearning(listAnswer("a1", "ecuador y colombia")), newFakeModel(nil))
+	process(t, r, reviewEvent(t, "attempt-1", llm.QuestionTypeShortAnswer))
+	assertCalls(t, r, 0)
+	got, ok := r.learning.reviewed["a1"]
+	if !ok || got.PointsAwarded != 0 {
+		t.Fatalf("se escribe con 0 puntos: %+v (escrita=%v, marcas=%v)", got, ok, r.learning.marks)
+	}
+}
+
+// reviewSpecOf reviews ans on the global lane and returns the answer_spec the prompt got.
+func reviewSpecOf(t *testing.T, ans m2m.PendingAnswer, reply scriptedReply) *llm.AnswerSpec {
+	t.Helper()
+	prov := newCapturingProvider(map[string][]scriptedReply{"review_answer": {reply}})
+	r := newRig(t, newFakeLearning(), newFakeModel(nil))
+	ex := r.executor
+	ex.Provider = prov
+	if _, err := ReviewAnswerLane(context.Background(), r.eng, ex, ans, r.log); err != nil {
+		t.Fatal(err)
+	}
+	if len(prov.calls) != 1 {
+		t.Fatalf("%d llamadas", len(prov.calls))
+	}
+	var req llm.ReviewRequest
+	if err := json.Unmarshal(prov.calls[0].Request, &req); err != nil {
+		t.Fatal(err)
+	}
+	return req.AnswerSpec
+}
+
+// The answer_spec reaches only the short answer's prompt: an open answer with one does
+// not carry it, and a blank alternative is dropped.
+func TestPreserved_AnswerSpec(t *testing.T) {
+	spec := json.RawMessage(`{"version":1,"alternatives":[{"text":"Lima"},{"text":"  "}],"rules":{"accents":false}}`)
+
+	short := shortNoPrep("a1")
+	short.AnswerSpec = spec
+	got := reviewSpecOf(t, short, validShort)
+	if got == nil || !slices.Equal(got.Alternatives, []string{"Lima"}) || got.Rules["accents"] {
+		t.Fatalf("la corta lleva una alternativa (la en blanco cae) y accents=false: %+v", got)
+	}
+
+	open := openAnswer("a2")
+	open.AnswerSpec = spec
+	if got := reviewSpecOf(t, open, validOpen); got != nil {
+		t.Fatalf("la abierta no lleva answer_spec: %+v", got)
 	}
 }
