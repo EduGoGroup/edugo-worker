@@ -48,3 +48,25 @@ func failureFields(ev rabbit.FailureEvent, reason string) []any {
 		"body_hash", ev.BodyHash,
 	}
 }
+
+// EveryErrorIsFinal clasifica cualquier error no nulo como permanente en el transporte.
+// Así, los carriles que gestionan sus propios reintentos internos (como el engine)
+// envían a la cola muerta al primer fallo con x-dead-reason=permanent, mientras que
+// un ctx.Err() != nil durante el apagado sigue reencolándose en edugo-shared.
+func EveryErrorIsFinal(err error) bool {
+	return err != nil
+}
+
+// WithTransportHooks devuelve la configuración del consumer para carriles gestionados por
+// el engine: todo fallo del handler se considera final en RabbitMQ (sin reintentos de
+// transporte) y conserva el registro estructurado de reintentos y envíos a cola muerta.
+func WithTransportHooks(cfg rabbit.ConsumerConfig, log logger.Logger) rabbit.ConsumerConfig {
+	cfg.IsPermanent = EveryErrorIsFinal
+	cfg.OnRetry = func(ev rabbit.FailureEvent) {
+		log.Warn(RetryLogMessage, failureFields(ev, "transient")...)
+	}
+	cfg.OnDeadLetter = func(ev rabbit.FailureEvent) {
+		log.Error(DeadLetterLogMessage, failureFields(ev, ev.Reason)...)
+	}
+	return cfg
+}

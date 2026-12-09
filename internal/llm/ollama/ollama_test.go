@@ -631,3 +631,32 @@ func TestPrepareQuestion_TemperatureOverride(t *testing.T) {
 		t.Errorf("con override: options %v", over)
 	}
 }
+
+func TestScoreRelevance_UnparseableIsQuality(t *testing.T) {
+	cases := []struct {
+		name     string
+		response string
+	}{
+		{name: "no JSON", response: "esto no es un objeto json"},
+		{name: "JSON truncado", response: `{"category":"central","rationale":`},
+		{name: "categoría desconocida", response: `{"category":"invented","rationale":"x"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodies []map[string]any
+			srv := capturingServer(t, tc.response, &bodies)
+			defer srv.Close()
+
+			p := New(Config{BaseURL: srv.URL, Model: "m"})
+			_, err := p.ScoreRelevance(context.Background(), llm.RelevanceRequest{
+				QuestionText: "q",
+				MainIdeas:    []string{"idea"},
+				Language:     "es",
+			})
+			if !errors.Is(err, llm.ErrLLMQuality) {
+				t.Fatalf("%s: se esperaba llm.ErrLLMQuality, salió: %v", tc.name, err)
+			}
+		})
+	}
+}

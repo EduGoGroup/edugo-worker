@@ -211,6 +211,7 @@ func TestLearningPipelineClient_SaveChunkArtifacts_OK(t *testing.T) {
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
 	err := c.SaveChunkArtifacts(context.Background(), "ch-1", &summary,
 		json.RawMessage(`{"key":"val"}`),
+		nil,
 		[]CandidatePayload{{Payload: json.RawMessage(`{"question":"¿?"}`)}},
 	)
 	if err != nil {
@@ -225,7 +226,7 @@ func TestLearningPipelineClient_SaveChunkArtifacts_409Conflict(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	err := c.SaveChunkArtifacts(context.Background(), "ch-1", nil, nil, nil)
+	err := c.SaveChunkArtifacts(context.Background(), "ch-1", nil, nil, nil, nil)
 	if !errors.Is(err, ErrPipelineConflict) {
 		t.Fatalf("esperaba ErrPipelineConflict, got: %v", err)
 	}
@@ -401,7 +402,7 @@ func TestLearningPipelineClient_DeliverJob_OK(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	id, n, err := c.DeliverJob(context.Background(), "job-1")
+	id, n, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 	if err != nil {
 		t.Fatalf("DeliverJob falló: %v", err)
 	}
@@ -419,7 +420,7 @@ func TestLearningPipelineClient_DeliverJob_422Permanent(t *testing.T) {
 	defer srv.Close()
 
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-	_, _, err := c.DeliverJob(context.Background(), "job-1")
+	_, _, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 	if !errors.Is(err, ErrLearningPermanent) {
 		t.Fatalf("esperaba ErrLearningPermanent, got: %v", err)
 	}
@@ -449,7 +450,7 @@ func TestLearningPipelineClient_DeliverJob_422NoSelected(t *testing.T) {
 			defer srv.Close()
 
 			c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"tok"}})
-			_, _, err := c.DeliverJob(context.Background(), "job-1")
+			_, _, err := c.DeliverJob(context.Background(), "job-1", nil, nil)
 			if !errors.Is(err, ErrLearningPermanent) {
 				t.Fatalf("un 422 de la entrega es permanente, got: %v", err)
 			}
@@ -465,7 +466,7 @@ func TestLearningPipelineClient_DeliverJob_422NoSelected(t *testing.T) {
 
 func TestLearningPipelineClient_DeliverJob_EmptyJobID(t *testing.T) {
 	c := NewLearningPipelineClient(LearningPipelineClientConfig{BaseURL: "http://unused", TokenProvider: staticToken{"tok"}})
-	if _, _, err := c.DeliverJob(context.Background(), ""); err == nil {
+	if _, _, err := c.DeliverJob(context.Background(), "", nil, nil); err == nil {
 		t.Fatal("job_id vacío debería fallar sin llamar a la red")
 	}
 }

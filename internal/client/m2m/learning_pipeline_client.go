@@ -58,6 +58,11 @@ type PipelineJob struct {
 	Phase         int16          `json:"phase"`
 	AssessmentID  *string        `json:"assessment_id,omitempty"`
 	LastError     *string        `json:"last_error,omitempty"`
+	Outcome       *string        `json:"outcome,omitempty"`
+	WaitingOn     *string        `json:"waiting_on,omitempty"`
+	ReasonCode    *string        `json:"reason_code,omitempty"`
+	ResumeCount   int            `json:"resume_count"`
+	NextResumeAt  *string        `json:"next_resume_at,omitempty"`
 	ChunkCounts   map[string]int `json:"chunk_counts"`
 	CreatedAt     string         `json:"created_at"`
 	UpdatedAt     string         `json:"updated_at"`
@@ -93,8 +98,12 @@ type NextChunk struct {
 
 // CandidatePayload envuelve un candidato de ítem generado por el LLM como JSON
 // crudo (PUT artifacts). El shape del payload lo valida learning contra su contrato.
+// Status solo debe omitirse ("", learning usa "candidate") o ser "dropped_irrelevant"
+// acompañado de un ReasonCode no vacío.
 type CandidatePayload struct {
-	Payload json.RawMessage `json:"payload"`
+	Payload    json.RawMessage `json:"payload"`
+	Status     string          `json:"status,omitempty"`
+	ReasonCode *string         `json:"reason_code,omitempty"`
 }
 
 // CandidateRecord es una candidata del job con sus columnas de control del reduce
@@ -150,6 +159,12 @@ type jobIdeasResponse struct {
 	MainIdeas []string `json:"main_ideas"`
 }
 
+// deliverJobRequest es el body de POST jobs/{id}/deliver.
+type deliverJobRequest struct {
+	Outcome    *string `json:"outcome,omitempty"`
+	ReasonCode *string `json:"reason_code,omitempty"`
+}
+
 // deliverResponse es el sobre de POST jobs/{id}/deliver (plan 044 D-044.6): el id del
 // assessment draft creado (o el ya existente en una reentrega idempotente) y su número
 // de preguntas.
@@ -181,6 +196,7 @@ type saveChunksRequest struct {
 type saveChunkArtifactsRequest struct {
 	Summary    *string            `json:"summary"`
 	Artifacts  json.RawMessage    `json:"artifacts"`
+	ReasonCode *string            `json:"reason_code,omitempty"`
 	Candidates []CandidatePayload `json:"candidates"`
 }
 
@@ -195,8 +211,9 @@ type updateJobStatusRequest struct {
 // aislar un chunk envenenado (status="failed" + motivo corto), plan 043 resiliencia
 // fase A.
 type markChunkStatusRequest struct {
-	Status string `json:"status"`
-	Reason string `json:"reason"`
+	Status     string  `json:"status"`
+	Reason     string  `json:"reason"`
+	ReasonCode *string `json:"reason_code,omitempty"`
 }
 
 // LearningPipelineClient es el cliente M2M hacia edugo-api-learning para el carril
@@ -297,15 +314,27 @@ func (c *LearningPipelineClient) GetNextPendingChunk(ctx context.Context, jobID 
 
 // SaveChunkArtifacts persiste el resumen, los artefactos y los candidatos de ítems
 // producidos por el LLM para un chunk (lo usa F3). 409 → ErrPipelineConflict.
-func (c *LearningPipelineClient) SaveChunkArtifacts(ctx context.Context, chunkID string, summary *string, artifacts json.RawMessage, candidates []CandidatePayload) error {
+func (c *LearningPipelineClient) SaveChunkArtifacts(ctx context.Context, chunkID string, summary *string, artifacts json.RawMessage, reasonCode *string, candidates []CandidatePayload) error {
 	if chunkID == "" {
 		return fmt.Errorf("chunk_id vacío")
+	}
+	var normalized []CandidatePayload
+	if candidates != nil {
+		normalized = make([]CandidatePayload, len(candidates))
+		for i, cand := range candidates {
+			if cand.Status == "candidate" {
+				cand.Status = ""
+			}
+			cand.ReasonCode = nonEmptyPtr(cand.ReasonCode)
+			normalized[i] = cand
+		}
 	}
 	url := c.baseURL + fmt.Sprintf(pipelineArtifactsPathFmt, chunkID)
 	return c.do(ctx, http.MethodPut, url, saveChunkArtifactsRequest{
 		Summary:    summary,
 		Artifacts:  artifacts,
-		Candidates: candidates,
+		ReasonCode: nonEmptyPtr(reasonCode),
+		Candidates: normalized,
 	}, nil)
 }
 
@@ -319,14 +348,15 @@ func (c *LearningPipelineClient) SaveChunkArtifacts(ctx context.Context, chunkID
 //   - 404 y otros 4xx → ErrLearningPermanent.
 //   - 5xx / red / timeout → transitorio (el caller lo propaga: no se traga un fallo de
 //     infraestructura al aislar).
-func (c *LearningPipelineClient) MarkChunkFailed(ctx context.Context, chunkID, reason string) error {
+func (c *LearningPipelineClient) MarkChunkFailed(ctx context.Context, chunkID, reason string, reasonCode *string) error {
 	if chunkID == "" {
 		return fmt.Errorf("chunk_id vacío")
 	}
 	url := c.baseURL + fmt.Sprintf(pipelineChunkStatusPathFmt, chunkID)
 	return c.do(ctx, http.MethodPut, url, markChunkStatusRequest{
-		Status: "failed",
-		Reason: reason,
+		Status:     "failed",
+		Reason:     reason,
+		ReasonCode: nonEmptyPtr(reasonCode),
 	}, nil)
 }
 
@@ -434,14 +464,18 @@ func (c *LearningPipelineClient) UpdateCandidates(ctx context.Context, updates [
 // marca failed → DLQ); 409 → ErrPipelineConflict (el job no está en processing/fase 1);
 // 5xx/red/timeout → transitorio (el redelivery reanuda la fase 2 por status, las pasadas
 // saltan lo terminal).
-func (c *LearningPipelineClient) DeliverJob(ctx context.Context, jobID string) (string, int, error) {
+func (c *LearningPipelineClient) DeliverJob(ctx context.Context, jobID string, outcome, reasonCode *string) (string, int, error) {
 	if jobID == "" {
 		return "", 0, fmt.Errorf("job_id vacío")
 	}
 	url := c.baseURL + fmt.Sprintf(pipelineDeliverPathFmt, jobID)
 
 	var out deliverResponse
-	if err := c.do(ctx, http.MethodPost, url, nil, &out); err != nil {
+	req := deliverJobRequest{
+		Outcome:    nonEmptyPtr(outcome),
+		ReasonCode: nonEmptyPtr(reasonCode),
+	}
+	if err := c.do(ctx, http.MethodPost, url, req, &out); err != nil {
 		if errors.Is(err, ErrLearningPermanent) && strings.Contains(err.Error(), codeNoSelectedCandidates) {
 			return "", 0, fmt.Errorf("%w: %v", ErrNoSelectedCandidates, err)
 		}

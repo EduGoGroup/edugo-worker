@@ -16,6 +16,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
 	"github.com/EduGoGroup/edugo-worker/internal/openended"
 	"github.com/EduGoGroup/edugo-worker/internal/questionprep"
+	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 	"github.com/EduGoGroup/edugo-worker/internal/shortanswer"
 )
 
@@ -74,9 +75,7 @@ const (
 // SchoolSettingsReader es la porción del SettingsClient M2M que usa el processor.
 // Se define como interfaz para poder mockearla en tests. *m2m.SettingsClient la
 // satisface.
-type SchoolSettingsReader interface {
-	GetSettings(ctx context.Context, schoolID string) (m2m.SchoolSettings, error)
-}
+type SchoolSettingsReader = schoolsettings.Reader
 
 // LearningReviewClient es la porción del LearningClient M2M que usa el processor
 // para orquestar la revisión. Se define como interfaz para mockearla en tests.
@@ -573,8 +572,5 @@ func validateReviewEvent(evt events.AttemptReviewRequestedEvent) error {
 
 // settingValueOr devuelve el valor resuelto de una clave o el default de plataforma.
 func settingValueOr(s m2m.SchoolSettings, key, def string) string {
-	if v, ok := s.Get(key); ok && v != "" {
-		return v
-	}
-	return def
+	return schoolsettings.ValueOr(s, key, def)
 }

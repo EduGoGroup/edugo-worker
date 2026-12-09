@@ -56,6 +56,112 @@
       "executors": {
         "generate": "gen_main",
         "embed": "embed_main"
+      },
+      "steps": {
+        "school_settings": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "settings_rejected" }
+        },
+        "take_job": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "job_not_taken" }
+        },
+        "fetch_pdf": {
+          "attempts": 2,
+          "timeout": "120s",
+          "on_exhausted": { "flow": "failed", "reason": "pdf_unreadable" }
+        },
+        "extract_chunks": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "pdf_unreadable" }
+        },
+        "save_chunks": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "save_chunks_rejected" }
+        },
+        "next_chunk": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "next_chunk_rejected" }
+        },
+        "digest_chunk": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "child": "failed", "reason": "digest_exhausted" }
+        },
+        "propose_multiple_choice": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "step": "degraded", "reason": "no_multiple_choice" }
+        },
+        "propose_multiple_select": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "step": "degraded", "reason": "no_multiple_select" }
+        },
+        "propose_true_false": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "step": "degraded", "reason": "no_true_false" }
+        },
+        "propose_short_answer": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "step": "degraded", "reason": "no_short_answer" }
+        },
+        "propose_open_ended": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "step": "degraded", "reason": "no_open_ended" }
+        },
+        "consolidate_candidates": {
+          "attempts": 1,
+          "on_exhausted": { "step": "degraded", "reason": "consolidate_failed" }
+        },
+        "verify_candidate": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3, "seed": 7919 },
+          "on_exhausted": { "item": "degraded", "reason": "unverified" }
+        },
+        "record_chunk": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "record_chunk_rejected" }
+        },
+        "close_phase1": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "close_phase1_rejected" }
+        },
+        "embed": {
+          "attempts": 1,
+          "timeout": "60s",
+          "on_exhausted": { "flow": "failed", "reason": "embed_exhausted" }
+        },
+        "judge_pair": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0.3 },
+          "on_exhausted": { "item": "degraded", "reason": "pair_undecided" }
+        },
+        "score_relevance": {
+          "attempts": 2,
+          "timeout": "120s",
+          "retry": { "temperature": 0 },
+          "on_exhausted": { "item": "degraded", "reason": "unscored" }
+        },
+        "select": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "select_rejected" }
+        },
+        "deliver": {
+          "attempts": 1,
+          "on_exhausted": { "flow": "failed", "reason": "draft_rejected" }
+        }
       }
     },
     "review": {
