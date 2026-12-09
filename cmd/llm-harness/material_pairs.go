@@ -22,9 +22,13 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline/reduce"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // defaultMaterialPairs es la batería de parejas, relativa a la raíz del worker.
@@ -134,7 +138,17 @@ type pairJudge interface {
 func measurePair(ctx context.Context, p materialPair, embedder llm.Embedder, judge pairJudge, cfg reduce.Config, log logger.Logger) (pairMeasure, error) {
 	store := newMemoryStore("pair-"+p.ID, "")
 	store.seedCandidates(p.A, p.B)
-	pass := reduce.NewDedupePass(store, embedder, judge, cfg, log)
+	eng, err := flow.New(policy.Default(), []flow.Spec{material.Spec()})
+	if err != nil {
+		return pairMeasure{}, fmt.Errorf("pareja %q: construyendo motor de flujo: %w", p.ID, err)
+	}
+	genCause := ollama.NewTranslator(nil, nil)
+	pass := reduce.NewDedupePass(store, embedder, judge, reduce.EngineConfig{
+		Engine:     eng,
+		Flow:       material.Kind,
+		EmbedCause: genCause,
+		JudgeCause: genCause,
+	}, cfg, log)
 
 	start := time.Now()
 	rep, err := pass.Run(ctx, store.job.JobID)

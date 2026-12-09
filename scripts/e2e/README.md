@@ -7,7 +7,8 @@ y dejan un JSON por caso. Nacieron en la corrida del 2026-11-24 (ecosistema,
 | Guion | Casos |
 |---|---|
 | `revision/run.py` | P1 a P3 y P3n (preparación), R1 a R13, R7n, R12n y R12b (revisión) |
-| `material/run.py` | M1 a M5 (material → evaluación) |
+| `material/run.py` | M1 a M8 (material → evaluación; M6–M8 delegan en `engine_cases.py`) |
+| `material/engine_cases.py` | M6, M8, M7, M2 y M3 sobre el doble HTTP `ollama_double.py` (sin modelo real) |
 | `concurrency/run.py` | C1 (el tope de inferencias: tres revisiones y dos PDF cortos a la vez) |
 | `pause/run.py` | PZ1 y PZ2 (puerta ante Ollama caído y reanudación), PZ3 (re-suscripción tras cierre de conexión) |
 
@@ -44,6 +45,19 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
 - Material: M4 lee el `M1.json` de su misma corrida (`--cases M1,M4`) o recibe `--assessment-id`. M1 sube
   `ciclo_del_agua.pdf` salvo que se le dé `--material-id`. Además: `--pdf`, `--answers-file`,
   `--timeout-min`.
+- Motor de flujo (`material/engine_cases.py` + `material/ollama_double.py`): levanta un servidor HTTP
+  determinista en `127.0.0.1:0` y reinicia el worker con `LLM_LOCAL_BASE_URL` apuntando al doble y
+  `AI_RESCUE_ENABLED=true` (`AI_RESCUE_SWEEP_INTERVAL=3s`, `AI_RESCUE_RETRY_BACKOFF=3s,3s,3s,3s,3s`),
+  restaurando el worker por defecto en `finally`:
+  - `python3 scripts/e2e/material/engine_cases.py --list`
+  - `EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/engine_cases.py --cases M6,M8,M7 --out-dir <carpeta>`
+  - `M6`: bucle de repetición en los 5 tipos de un trozo (10 llamadas `propose_*`, 0 `verify_candidate`,
+    `done`, `outcome=degraded`, `chunks_degraded=1`, `reason_code=no_candidates_quality`).
+  - `M8`: bucle de repetición en 1 tipo (`multiple_select`, 6 llamadas `propose_*` en el trozo, `done`,
+    `outcome=degraded`, `chunks_degraded=1`, `reason_code=no_multiple_select_quality`).
+  - `M7`: caída de socket en la llamada `k=2` de `score_relevance` → aparca con `waiting_on=service`,
+    `reason_code=score_relevance_service`, `k-1` scores persistidos y cola vacía; tras `bring_up()`, el
+    barrido reanuda con 0 llamadas a `digest`/`propose`/`verify`/`embed`/`judge` y entrega `done`.
 - Un caso cada vez, en serie: hay un solo entorno.
 
 ## El caso de concurrencia (C1)
@@ -123,7 +137,7 @@ Falla cerrado: lo que no se pudo leer cuenta como problema.
 
 ## La marca y el código de salida
 
-Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
+Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R12n, R13, M3, M6, M7, M8, PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
 Solo esos pueden ser un gate (ADR 0048 del ecosistema: la salida de un modelo se mide, no se prueba).
 
 | `rc` | Qué significa |
@@ -167,5 +181,5 @@ python3 -m unittest discover -s scripts/e2e/tests -v
 ```
 
 ```bash
-python3 -m py_compile scripts/e2e/e2e_env.py scripts/e2e/revision/*.py scripts/e2e/material/run.py scripts/e2e/concurrency/run.py scripts/e2e/pause/run.py scripts/e2e/tests/*.py
+python3 -m py_compile scripts/e2e/e2e_env.py scripts/e2e/revision/*.py scripts/e2e/material/*.py scripts/e2e/concurrency/run.py scripts/e2e/pause/run.py scripts/e2e/tests/*.py
 ```

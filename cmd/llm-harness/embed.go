@@ -25,6 +25,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -141,9 +142,18 @@ func runEmbed(ollamaURL, modelsCSV, pairsPath, outDir, runsDir string, timeout t
 	fmt.Printf("batería : %s (%d pares: %d dup / %d no_dup)\n", pairsPath, len(pairs), nDup, nNoDup)
 	fmt.Printf("modelos : %s\n\n", strings.Join(models, ", "))
 
+	policyEnv := "local"
+	if f := flag.Lookup("policy-env"); f != nil && f.Value.String() != "" {
+		policyEnv = f.Value.String()
+	}
+	_, polSrc, polErr := loadHarnessPolicy(policyEnv, timeout, nil)
+
 	results := make([]modelResult, 0, len(models))
 	for _, model := range models {
 		info := newRunInfo("embed", "ollama", model, modelInfo{})
+		if polErr == nil {
+			info.Policy = &polSrc
+		}
 		res, err := runEmbedModel(ollamaURL, model, pairs, timeout)
 		if err != nil {
 			fatalf("modelo %q: %v", model, err)

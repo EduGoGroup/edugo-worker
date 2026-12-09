@@ -107,7 +107,7 @@ func main() {
 	materialCasesPath := flag.String("material-cases", defaultMaterialCases, "modo material: fichero de casos (PDF y secciones declaradas)")
 	materialInputsCSV := flag.String("material-inputs", "", "modo material: rutas coma-separadas a otros PDF, en lugar de los casos (sin secciones)")
 	materialPairsPath := flag.String("material-pairs", defaultMaterialPairs, "modo material-pairs: fichero de parejas etiquetadas")
-	embedModel := flag.String("embed-model", "", "modos material y material-pairs: modelo de embeddings (vacío = el de la configuración de producción)")
+	embedModel := flag.String("embed-model", "", "modos material y material-pairs: modelo de embeddings (vacío = el del ejecutor embed de material en la política)")
 
 	embedModelsCSV := flag.String("embed-models", "nomic-embed-text,embeddinggemma", "modo embed: modelos de embeddings coma-separados a comparar (secuencial)")
 	embedPairsPath := flag.String("embed-pairs", defaultEmbedPairs, "modo embed: ruta a la batería de pares dup/no_dup")

@@ -165,12 +165,19 @@ func main() {
 	for _, s := range specs {
 		laneDLQ := dlqCfg
 		laneDLQ.DLXRoutingKey = s.dlxKey
-		consumerCfg := bootstrap.WithFailureHooks(rabbit.ConsumerConfig{
+		consumerCfg := rabbit.ConsumerConfig{
 			Name:          s.consumerName,
 			AutoAck:       false,
 			PrefetchCount: prefetchCount,
 			DLQ:           laneDLQ,
-		}, resources.Logger)
+		}
+		if s.name == "material" {
+			laneDLQ.MaxRetries = 0
+			consumerCfg.DLQ = laneDLQ
+			consumerCfg = bootstrap.WithTransportHooks(consumerCfg, resources.Logger)
+		} else {
+			consumerCfg = bootstrap.WithFailureHooks(consumerCfg, resources.Logger)
+		}
 		sup := lane.NewSupervisor(lane.SupervisorConfig{
 			Lane:          s.name,
 			Queue:         s.queue,

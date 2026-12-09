@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
@@ -159,5 +162,66 @@ func TestApplyVerdicts_CountsByTypeAndKeepsRejected(t *testing.T) {
 	}
 	if r := m.Propose.Rejected; len(r) != 1 || r[0].ChunkSeq != 0 || r[0].Section != 1 || string(r[0].Payload) != `{"q":"b"}` {
 		t.Fatalf("rejected: %+v", r)
+	}
+}
+
+func TestComputeCaseMetrics_IncludesFlowJobAndChunkReasons(t *testing.T) {
+	store := newMemoryStore("job-flow-metrics", "")
+	store.job.Status = storeStatusDone
+	store.job.Phase = 2
+	outcome := m2m.JobOutcomeDegraded
+	jobReason := "no_multiple_select_quality"
+	store.job.Outcome = &outcome
+	store.job.ReasonCode = &jobReason
+	store.job.ResumeCount = 1
+	store.parks = 1
+
+	chunkReason0 := "no_multiple_select_quality"
+	chunkReason1 := "digest_exhausted_quality"
+	store.chunks = []*memChunk{
+		{id: "chunk-000", seq: 0, text: "texto cero", status: storeStatusDone, reasonCode: &chunkReason0},
+		{id: "chunk-001", seq: 1, text: "texto uno", status: storeStatusFailed, failReason: "aislado", reasonCode: &chunkReason1},
+	}
+	store.insertCandidate(store.chunks[0], json.RawMessage(`{"version":1,"question_type":"short_answer","question_text":"q1","correct_answer":"a"}`), candStatusCandidate, nil)
+	rej := string(material.ReasonVerifierUnsupported)
+	store.insertCandidate(store.chunks[0], json.RawMessage(`{"version":1,"question_type":"short_answer","question_text":"q2","correct_answer":"b"}`), candStatusDroppedIrrelevant, &rej)
+	unv := "unverified_quality"
+	store.insertCandidate(store.chunks[0], json.RawMessage(`{"version":1,"question_type":"short_answer","question_text":"q3","correct_answer":"c"}`), candStatusCandidate, &unv)
+
+	res := &railResult{
+		store:     store,
+		model:     newProbeModel(&fakeModel{}),
+		embedder:  &probeEmbedder{},
+		dedupe:    &dedupeProbe{},
+		relevance: &relevanceProbe{},
+		quality:   &qualityProbe{},
+		selection: &selectionProbe{},
+		tries: []flow.TryEvent{
+			{Flow: material.Kind, Step: material.StepProposeMultipleSelect, Try: 1, Outcome: flow.Retryable, Cause: flow.CauseQuality},
+			{Flow: material.Kind, Step: material.StepScoreRelevance, Try: 1, Outcome: flow.Retryable, Cause: flow.CauseService},
+		},
+	}
+
+	m, _ := computeCaseMetrics(res, "texto cero texto uno", nil, 10)
+	if m.Flow == nil {
+		t.Fatal("m.Flow es nil")
+	}
+	if m.Flow.Outcome != "degraded" || m.Flow.ReasonCode != "no_multiple_select_quality" || m.Flow.WaitingOn != "" {
+		t.Fatalf("job flow fields: %+v", m.Flow)
+	}
+	if m.Flow.Parks != 1 || m.Flow.Resumes != 1 {
+		t.Fatalf("parks/resumes = %d/%d", m.Flow.Parks, m.Flow.Resumes)
+	}
+	if m.Flow.ChunksDegraded != 1 || m.Flow.ChunksFailed != 1 || len(m.Flow.Chunks) != 2 {
+		t.Fatalf("chunk counts: %+v", m.Flow)
+	}
+	if m.Flow.Chunks[0].ReasonCode != "no_multiple_select_quality" || m.Flow.Chunks[1].ReasonCode != "digest_exhausted_quality" {
+		t.Fatalf("chunk reasons: %+v", m.Flow.Chunks)
+	}
+	if m.Flow.CandidatesVerified != 1 || m.Flow.CandidatesRejected != 1 || m.Flow.CandidatesUnverified != 1 || m.Flow.UnverifiedByReason["unverified_quality"] != 1 {
+		t.Fatalf("verify flow counts: %+v", m.Flow)
+	}
+	if m.Flow.TriesByCause["quality"] != 1 || m.Flow.TriesByCause["service"] != 1 || m.Flow.TriesByStep["score_relevance"] != 1 {
+		t.Fatalf("observer counts: %+v", m.Flow)
 	}
 }

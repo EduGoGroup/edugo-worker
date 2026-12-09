@@ -103,6 +103,15 @@ CASES = {
     "M5": {"title": "Un PDF largo (opcional): lo de M1 y ningún trozo tumba el job",
            "school": SAN_IGNACIO, "pdf": "fotosintesis.pdf", "timeout_min": 90,
            "needs_model": True},
+    "M6": {"title": "Bucle de repetición total en un trozo (5 tipos): degraded con no_candidates_quality",
+           "school": SAN_IGNACIO, "pdf": "fotosintesis.pdf", "timeout_min": 5,
+           "needs_model": False},
+    "M7": {"title": "Caída de Ollama en score_relevance: waiting_on=service y reanudación sin repetir",
+           "school": SAN_IGNACIO, "pdf": "ciclo_del_agua.pdf", "timeout_min": 5,
+           "needs_model": False},
+    "M8": {"title": "Bucle de repetición en un tipo (multiple_select): degraded con no_multiple_select_quality",
+           "school": SAN_IGNACIO, "pdf": "fotosintesis.pdf", "timeout_min": 5,
+           "needs_model": False},
 }
 
 # The draft's questions are written by the model: the student answers by type.
@@ -253,7 +262,8 @@ def sql(query):
 
 def job_row(job_id):
     rows = sql("SELECT j.id, j.material_id, j.school_id, j.status, j.phase, j.assessment_id, "
-               "j.last_error, j.created_at, j.updated_at, j.completed_at, m.status AS material_status "
+               "j.last_error, j.outcome, j.waiting_on, j.reason_code, j.resume_count, "
+               "j.created_at, j.updated_at, j.completed_at, m.status AS material_status "
                "FROM content.material_pipeline_job j JOIN content.materials m ON m.id = j.material_id "
                f"WHERE j.id = '{uid(job_id)}'")
     return rows[0] if rows else None
@@ -660,6 +670,8 @@ def follow_job(res, job_id, tail, timeout, dlq_base):
         elapsed = time.time() - t0
         if chunks and "chunks_seen_s" not in marks:
             marks["chunks_seen_s"] = round(elapsed, 1)
+        if job.get("waiting_on") and "waiting_on_seen_s" not in marks:
+            marks["waiting_on_seen_s"] = round(elapsed, 1)
         if job["status"] == "done" and "status_done_seen_s" not in marks:
             marks["status_done_seen_s"] = round(elapsed, 1)
         if job["status"] == "done" and job["phase"] < 2 and "done_below_phase2_seen_s" not in marks:
@@ -681,7 +693,8 @@ def follow_job(res, job_id, tail, timeout, dlq_base):
             break
         if elapsed - last_print >= 30:
             last_print = elapsed
-            print(f"    {elapsed:5.0f} s · job {job['status']}/phase={job['phase']} · trozos {by}",
+            wait_tag = f" · waiting_on={job.get('waiting_on')}" if job.get("waiting_on") else ""
+            print(f"    {elapsed:5.0f} s · job {job['status']}/phase={job['phase']}{wait_tag} · trozos {by}",
                   flush=True)
         tail.poll()
         time.sleep(5)
@@ -720,6 +733,8 @@ def measure_job(res, job_id, tail):
         if found and log_time(found[-1]):
             times[key] = log_time(found[-1])
     job = job_row(job_id)
+    res.measure("job_flow", {"outcome": job.get("outcome"), "waiting_on": job.get("waiting_on"),
+                             "reason_code": job.get("reason_code"), "resume_count": job.get("resume_count")})
     timing = {"job_created_at": job["created_at"], "job_completed_at": job["completed_at"]}
     if "phase0_done" in times and "phase1_done" in times:
         timing["phase1_s"] = round((times["phase1_done"] - times["phase0_done"]).total_seconds(), 1)
@@ -1383,7 +1398,23 @@ def case_m4(res, args, cfg):
 
 # --- The wrapper ------------------------------------------------------------
 
-RUNNERS = {"M1": case_m1, "M2": case_m2, "M3": case_m3, "M4": case_m4, "M5": case_m5}
+def _delegate_engine_case(case_id):
+    def _runner(res, args, cfg):
+        from material import engine_cases
+        return engine_cases.RUNNERS[case_id](res, args, cfg)
+    return _runner
+
+
+RUNNERS = {
+    "M1": case_m1,
+    "M2": case_m2,
+    "M3": case_m3,
+    "M4": case_m4,
+    "M5": case_m5,
+    "M6": _delegate_engine_case("M6"),
+    "M7": _delegate_engine_case("M7"),
+    "M8": _delegate_engine_case("M8"),
+}
 
 
 def run_case(name, args):

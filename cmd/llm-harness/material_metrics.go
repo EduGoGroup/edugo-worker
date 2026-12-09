@@ -315,7 +315,8 @@ type caseMetrics struct {
 		SectionsWithSelected int                `json:"sections_with_selected"`
 		Questions            []selectedQuestion `json:"selected_questions"`
 	} `json:"draft"`
-	Propose proposeMetrics `json:"propose"`
+	Propose proposeMetrics   `json:"propose"`
+	Flow    *flowCaseMetrics `json:"flow,omitempty"`
 	Cost    struct {
 		Digest       callStats  `json:"digest"`
 		Propose      callStats  `json:"propose"`
@@ -463,6 +464,7 @@ func computeCaseMetrics(res *railResult, text string, sections []int, target int
 
 	fillReduction(&m, res)
 	fillCost(&m, res)
+	m.Flow = computeFlowMetrics(res)
 	return m, d
 }
 

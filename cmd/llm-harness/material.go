@@ -174,6 +174,7 @@ type materialCaseRun struct {
 	JobPhase     int16            `json:"job_phase"`
 	JobLastError string           `json:"job_last_error,omitempty"`
 	Metrics      caseMetrics      `json:"metrics"`
+	Flow         *flowCaseMetrics `json:"flow,omitempty"`
 	Passes       passRuns         `json:"passes"`
 	Chunks       []chunkRun       `json:"chunks"`
 	Candidates   []candidateRun   `json:"candidates"`
@@ -200,7 +201,7 @@ func runMaterialCase(ctx context.Context, deps railDeps, c preparedCase) materia
 		ID: c.ID, Title: c.Title, PDF: filepath.Base(c.PDF), PDFSHA256: c.PDFSHA256, Sections: c.Sections,
 		Outcome: res.Outcome, Attempts: res.Attempts,
 		JobStatus: res.store.job.Status, JobPhase: res.store.job.Phase,
-		Metrics: metrics, Passes: collectPassRuns(res),
+		Metrics: metrics, Flow: metrics.Flow, Passes: collectPassRuns(res),
 		Chunks: detail.Chunks, Candidates: detail.Candidates,
 		ModelCalls: deps.calls.take(),
 	}
