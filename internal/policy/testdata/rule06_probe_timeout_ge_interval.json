@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "environment": "default",
+  "hosts": {
+    "local": {
+      "turn_wait_max": null,
+      "warmup": null,
+      "timeouts_to_service": null,
+      "probe": { "enabled": true, "interval": "5s", "timeout": "5s", "failures_to_pause": 2 }
+    }
+  },
+  "executors": {
+    "gen_main": {
+      "host": "local",
+      "class": "generate",
+      "model": "gemma4:e4b",
+      "output_cap_tokens": {
+        "review_answer": null, "judge_pair": null, "check_criterion": null,
+        "extract_ideas": null, "score_relevance": null, "digest_summary": null, "digest_ideas": null,
+        "propose_multiple_choice": null, "propose_multiple_select": null, "propose_true_false": null,
+        "propose_short_answer": null, "propose_open_ended": null, "verify_candidate": null,
+        "prepare_question": null, "generate_assessment": null
+      }
+    },
+    "embed_main": { "host": "local", "class": "embed", "model": "embeddinggemma" }
+  },
+  "unknown_cause": { "attempts": 2 },
+  "flows": {
+    "material": { "executors": { "generate": "gen_main", "embed": "embed_main" } },
+    "review": { "executors": { "generate": "gen_main" } },
+    "prep": { "executors": { "generate": "gen_main" } }
+  }
+}

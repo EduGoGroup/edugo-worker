@@ -7,11 +7,16 @@ import (
 	sharedconfig "github.com/EduGoGroup/edugo-shared/config"
 )
 
-func Load() (*Config, error) {
-	env := os.Getenv("APP_ENV")
-	if env == "" {
-		env = "local"
+// Environment returns the active APP_ENV, defaulting to "local" when unset.
+func Environment() string {
+	if env := os.Getenv("APP_ENV"); env != "" {
+		return env
 	}
+	return "local"
+}
+
+func Load() (*Config, error) {
+	env := Environment()
 
 	var cfg Config
 
@@ -64,11 +69,7 @@ func Load() (*Config, error) {
 			// keep_alive de Ollama y calentamiento al arrancar (AR-MINT.3).
 			"llm.local.keep_alive": "LLM_LOCAL_KEEP_ALIVE",
 			"llm.local.warmup":     "LLM_LOCAL_WARMUP",
-			// Sonda de salud de Ollama y re-suscripción de carriles RabbitMQ (AR-MINT.4).
-			"llm.local.health.enabled":                     "LLM_LOCAL_HEALTH_ENABLED",
-			"llm.local.health.interval":                    "LLM_LOCAL_HEALTH_INTERVAL",
-			"llm.local.health.timeout":                     "LLM_LOCAL_HEALTH_TIMEOUT",
-			"llm.local.health.failures_to_pause":           "LLM_LOCAL_HEALTH_FAILURES_TO_PAUSE",
+			// Re-suscripción de carriles RabbitMQ (AR-MINT.4).
 			"messaging.rabbitmq.resubscribe.initial_delay": "RABBITMQ_RESUBSCRIBE_INITIAL_DELAY",
 			"messaging.rabbitmq.resubscribe.max_delay":     "RABBITMQ_RESUBSCRIBE_MAX_DELAY",
 			// Rescate de lo fallado en el carril de IA (HU-IA.6).

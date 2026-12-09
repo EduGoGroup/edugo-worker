@@ -99,11 +99,6 @@ llm:
     max_in_flight: 1 # tope de inferencias simultáneas contra Ollama (HU-IA.10); LLM_LOCAL_MAX_IN_FLIGHT
     keep_alive: "30m" # cuánto guarda Ollama el modelo tras cada petición; manda sobre OLLAMA_KEEP_ALIVE (AR-MINT.3); LLM_LOCAL_KEEP_ALIVE
     warmup: true # carga el modelo generador al arrancar, en segundo plano (AR-MINT.3); LLM_LOCAL_WARMUP
-    health: # sonda barata GET /api/version que pausa turnos locales si Ollama cae (AR-MINT.4)
-      enabled: true # LLM_LOCAL_HEALTH_ENABLED
-      interval: "5s" # LLM_LOCAL_HEALTH_INTERVAL
-      timeout: "3s" # LLM_LOCAL_HEALTH_TIMEOUT
-      failures_to_pause: 2 # LLM_LOCAL_HEALTH_FAILURES_TO_PAUSE
   api: # provider por API (modo "api": Claude/Gemini)
     provider: "${LLM_API_PROVIDER}" # anthropic | gemini
     api_key: "${LLM_API_KEY}" # Secret Manager en cloud

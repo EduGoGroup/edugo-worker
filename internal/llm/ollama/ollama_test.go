@@ -337,7 +337,7 @@ func TestGenerate_SeedOnlyOnMaterialRetry(t *testing.T) {
 		`"verdict":"correct","score":1,"feedback":"ok","ideas":["a"]}`
 	srv := capturingServer(t, response, &bodies)
 	defer srv.Close()
-	p := New(Config{BaseURL: srv.URL, Model: "m"})
+	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: defaultOutputCaps(t)})
 	ctx := context.Background()
 	retry := llm.InvalidOutputRetryTemperature
 

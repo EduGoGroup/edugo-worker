@@ -26,15 +26,20 @@ func main() {
 
 	ctx := context.Background()
 
-	// 1. Cargar configuración
+	// 1. Cargar configuración y política de inferencia
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal("❌ Error cargando configuración:", err)
+	}
+	pol, polSrc, err := bootstrap.LoadPolicy(cfg, config.Environment(), nil)
+	if err != nil {
+		log.Fatal("❌ Error cargando política de inferencia: ", err)
 	}
 
 	// 2. Inicializar infraestructura usando ResourceBuilder
 	resources, cleanup, err := bootstrap.NewResourceBuilder(ctx, cfg).
 		WithLogger().
+		WithPolicy(pol, polSrc).
 		WithSharedMetrics().
 		WithRabbitMQ().
 		WithAuthClient().

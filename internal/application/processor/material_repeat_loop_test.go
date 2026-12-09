@@ -13,6 +13,7 @@ import (
 
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // HU-IA.9: the real processor with the real Ollama provider against a fake Ollama
@@ -148,7 +149,8 @@ func runMaterialCase(t *testing.T, loops, lengthCuts map[string]map[int]bool) (*
 	second := pendingChunk("c2")
 	second.Seq = 1
 	pipe := &mockMaterialPipeline{job: processingJob(), pending: []*m2m.NextChunk{pendingChunk("c1"), second}}
-	prov := ollama.New(ollama.Config{BaseURL: srv.URL, Model: "fake"})
+	gen, _ := policy.Default().Assigned("material", policy.ClassGenerate)
+	prov := ollama.New(ollama.Config{BaseURL: srv.URL, Model: "fake", OutputCaps: gen.OutputCaps})
 
 	if err := newMaterialProcessor(onSettings(), pipe, prov).Process(context.Background(), materialEventJSON("job-1", "mat-1", "school-1")); err != nil {
 		t.Fatalf("un bucle de repetición del modelo no debe tumbar el evento: %v", err)

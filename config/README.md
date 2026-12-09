@@ -7,6 +7,8 @@
 - `config-dev.yaml` - Servidor de desarrollo
 - `config-qa.yaml` - QA/Staging
 - `config-prod.yaml` - Producción
+- `policy-local.json` - Política de inferencia para `APP_ENV=local` (mezclada sobre `internal/policy/default.json`)
+- `policy-cloud.json` - Política de inferencia para `APP_ENV=cloud` (mezclada sobre `internal/policy/default.json`)
 
 ## Cómo Funciona
 
@@ -97,27 +99,38 @@ su mensaje, antes del candado; el material, la preparación y los embeddings lo 
   Mac carga el modelo cada vez que arranca el worker y lo guarda 30 minutos. Para no cargarlo:
   `LLM_LOCAL_WARMUP=false`.
 
-## Sonda de Ollama y re-suscripción de carriles (AR-MINT.4)
+## Política de inferencia, sonda de Ollama y re-suscripción de carriles (AR-MINT.4, AR-WORKER.3)
 
-| Clave | Variable | Por defecto | Qué fija |
+La política de inferencia se carga al arrancar desde el JSON embebido (`internal/policy/default.json`) más el
+overlay opcional `config/policy-<APP_ENV>.json` (validado con `policy.ErrInvalidPolicy`; el worker y el arnés
+`cmd/llm-harness -policy-env` usan el mismo cargador y no arrancan si es inválida o si un `timeout` de paso supera
+el techo del cliente). En ella viven los hosts (`hosts.<host>.probe`, `warmup`, `turn_wait_max`,
+`timeouts_to_service`), los ejecutores con sus topes de tokens de salida (`executors.<nombre>.output_cap_tokens`
+y su referencia en `calibrated_by`) y la asignación por flujo (`flows.<flujo>.executors`).
+
+Las antiguas claves `llm.local.health.*` y variables `LLM_LOCAL_HEALTH_*` desaparecen (AR-WORKER.3, D1); la sonda
+se ajusta únicamente en `hosts.<host>.probe` de `config/policy-<ambiente>.json`:
+
+| Clave (en política o YAML) | Variable | Por defecto | Qué fija |
 |---|---|---|---|
-| `llm.local.health.enabled` | `LLM_LOCAL_HEALTH_ENABLED` | `true` | Si se pausa la inferencia local cuando Ollama no responde |
-| `llm.local.health.interval` | `LLM_LOCAL_HEALTH_INTERVAL` | `5s` | Cada cuánto se sondea `GET /api/version` |
-| `llm.local.health.timeout` | `LLM_LOCAL_HEALTH_TIMEOUT` | `3s` | Timeout por host en cada sonda |
-| `llm.local.health.failures_to_pause` | `LLM_LOCAL_HEALTH_FAILURES_TO_PAUSE` | `2` | Fallos consecutivos para cerrar la puerta local |
+| `hosts.local.probe.enabled` (`policy-*.json`) | — | `true` | Si se pausa la inferencia local cuando Ollama no responde |
+| `hosts.local.probe.interval` (`policy-*.json`) | — | `5s` | Cada cuánto se sondea `GET /api/version` |
+| `hosts.local.probe.timeout` (`policy-*.json`) | — | `3s` | Timeout por host en cada sonda (`>= 1s` y `< interval`) |
+| `hosts.local.probe.failures_to_pause` (`policy-*.json`) | — | `2` | Fallos consecutivos para cerrar la puerta local |
 | `messaging.rabbitmq.resubscribe.initial_delay` | `RABBITMQ_RESUBSCRIBE_INITIAL_DELAY` | `1s` | Espera inicial para re-suscribir un carril tras cierre de canal |
 | `messaging.rabbitmq.resubscribe.max_delay` | `RABBITMQ_RESUBSCRIBE_MAX_DELAY` | `30s` | Tope del backoff exponencial de re-suscripción |
 
 - La sonda verifica tanto `llm.local.base_url` como `llm.embed.base_url` (deduplicados si apuntan al mismo
-  host). `0` o ausente es el valor por defecto; negativo no arranca, ni tampoco con `interval < 1s`,
-  `timeout >= interval` o `max_delay < initial_delay` (`ErrInvalidLocalHealth` /
-  `ErrInvalidResubscribe`).
-- En entornos sin Ollama (solo modo `api`), `LLM_LOCAL_HEALTH_ENABLED=false` deja la puerta desactivada.
+  host). No arranca con duraciones menores de `1s`, `timeout >= interval`, `failures_to_pause < 1` o
+  `max_delay < initial_delay` (`ErrInvalidPolicy` / `ErrInvalidResubscribe`).
+- En entornos sin Ollama (solo modo `api`), `"probe": { "enabled": false }` en `config/policy-<ambiente>.json`
+  deja la puerta desactivada.
 - Indicadores Prometheus: `worker_local_inference_paused` (`1` pausado, `0` abierto) y
   `worker_lane_subscribed{lane}` (`review`, `prep`, `material`).
-- Líneas de log estables: `inferencia local pausada: Ollama no responde`,
-  `inferencia local reanudada: Ollama responde`, `suscripción de carril perdida; se volverá a suscribir`,
-  `suscripción de carril restablecida`, `barrido del rescate omitido: inferencia local pausada`.
+- Líneas de log estables: `✅ Política de inferencia cargada` (`policy_version`, `policy_env`, `policy_file`, `policy_digest`),
+  `inferencia local pausada: Ollama no responde`, `inferencia local reanudada: Ollama responde`,
+  `suscripción de carril perdida; se volverá a suscribir`, `suscripción de carril restablecida`,
+  `barrido del rescate omitido: inferencia local pausada`.
 
 ## Rescate de lo fallado en el carril de IA (HU-IA.6)
 
