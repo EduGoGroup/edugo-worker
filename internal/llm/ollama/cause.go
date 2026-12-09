@@ -18,13 +18,13 @@ import (
 
 const defaultProbeTimeout = 3 * time.Second
 
-// TimeoutCounter expone el conteo de timeouts consecutivos sin respuesta HTTP de Ollama.
+// TimeoutCounter exposes consecutive timeouts without an HTTP response from Ollama.
 type TimeoutCounter interface {
 	TimedOutInARow() int
 	TimeoutsToService() int
 }
 
-// Translator traduce errores del adaptador Ollama a causas cerradas del motor de flujo.
+// Translator maps Ollama adapter errors to closed flow-engine causes.
 type Translator struct {
 	probe        readiness.ProbeFunc
 	timeouts     TimeoutCounter
@@ -33,7 +33,7 @@ type Translator struct {
 
 var _ flow.Translator = (*Translator)(nil)
 
-// NewTranslator construye un flow.Translator para llamadas de generación y embeddings contra Ollama.
+// NewTranslator builds a flow.Translator for Ollama generation and embedding calls.
 func NewTranslator(probe readiness.ProbeFunc, timeouts TimeoutCounter) *Translator {
 	return &Translator{
 		probe:        probe,
@@ -42,7 +42,10 @@ func NewTranslator(probe readiness.ProbeFunc, timeouts TimeoutCounter) *Translat
 	}
 }
 
-// Cause clasifica err en una flow.Cause cerrada ("" si nil o cancelación de contexto).
+// Cause classifies err into a closed flow.Cause ("" for nil or context cancellation).
+// Requests aborted before HTTP send ("not sent", e.g. waiting on the limiter or readiness
+// gate) map to CauseService so wait pressure never burns a step attempt as CauseTime; when
+// the parent context itself expired, flow.Run overrides the step result with ReasonNoTimeLeft.
 func (t *Translator) Cause(ctx context.Context, err error) flow.Cause {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""
@@ -53,6 +56,9 @@ func (t *Translator) Cause(ctx context.Context, err error) flow.Cause {
 	msg := err.Error()
 	if strings.Contains(msg, "ollama embed returned ") && strings.Contains(msg, " vectors for ") {
 		return flow.CauseQuality
+	}
+	if isNotSentError(msg) {
+		return flow.CauseService
 	}
 	if isTimeoutError(err) {
 		return t.classifyTimeout(ctx)
@@ -69,6 +75,12 @@ func (t *Translator) Cause(ctx context.Context, err error) flow.Cause {
 		return flow.CauseService
 	}
 	return flow.CauseUnknown
+}
+
+func isNotSentError(msg string) bool {
+	return strings.Contains(msg, "ollama request not sent:") ||
+		strings.Contains(msg, "ollama embed request not sent:") ||
+		strings.Contains(msg, "ollama ensure loaded not sent:")
 }
 
 func (t *Translator) classifyTimeout(ctx context.Context) flow.Cause {
@@ -91,8 +103,8 @@ func (t *Translator) classifyTimeout(ctx context.Context) flow.Cause {
 	if timeout <= 0 {
 		timeout = defaultProbeTimeout
 	}
-	// tryCtx ya venció cuando ocurre el timeout; desacoplamos la cancelación para
-	// darle a la sonda (/api/version) su propio presupuesto corto de tiempo.
+	// tryCtx is already expired when the timeout happens; detach cancellation so the
+	// readiness probe (/api/version) runs under its own short time budget.
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if t.probe(probeCtx) == nil {

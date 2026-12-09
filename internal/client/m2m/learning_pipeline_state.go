@@ -6,14 +6,14 @@ import (
 	"net/http"
 )
 
-// Valores cerrados del contrato de estado/resultado del pipeline en learning.
+// Closed contract values for pipeline job state and outcome in learning.
 const (
 	WaitingOnService   = "service"
 	JobOutcomeDegraded = "degraded"
 )
 
-// updateJobStateRequest es el body de PATCH jobs/{id}/status cuando el worker
-// aparca (waiting_on="service") o falla el job con motivo estructurado.
+// updateJobStateRequest is the body of PATCH jobs/{id}/status when the worker
+// parks (waiting_on="service") or fails a job with a structured reason code.
 type updateJobStateRequest struct {
 	Status     string  `json:"status"`
 	Phase      int16   `json:"phase"`
@@ -22,8 +22,8 @@ type updateJobStateRequest struct {
 	WaitingOn  *string `json:"waiting_on,omitempty"`
 }
 
-// ParkJob deja el job en `processing` esperando reintento externo/diferido
-// (`waiting_on="service"`) con su `reason_code` estructurado.
+// ParkJob leaves the job in `processing` awaiting external/deferred retry
+// (`waiting_on="service"`) with its structured `reason_code`.
 func (c *LearningPipelineClient) ParkJob(ctx context.Context, jobID string, phase int16, reasonCode string) error {
 	if jobID == "" {
 		return fmt.Errorf("job_id vacío")
@@ -40,8 +40,8 @@ func (c *LearningPipelineClient) ParkJob(ctx context.Context, jobID string, phas
 	}, nil)
 }
 
-// FailJob marca el job como `failed` en learning con `last_error` y
-// `reason_code` opcionales (omitiendo cadenas vacías en el JSON).
+// FailJob marks the job as `failed` in learning with optional `last_error` and
+// `reason_code` fields (omitting empty strings from JSON).
 func (c *LearningPipelineClient) FailJob(ctx context.Context, jobID string, phase int16, lastError string, reasonCode *string) error {
 	if jobID == "" {
 		return fmt.Errorf("job_id vacío")
@@ -55,8 +55,8 @@ func (c *LearningPipelineClient) FailJob(ctx context.Context, jobID string, phas
 	}, nil)
 }
 
-// nonEmptyPtr convierte un *string vacío ("") en nil para que omitempty lo
-// excluya del JSON; learning rechaza "" con 400 en campos con patrón/enum.
+// nonEmptyPtr converts an empty *string ("") to nil so omitempty excludes it
+// from JSON; learning rejects "" with 400 on pattern/enum fields.
 func nonEmptyPtr(p *string) *string {
 	if p == nil || *p == "" {
 		return nil
@@ -64,7 +64,7 @@ func nonEmptyPtr(p *string) *string {
 	return p
 }
 
-// nonEmptyStrPtr devuelve nil si s es vacío, o un puntero a s en caso contrario.
+// nonEmptyStrPtr returns nil if s is empty, or a pointer to s otherwise.
 func nonEmptyStrPtr(s string) *string {
 	if s == "" {
 		return nil

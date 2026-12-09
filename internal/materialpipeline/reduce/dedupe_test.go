@@ -148,7 +148,7 @@ func groupByID(s *fakeStore) map[string]*string {
 	return m
 }
 
-func testReduceEngine(t *testing.T) *flow.Engine {
+func testReduceEngine(t *testing.T, opts ...flow.Option) *flow.Engine {
 	t.Helper()
 	const raw = `{
 		"version":1,"environment":"test",
@@ -175,7 +175,7 @@ func testReduceEngine(t *testing.T) *flow.Engine {
 	if err != nil {
 		t.Fatalf("parse policy: %v", err)
 	}
-	eng, err := flow.New(p, []flow.Spec{{Flow: "material", Steps: []flow.StepKind{"embed", "judge_pair", "score_relevance"}}})
+	eng, err := flow.New(p, []flow.Spec{{Flow: "material", Steps: []flow.StepKind{"embed", "judge_pair", "score_relevance"}}}, opts...)
 	if err != nil {
 		t.Fatalf("flow.New: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestDedupe_JudgeQualityThenOK_UsesRetryVerdict(t *testing.T) {
 	}
 }
 
-// Un fallo de servicio (embed o judge_pair) devuelve *StepStopError{Effect: flow.ParkFlow}.
+// A service failure (embed or judge_pair) returns *StepStopError{Effect: flow.ParkFlow}.
 func TestDedupe_JudgeInfraError_AbortsPass(t *testing.T) {
 	store, emb := greyZonePair()
 	judge := &scriptedJudge{outcomes: []error{fmt.Errorf("ollama request failed: %w", syscall.ECONNREFUSED)}}
@@ -555,7 +555,7 @@ func TestDedupe_JudgeInfraError_AbortsPass(t *testing.T) {
 	}
 }
 
-// Timeout del juez con sonda viva: agota los 2 intentos y deja el par sin decidir sin abortar la pasada.
+// Judge timeout with a healthy probe exhausts the 2 attempts and leaves the pair undecided without aborting the pass.
 func TestDedupe_JudgeTimeoutLeavesPairUndecided(t *testing.T) {
 	store, emb := greyZonePair()
 	judge := &scriptedJudge{outcomes: []error{context.DeadlineExceeded}}
@@ -576,7 +576,7 @@ type errEmbedder struct{ err error }
 
 func (e errEmbedder) Embed(context.Context, []string) ([][]float32, error) { return nil, e.err }
 
-// Fallo de servicio en embed devuelve *StepStopError{Effect: flow.ParkFlow, Step: "embed"}.
+// An embed service failure returns *StepStopError{Effect: flow.ParkFlow, Step: "embed"}.
 func TestDedupe_EmbedServiceFailure_ReturnsStepStopPark(t *testing.T) {
 	q1, q2 := "pregunta uno", "pregunta dos"
 	store := &fakeStore{records: []m2m.CandidateRecord{

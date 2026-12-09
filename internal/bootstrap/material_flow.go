@@ -20,21 +20,20 @@ import (
 
 const materialHeartbeatInterval = time.Minute
 
-// relevanceScorer es el subconjunto de un provider LLM que puntúa relevancia (pasada 2
-// del reduce, D-044.3). NO está en llm.LLMProvider (es propio del carril 044); los
-// providers concretos (ollama/api) lo satisfacen. Se asserta desde el mapa de providers
-// —cuyo tipo estático es llm.LLMProvider, sin ScoreRelevance— para pasarlo a la pasada 2.
+// relevanceScorer is the LLM provider subset that scores relevance (reduce pass 2,
+// D-044.3). It is not part of llm.LLMProvider (specific to the 044 lane); concrete
+// providers (ollama/api) implement it and are type-asserted here for pass 2.
 type relevanceScorer interface {
 	ScoreRelevance(ctx context.Context, req llm.RelevanceRequest) (llm.RelevanceResult, error)
 }
 
-// cachingChunkTextResolver envuelve GetChunkText con una caché en memoria por chunk_id
-// para no re-pedir el mismo trozo dentro de una corrida del reduce (varias candidatas
-// nacen del mismo chunk y comparten su texto). El candado verbatim local_only (D-044.4,
-// solo activo en RelevanceMode="api") es su único consumidor: en el default local la
-// caché nunca se puebla. Los chunk_id son únicos por material, así que reusar el resolver
-// entre jobs no mezcla textos; la caché no se vacía por job (aceptable: solo crece en
-// modo api, opt-in). Seguro para uso concurrente.
+// cachingChunkTextResolver wraps GetChunkText with an in-memory per-chunk_id cache to
+// avoid re-fetching the same chunk during a reduce run (multiple candidates share one
+// chunk). The local_only verbatim lock (D-044.4, only active when RelevanceMode="api")
+// is its sole consumer; in the default local mode the cache remains empty. Because
+// chunk_id values are unique per material, reusing the resolver across jobs never mixes
+// text; the cache is not cleared per job (acceptable since it only grows in opt-in api
+// mode). Safe for concurrent use.
 type cachingChunkTextResolver struct {
 	client *m2m.LearningPipelineClient
 	mu     sync.Mutex
@@ -115,8 +114,8 @@ func (b *ResourceBuilder) registerMaterialFlow() error {
 	return nil
 }
 
-// buildMaterialReducePasses construye las cuatro pasadas del reduce (fase 2) con las
-// dependencias ya inicializadas y el motor de flujo del worker.
+// buildMaterialReducePasses constructs the four reduce passes (phase 2) with the
+// initialized dependencies and the worker flow engine.
 func (b *ResourceBuilder) buildMaterialReducePasses(
 	materialLane LaneExecutors,
 	mpCfg config.MaterialPipelineConfig,
@@ -125,8 +124,8 @@ func (b *ResourceBuilder) buildMaterialReducePasses(
 	embCause flow.Translator,
 ) material.ReducePasses {
 	var localScorer relevanceScorer = materialLane.Generate
-	// El provider por API es opcional (RelevanceMode="api"); si falta o no puntúa, la
-	// relevancia cae a local por candidata sin romper el carril.
+	// The API provider is optional (RelevanceMode="api"); if absent or without
+	// ScoreRelevance, relevance falls back to local per candidate without breaking the lane.
 	var apiScorer relevanceScorer
 	if b.apiProvider != nil {
 		if s, ok := b.apiProvider.(relevanceScorer); ok {
@@ -169,7 +168,10 @@ func (b *ResourceBuilder) buildMaterialReducePasses(
 				Engine:     eng,
 				Flow:       material.Kind,
 				LocalCause: genCause,
-				APICause:   nil,
+				// Intentionally nil (ficha minor 8): in relevance_mode=api, API errors map via
+				// flow.FromError to flow.CauseUnknown (1 retry, unscored) instead of falling back
+				// to Ollama's LocalCause.
+				APICause: nil,
 			},
 			relevanceCfg,
 			b.logger,

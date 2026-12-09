@@ -564,7 +564,7 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		b.settingsClient, b.learningPrepClient, prepProviders, b.logger).
 		WithFailureReporter(b.learningRescueClient))
 
-	// Carril material→evaluación gobernado por el motor de flujo (material_flow.go).
+	// Material-to-assessment lane governed by the flow engine (material_flow.go).
 	if err := b.buildFlowEngine(); err != nil {
 		b.err = err
 		return b

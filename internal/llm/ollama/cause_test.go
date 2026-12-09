@@ -15,6 +15,8 @@ import (
 
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/readiness"
 )
 
 func TestOllamaCause_Classification(t *testing.T) {
@@ -230,7 +232,7 @@ func TestOllamaCause_FourthTimeoutInARowIsService(t *testing.T) {
 				_, _ = w.Write([]byte("boom"))
 			}
 		}))
-		// Orden LIFO: cerrar done primero para desbloquear handlers antes de srv.Close().
+		// LIFO order: close done first to unblock handlers before srv.Close().
 		defer srv.Close()
 		defer close(done)
 
@@ -248,7 +250,7 @@ func TestOllamaCause_FourthTimeoutInARowIsService(t *testing.T) {
 			cancel()
 
 			if wantCause == "" {
-				// Llamada exitosa (mode "200") para resetear el contador.
+				// Successful call (mode "200") resets the consecutive timeout counter.
 				if err != nil {
 					t.Fatalf("paso %d: se esperaba éxito, salió %v", i, err)
 				}
@@ -273,9 +275,9 @@ func TestOllamaCause_FourthTimeoutInARowIsService(t *testing.T) {
 				flow.CauseTime,    // 3
 				flow.CauseService, // 4
 				"",                // 200 -> reset
-				flow.CauseTime,    // 1 tras 200
-				flow.CauseService, // 500 -> reset y CauseService
-				flow.CauseTime,    // 1 tras 500
+				flow.CauseTime,    // 1 after 200
+				flow.CauseService, // 500 -> reset and CauseService
+				flow.CauseTime,    // 1 after 500
 			},
 		)
 	})
@@ -291,5 +293,128 @@ func TestOllamaCause_FourthTimeoutInARowIsService(t *testing.T) {
 				flow.CauseTime,
 			},
 		)
+	})
+}
+
+func TestOllamaCause_NotSent(t *testing.T) {
+	t.Run("limiter turn wait timeout classifies as CauseService without probing", func(t *testing.T) {
+		lim := inferencecap.New("local", 1, nil)
+		release, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		defer release()
+
+		var probeCalled atomic.Int32
+		p := New(Config{BaseURL: "http://127.0.0.1:1", Model: "m", Limiter: lim})
+		tr := NewTranslator(func(context.Context) error {
+			probeCalled.Add(1)
+			return nil
+		}, p)
+
+		tryCtx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer cancel()
+		_, err = p.ReviewAnswer(tryCtx, llm.ReviewRequest{QuestionText: "q", StudentAnswer: "a"})
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected deadline exceeded not-sent error, got: %v", err)
+		}
+		if got := tr.Cause(tryCtx, err); got != flow.CauseService {
+			t.Fatalf("Cause = %q, want %q (err=%v)", got, flow.CauseService, err)
+		}
+		if probeCalled.Load() != 0 {
+			t.Fatalf("probe must not be called for not-sent errors, calls=%d", probeCalled.Load())
+		}
+		if p.TimedOutInARow() != 0 {
+			t.Fatalf("TimedOutInARow = %d, want 0 when request was never sent", p.TimedOutInARow())
+		}
+	})
+
+	t.Run("embed limiter turn wait timeout classifies as CauseService without probing", func(t *testing.T) {
+		lim := inferencecap.New("local", 1, nil)
+		release, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		defer release()
+
+		var probeCalled atomic.Int32
+		ep := NewEmbedder(EmbedConfig{BaseURL: "http://127.0.0.1:1", Model: "emb", Limiter: lim})
+		tr := NewTranslator(func(context.Context) error {
+			probeCalled.Add(1)
+			return nil
+		}, nil)
+
+		tryCtx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer cancel()
+		_, err = ep.Embed(tryCtx, []string{"hola"})
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected deadline exceeded embed not-sent error, got: %v", err)
+		}
+		if got := tr.Cause(tryCtx, err); got != flow.CauseService {
+			t.Fatalf("Cause = %q, want %q (err=%v)", got, flow.CauseService, err)
+		}
+		if probeCalled.Load() != 0 {
+			t.Fatalf("probe must not be called for embed not-sent errors, calls=%d", probeCalled.Load())
+		}
+	})
+
+	t.Run("closed readiness gate wait classifies as CauseService without probing", func(t *testing.T) {
+		gate := readiness.NewGate(readiness.GateConfig{})
+		lim := inferencecap.New("local", 1, nil).WithGate(gate)
+
+		var probeCalled atomic.Int32
+		p := New(Config{BaseURL: "http://127.0.0.1:1", Model: "m", Limiter: lim})
+		tr := NewTranslator(func(context.Context) error {
+			probeCalled.Add(1)
+			return nil
+		}, p)
+
+		tryCtx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+		defer cancel()
+		_, err := p.ReviewAnswer(tryCtx, llm.ReviewRequest{QuestionText: "q", StudentAnswer: "a"})
+		if err == nil {
+			t.Fatal("expected error while readiness gate is closed")
+		}
+		if got := tr.Cause(tryCtx, err); got != flow.CauseService {
+			t.Fatalf("Cause = %q, want %q (err=%v)", got, flow.CauseService, err)
+		}
+
+		// Non-timeout pre-send error with an active parent context also maps to CauseService.
+		gatePausedErr := fmt.Errorf("ollama request not sent: waiting for local local readiness gate: %w", errors.New("local inference paused"))
+		if got := tr.Cause(context.Background(), gatePausedErr); got != flow.CauseService {
+			t.Fatalf("non-timeout not-sent Cause = %q, want %q", got, flow.CauseService)
+		}
+		if probeCalled.Load() != 0 {
+			t.Fatalf("probe must not be called for gate not-sent errors, calls=%d", probeCalled.Load())
+		}
+	})
+
+	t.Run("canceled context before send returns empty cause without probing", func(t *testing.T) {
+		lim := inferencecap.New("local", 1, nil)
+		release, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		defer release()
+
+		var probeCalled atomic.Int32
+		p := New(Config{BaseURL: "http://127.0.0.1:1", Model: "m", Limiter: lim})
+		tr := NewTranslator(func(context.Context) error {
+			probeCalled.Add(1)
+			return nil
+		}, p)
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err = p.ReviewAnswer(canceledCtx, llm.ReviewRequest{QuestionText: "q", StudentAnswer: "a"})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled not-sent error, got: %v", err)
+		}
+		if got := tr.Cause(canceledCtx, err); got != "" {
+			t.Fatalf("Cause = %q, want empty string for canceled not-sent (err=%v)", got, err)
+		}
+		if probeCalled.Load() != 0 {
+			t.Fatalf("probe must not be called on cancellation, calls=%d", probeCalled.Load())
+		}
 	})
 }

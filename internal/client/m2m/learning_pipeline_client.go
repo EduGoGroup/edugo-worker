@@ -51,22 +51,23 @@ const (
 // mientras el pipeline no los produce. ChunkCounts agrega por status ("pending",
 // "done", …). Los timestamps se transportan como string ISO-8601 (UTC 'Z').
 type PipelineJob struct {
-	JobID         string         `json:"job_id"`
-	MaterialID    string         `json:"material_id"`
-	MaterialTitle string         `json:"material_title"`
-	Status        string         `json:"status"`
-	Phase         int16          `json:"phase"`
-	AssessmentID  *string        `json:"assessment_id,omitempty"`
-	LastError     *string        `json:"last_error,omitempty"`
-	Outcome       *string        `json:"outcome,omitempty"`
-	WaitingOn     *string        `json:"waiting_on,omitempty"`
-	ReasonCode    *string        `json:"reason_code,omitempty"`
-	ResumeCount   int            `json:"resume_count"`
-	NextResumeAt  *string        `json:"next_resume_at,omitempty"`
-	ChunkCounts   map[string]int `json:"chunk_counts"`
-	CreatedAt     string         `json:"created_at"`
-	UpdatedAt     string         `json:"updated_at"`
-	CompletedAt   *string        `json:"completed_at,omitempty"`
+	JobID          string         `json:"job_id"`
+	MaterialID     string         `json:"material_id"`
+	MaterialTitle  string         `json:"material_title"`
+	Status         string         `json:"status"`
+	Phase          int16          `json:"phase"`
+	AssessmentID   *string        `json:"assessment_id,omitempty"`
+	LastError      *string        `json:"last_error,omitempty"`
+	Outcome        *string        `json:"outcome,omitempty"`
+	WaitingOn      *string        `json:"waiting_on,omitempty"`
+	ReasonCode     *string        `json:"reason_code,omitempty"`
+	ResumeCount    int            `json:"resume_count"`
+	NextResumeAt   *string        `json:"next_resume_at,omitempty"`
+	ChunkCounts    map[string]int `json:"chunk_counts"`
+	ChunksDegraded int            `json:"chunks_degraded"`
+	CreatedAt      string         `json:"created_at"`
+	UpdatedAt      string         `json:"updated_at"`
+	CompletedAt    *string        `json:"completed_at,omitempty"`
 }
 
 // PresignedFile es la URL firmada (GET presignado) del PDF del material y su
@@ -98,8 +99,8 @@ type NextChunk struct {
 
 // CandidatePayload envuelve un candidato de ítem generado por el LLM como JSON
 // crudo (PUT artifacts). El shape del payload lo valida learning contra su contrato.
-// Status solo debe omitirse ("", learning usa "candidate") o ser "dropped_irrelevant"
-// acompañado de un ReasonCode no vacío.
+// Status must be omitted ("", learning defaults to "candidate") or set to
+// "dropped_irrelevant" accompanied by a non-empty ReasonCode.
 type CandidatePayload struct {
 	Payload    json.RawMessage `json:"payload"`
 	Status     string          `json:"status,omitempty"`
@@ -159,7 +160,7 @@ type jobIdeasResponse struct {
 	MainIdeas []string `json:"main_ideas"`
 }
 
-// deliverJobRequest es el body de POST jobs/{id}/deliver.
+// deliverJobRequest is the request body for POST jobs/{id}/deliver.
 type deliverJobRequest struct {
 	Outcome    *string `json:"outcome,omitempty"`
 	ReasonCode *string `json:"reason_code,omitempty"`

@@ -85,37 +85,31 @@
         },
         "digest_chunk": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "child": "failed", "reason": "digest_exhausted" }
         },
         "propose_multiple_choice": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "step": "degraded", "reason": "no_multiple_choice" }
         },
         "propose_multiple_select": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "step": "degraded", "reason": "no_multiple_select" }
         },
         "propose_true_false": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "step": "degraded", "reason": "no_true_false" }
         },
         "propose_short_answer": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "step": "degraded", "reason": "no_short_answer" }
         },
         "propose_open_ended": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "step": "degraded", "reason": "no_open_ended" }
         },
@@ -125,7 +119,6 @@
         },
         "verify_candidate": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3, "seed": 7919 },
           "on_exhausted": { "item": "degraded", "reason": "unverified" }
         },
@@ -139,18 +132,15 @@
         },
         "embed": {
           "attempts": 1,
-          "timeout": "60s",
           "on_exhausted": { "flow": "failed", "reason": "embed_exhausted" }
         },
         "judge_pair": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0.3 },
           "on_exhausted": { "item": "degraded", "reason": "pair_undecided" }
         },
         "score_relevance": {
           "attempts": 2,
-          "timeout": "120s",
           "retry": { "temperature": 0 },
           "on_exhausted": { "item": "degraded", "reason": "unscored" }
         },

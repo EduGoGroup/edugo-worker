@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
@@ -25,9 +26,34 @@ func TestEngine_BuildsWithMaterialSpec(t *testing.T) {
 	t.Parallel()
 
 	log := &lineLogger{}
-	eng, err := NewFlowEngine(policy.Default(), []flow.Spec{material.Spec()}, log)
+	defPol := policy.Default()
+	eng, err := NewFlowEngine(defPol, []flow.Spec{material.Spec()}, log)
 	if err != nil {
 		t.Fatalf("NewFlowEngine(default, material.Spec) unexpected error: %v", err)
+	}
+	fetchRow, ok := defPol.Row(string(material.Kind), string(material.StepFetchPDF))
+	if !ok || fetchRow.Timeout != 120*time.Second {
+		t.Fatalf("fetch_pdf timeout = %v (ok=%v), want 120s", fetchRow.Timeout, ok)
+	}
+	for _, step := range []flow.StepKind{
+		material.StepDigestChunk,
+		material.StepProposeMultipleChoice,
+		material.StepProposeMultipleSelect,
+		material.StepProposeTrueFalse,
+		material.StepProposeShortAnswer,
+		material.StepProposeOpenEnded,
+		material.StepVerifyCandidate,
+		material.StepJudgePair,
+		material.StepScoreRelevance,
+		material.StepEmbed,
+	} {
+		row, ok := defPol.Row(string(material.Kind), string(step))
+		if !ok {
+			t.Fatalf("missing default policy row for %q", step)
+		}
+		if row.Timeout != 0 {
+			t.Errorf("model step %q timeout = %v, want 0 (client timeout governs inference, not wait)", step, row.Timeout)
+		}
 	}
 	reasons := eng.Reasons()
 	if len(reasons) == 0 {
@@ -142,6 +168,17 @@ func TestEngine_ObserverLogsTriesAndUnknownWarning(t *testing.T) {
 		t.Fatalf("unexpected pass result: %+v calls=%d", res, calls)
 	}
 
+	dataErr := errors.New("invalid payload")
+	res = flow.Run(context.Background(), eng, material.Kind, testStep{
+		kind: material.StepSchoolSettings,
+		run: func(context.Context, struct{}, flow.Attempt) flow.Result[struct{}] {
+			return flow.Fail[struct{}](flow.CauseData, dataErr)
+		},
+	}, struct{}{})
+	if res.Effect != flow.FailFlow {
+		t.Fatalf("unexpected data fail result: %+v", res)
+	}
+
 	unknownErr := errors.New("boom")
 	res = flow.Run(context.Background(), eng, material.Kind, testStep{
 		kind: material.StepSchoolSettings,
@@ -156,13 +193,16 @@ func TestEngine_ObserverLogsTriesAndUnknownWarning(t *testing.T) {
 	log.mu.Lock()
 	lines := append([]loggedLine(nil), log.lines...)
 	log.mu.Unlock()
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 logged observer lines, got %d: %+v", len(lines), lines)
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 logged observer lines, got %d: %+v", len(lines), lines)
 	}
 	if lines[0].level != "debug" || lines[0].msg != "intento de paso" {
 		t.Errorf("unexpected pass log line: %+v", lines[0])
 	}
-	if lines[1].level != "warn" || lines[1].msg != flow.LogUnknownUncaught {
-		t.Errorf("unexpected unknown log line: %+v", lines[1])
+	if lines[1].level != "info" || lines[1].msg != "intento de paso" {
+		t.Errorf("unexpected failed attempt log line: %+v", lines[1])
+	}
+	if lines[2].level != "warn" || lines[2].msg != flow.LogUnknownUncaught {
+		t.Errorf("unexpected unknown log line: %+v", lines[2])
 	}
 }

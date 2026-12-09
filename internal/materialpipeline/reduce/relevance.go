@@ -23,8 +23,8 @@ func (s stepFunc[In, Out]) Run(ctx context.Context, in In, at flow.Attempt) flow
 	return s.run(ctx, in, at)
 }
 
-// StepStopError señala que el motor de flujo detuvo un paso de reduce (por ejemplo,
-// ParkFlow por caída de servicio o FailFlow por error irrecuperable de datos).
+// StepStopError indicates that the flow engine stopped a reduce step (for example,
+// ParkFlow on a service outage or FailFlow on an unrecoverable data error).
 type StepStopError struct {
 	Effect flow.Effect
 	Step   flow.StepKind
@@ -45,7 +45,7 @@ func (e *StepStopError) Error() string {
 
 func (e *StepStopError) Unwrap() error { return e.Err }
 
-// RelevanceEngine agrupa el motor de flujo y los traductores de causa para score_relevance.
+// RelevanceEngine groups the flow engine and cause translators for score_relevance.
 type RelevanceEngine struct {
 	Engine     *flow.Engine
 	Flow       flow.Kind
@@ -78,6 +78,8 @@ const defaultRelevanceMin = 0.4
 // condición buena con ~50 ideas globales por prompt (D-044.3). Fallback cuando la config
 // llega en cero.
 const defaultRelevanceMaxIdeas = 50
+
+const relevanceSaveTimeout = 10 * time.Second
 
 // RelevanceConfig parametriza la pasada 2 (relevancia). El constructor aplica defaults si
 // un campo llega en su cero, de modo que el literal RelevanceConfig{} sea seguro.
@@ -194,8 +196,8 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 	}
 	report := RelevanceReport{Candidates: len(records), IdeasFromSource: true}
 
-	// Ideas del job = unión normalizada de las source_ideas de TODAS las candidatas
-	// (proxy de las main_ideas; ver DESVIACIÓN en el doc de Run).
+	// Job ideas = normalized union of source_ideas from live/selected candidates
+	// (main_ideas proxy; see Run doc).
 	mainIdeas := aggregateSourceIdeas(records)
 	r.logger.Warn("relevancia: main_ideas del job agregadas de source_ideas (el M2M no expone ChunkArtifacts); revisar en F3",
 		"job_id", jobID, "ideas", len(mainIdeas))
@@ -236,7 +238,7 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 		result, ok, stopErr := r.scoreCandidate(ctx, judge, causeTr, req, &report)
 		if stopErr != nil {
 			if len(updates) > 0 {
-				saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relevanceSaveTimeout)
 				_, saveErr := r.store.UpdateCandidates(saveCtx, updates)
 				cancel()
 				if saveErr != nil {
@@ -265,7 +267,10 @@ func (r *RelevancePass) Run(ctx context.Context, jobID string) (RelevanceReport,
 	}
 
 	if len(updates) > 0 {
-		if _, err := r.store.UpdateCandidates(ctx, updates); err != nil {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relevanceSaveTimeout)
+		_, err := r.store.UpdateCandidates(saveCtx, updates)
+		cancel()
+		if err != nil {
 			return report, fmt.Errorf("persistiendo scores de relevancia del job %s: %w", jobID, err)
 		}
 	}
@@ -291,21 +296,13 @@ func (r *RelevancePass) flowKind() flow.Kind {
 
 func (r *RelevancePass) judgeAndCause(ctx context.Context, rec m2m.CandidateRecord, payload materialpipeline.CandidatePayloadV1) (relevanceJudge, bool, flow.Translator) {
 	judge, localForced := r.judgeFor(ctx, rec, payload)
-	if !localForced && r.cfg.Mode == relevanceModeAPI && r.apiJudge != nil && r.eng.APICause != nil {
+	if !localForced && r.cfg.Mode == relevanceModeAPI && r.apiJudge != nil {
 		return judge, false, r.eng.APICause
 	}
 	return judge, localForced, r.eng.LocalCause
 }
 
 func (r *RelevancePass) scoreCandidate(ctx context.Context, judge relevanceJudge, causeTr flow.Translator, req llm.RelevanceRequest, report *RelevanceReport) (llm.RelevanceResult, bool, error) {
-	if r.eng.Engine == nil {
-		report.LLMCalls++
-		res, err := judge.ScoreRelevance(ctx, req)
-		if err != nil {
-			return llm.RelevanceResult{}, false, nil
-		}
-		return res, true, nil
-	}
 	res := flow.Run(ctx, r.eng.Engine, r.flowKind(), stepFunc[llm.RelevanceRequest, llm.RelevanceResult]{
 		kind: "score_relevance",
 		run: func(stepCtx context.Context, in llm.RelevanceRequest, _ flow.Attempt) flow.Result[llm.RelevanceResult] {
@@ -422,14 +419,16 @@ func uniformSample(items []string, size int) []string {
 	return out
 }
 
-// aggregateSourceIdeas reúne la unión NORMALIZADA de las source_ideas de todas las
-// candidatas del job (proxy de las main_ideas del material; ver DESVIACIÓN en Run). Se
-// deduplica por textmatch.Normalize preservando el primer texto crudo visto, y el orden de
-// aparición (determinista: los records vienen ordenados por chunk_sequence, id).
+// aggregateSourceIdeas collects the normalized union of source_ideas from live and
+// selected candidates (main_ideas proxy; see Run doc), skipping dropped candidates.
+// Deduplicates via textmatch.Normalize while preserving first-seen raw text and order.
 func aggregateSourceIdeas(records []m2m.CandidateRecord) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	for i := range records {
+		if records[i].Status != statusCandidate && records[i].Status != statusSelected {
+			continue
+		}
 		payload, err := materialpipeline.ValidateCandidatePayload(records[i].Payload)
 		if err != nil || payload == nil {
 			continue

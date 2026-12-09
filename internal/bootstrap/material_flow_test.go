@@ -21,8 +21,9 @@ import (
 )
 
 type recordedOllamaCall struct {
-	Path  string
-	Model string
+	Path    string
+	Model   string
+	IsJudge bool
 }
 
 type fakeMaterialAPIServer struct {
@@ -274,13 +275,15 @@ func TestMaterialFlow_UsesItsLaneExecutors(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &req)
 
+		isJudge := strings.Contains(req.Prompt, "Comparas UN elemento esperado")
 		mu.Lock()
-		calls = append(calls, recordedOllamaCall{Path: r.URL.Path, Model: req.Model})
+		calls = append(calls, recordedOllamaCall{Path: r.URL.Path, Model: req.Model, IsJudge: isJudge})
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/embed" {
-			_, _ = w.Write([]byte(`{"embeddings":[[1,0,0,0],[0,1,0,0]]}`))
+			// Cosine similarity = 4/5 = 0.80, inside the gray zone [0.50, 0.93) to force judge_pair.
+			_, _ = w.Write([]byte(`{"embeddings":[[1,0,0,0],[4,3,0,0]]}`))
 			return
 		}
 		if req.Prompt == "" {
@@ -290,6 +293,8 @@ func TestMaterialFlow_UsesItsLaneExecutors(t *testing.T) {
 
 		var respJSON string
 		switch {
+		case isJudge:
+			respJSON = `{"verdict":"incorrect","score":0.0,"feedback":"preguntas distintas"}`
 		case strings.Contains(req.Prompt, "CLASIFICAS qué tan relacionada"):
 			respJSON = `{"category":"central","rationale":"ok"}`
 		case strings.HasPrefix(req.Prompt, "Eres un verificador de preguntas"):
@@ -387,13 +392,19 @@ func TestMaterialFlow_UsesItsLaneExecutors(t *testing.T) {
 	recorded := append([]recordedOllamaCall(nil), calls...)
 	mu.Unlock()
 
-	var genCount, embedCount int
+	var genCount, embedCount, judgeCount int
 	for _, c := range recorded {
 		switch c.Path {
 		case "/api/generate":
 			genCount++
 			if c.Model != "gemma4:e2b" {
 				t.Errorf("generate request used model %q, want %q", c.Model, "gemma4:e2b")
+			}
+			if c.IsJudge {
+				judgeCount++
+				if c.Model != "gemma4:e2b" {
+					t.Errorf("judge_pair request used model %q, want material lane model %q", c.Model, "gemma4:e2b")
+				}
 			}
 		case "/api/embed":
 			embedCount++
@@ -404,6 +415,9 @@ func TestMaterialFlow_UsesItsLaneExecutors(t *testing.T) {
 	}
 	if genCount == 0 {
 		t.Fatal("expected at least one /api/generate request from material flow")
+	}
+	if judgeCount == 0 {
+		t.Fatal("expected at least one judge_pair request from material flow gray-zone embeddings")
 	}
 	if embedCount == 0 {
 		t.Fatal("expected at least one /api/embed request from material flow")

@@ -17,17 +17,17 @@ type translator struct {
 	forDownload bool
 }
 
-// NewTranslator construye un flow.Translator para LearningPipelineClient y SettingsClient.
+// NewTranslator builds a flow.Translator for LearningPipelineClient and SettingsClient.
 func NewTranslator() flow.Translator {
 	return &translator{forDownload: false}
 }
 
-// NewDownloadTranslator construye un flow.Translator para DownloadFile en fetch_pdf (D4).
+// NewDownloadTranslator builds a flow.Translator for DownloadFile in fetch_pdf (D4).
 func NewDownloadTranslator() flow.Translator {
 	return &translator{forDownload: true}
 }
 
-// Cause clasifica errores de clientes M2M y descargas en una flow.Cause cerrada.
+// Cause classifies M2M client and download errors into a closed flow.Cause.
 func (t *translator) Cause(_ context.Context, err error) flow.Cause {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""

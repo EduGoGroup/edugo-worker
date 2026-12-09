@@ -27,7 +27,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// EngineConfig agrupa el motor de flujo y los traductores de causa para embed y judge_pair.
+// EngineConfig groups the flow engine and cause translators for embed and judge_pair.
 type EngineConfig struct {
 	Engine     *flow.Engine
 	Flow       flow.Kind
@@ -253,34 +253,22 @@ func (d *DedupePass) ensureEmbeddings(ctx context.Context, jobID string, items [
 		return 0, nil
 	}
 
-	var vecs [][]float32
-	if d.eng.Engine != nil {
-		res := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[[]string, [][]float32]{
-			kind: "embed",
-			run: func(stepCtx context.Context, texts []string, _ flow.Attempt) flow.Result[[][]float32] {
-				out, err := d.embedder.Embed(stepCtx, texts)
-				if err == nil && len(out) != len(texts) {
-					err = fmt.Errorf("ollama embed returned %d vectors for %d texts (job %s)", len(out), len(texts), jobID)
-				}
-				return flow.FromError(stepCtx, d.eng.EmbedCause, out, err)
-			},
-		}, missingText)
-		if res.Effect != flow.Proceed {
-			return 0, &StepStopError{
-				Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
+	res := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[[]string, [][]float32]{
+		kind: "embed",
+		run: func(stepCtx context.Context, texts []string, _ flow.Attempt) flow.Result[[][]float32] {
+			out, err := d.embedder.Embed(stepCtx, texts)
+			if err == nil && len(out) != len(texts) {
+				err = fmt.Errorf("ollama embed returned %d vectors for %d texts (job %s)", len(out), len(texts), jobID)
 			}
-		}
-		vecs = res.Value
-	} else {
-		var err error
-		vecs, err = d.embedder.Embed(ctx, missingText)
-		if err != nil {
-			return 0, fmt.Errorf("calculando embeddings del job %s: %w", jobID, err)
-		}
-		if len(vecs) != len(missingIdx) {
-			return 0, fmt.Errorf("embedder devolvió %d vectores para %d textos (job %s)", len(vecs), len(missingIdx), jobID)
+			return flow.FromError(stepCtx, d.eng.EmbedCause, out, err)
+		},
+	}, missingText)
+	if res.Effect != flow.Proceed {
+		return 0, &StepStopError{
+			Effect: res.Effect, Step: res.Step, Cause: res.Cause, Reason: res.Reason, Err: res.Err,
 		}
 	}
+	vecs := res.Value
 
 	updates := make([]m2m.CandidateUpdate, 0, len(missingIdx))
 	for k, idx := range missingIdx {
@@ -342,19 +330,12 @@ func (d *DedupePass) arePairDuplicate(ctx context.Context, jobID string, cascade
 	// Sin embeddings comparables (longitudes distintas / vector nulo) la zona gris
 	// absorbe el par: que decida el juez, no un coseno inválido.
 
-	// Escalón 3 — juez LLM (solo zona gris), un par por llamada (ejecutado vía flow.Engine).
+	// Tier 3 — LLM judge (gray zone only), one pair per call (executed via flow.Engine).
 	req := llm.PairEquivalenceRequest{
 		QuestionText: a.payload.QuestionText,
 		Expected:     a.payload.QuestionText,
 		Candidate:    b.payload.QuestionText,
 		Language:     "es",
-	}
-	if d.eng.Engine == nil {
-		verdict, err := d.judge.JudgePairEquivalence(ctx, req)
-		if err != nil {
-			return false, tierLLM, 1, fmt.Errorf("juez de equivalencia en dedupe (job %s): %w", jobID, err)
-		}
-		return verdict.Verdict == llm.VerdictCorrect, tierLLM, 1, nil
 	}
 	calls := 0
 	settled := flow.Run(ctx, d.eng.Engine, d.flowKind(), stepFunc[llm.PairEquivalenceRequest, llm.ReviewResult]{

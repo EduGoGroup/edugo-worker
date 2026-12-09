@@ -13,12 +13,14 @@ import (
 // attaching a default observer that logs each attempt and warns on uncaught unknown causes.
 func NewFlowEngine(pol policy.Policy, specs []flow.Spec, log logger.Logger, opts ...flow.Option) (*flow.Engine, error) {
 	allOpts := make([]flow.Option, 0, 1+len(opts))
-	allOpts = append(allOpts, flow.WithObserver(newFlowObserver(log)))
+	allOpts = append(allOpts, flow.WithObserver(NewFlowObserver(log)))
 	allOpts = append(allOpts, opts...)
 	return flow.New(pol, specs, allOpts...)
 }
 
-func newFlowObserver(log logger.Logger) flow.Observer {
+// NewFlowObserver returns the single flow observer that logs each step attempt
+// and warns on uncaught unknown causes.
+func NewFlowObserver(log logger.Logger) flow.Observer {
 	return func(ev flow.TryEvent) {
 		if log == nil {
 			return

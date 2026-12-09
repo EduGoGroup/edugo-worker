@@ -380,9 +380,9 @@ func TestIdeasForCandidate_AgregadoChicoPasaEntero(t *testing.T) {
 	}
 }
 
-// Fallo de servicio en la candidata k persiste los k-1 scores previos vía UpdateCandidates,
-// devuelve *StepStopError{Effect: flow.ParkFlow}, corta sin llamar más a ScoreRelevance, y
-// al reanudar salta las ya puntuadas.
+// A service failure on candidate k persists the k-1 prior scores via UpdateCandidates,
+// returns *StepStopError{Effect: flow.ParkFlow}, stops calling ScoreRelevance, and
+// skips already-scored candidates on resume.
 func TestRelevance_ServiceFailurePersistsPreviousAndResumes(t *testing.T) {
 	store := &fakeStore{records: []m2m.CandidateRecord{
 		candRecord("c1", 0, "short_answer", "p1", "r", nil, []string{"idea 1"}),
@@ -420,7 +420,7 @@ func TestRelevance_ServiceFailurePersistsPreviousAndResumes(t *testing.T) {
 		t.Fatalf("c3 y c4 no debían tener score: %v", sc)
 	}
 
-	// Reanudación: el servicio vuelve; solo se puntúan c3 y c4 (0 llamadas para c1 y c2).
+	// Resume: the service recovers; only c3 and c4 are scored (0 calls for c1 and c2).
 	failOnThird = false
 	calls = nil
 	rep2, err := pass.Run(context.Background(), "job-1")
@@ -432,5 +432,130 @@ func TestRelevance_ServiceFailurePersistsPreviousAndResumes(t *testing.T) {
 	}
 	if rep2.SkippedScored != 2 || rep2.Scored != 2 {
 		t.Fatalf("reporte inesperado al reanudar: %+v", rep2)
+	}
+}
+
+// Dropped statuses (dropped_irrelevant, dropped_dup) must not leak source_ideas into
+// aggregateSourceIdeas or the relevance prompt; candidate and selected are included.
+func TestAggregateSourceIdeas_ExcludesDropped(t *testing.T) {
+	cand := candRecord("c1", 0, "short_answer", "q live", "r", nil, []string{"idea live"})
+	sel := candRecord("s1", 1, "short_answer", "q sel", "r", nil, []string{"idea selected"})
+	sel.Status = statusSelected
+	dropIrr := candRecord("d1", 2, "short_answer", "q irr", "r", nil, []string{"idea dropped irr"})
+	dropIrr.Status = statusDroppedIrrelevant
+	dropDup := candRecord("d2", 3, "short_answer", "q dup", "r", nil, []string{"idea dropped dup"})
+	dropDup.Status = statusDroppedDup
+
+	records := []m2m.CandidateRecord{cand, sel, dropIrr, dropDup}
+	want := []string{"idea live", "idea selected"}
+	if got := aggregateSourceIdeas(records); !reflect.DeepEqual(got, want) {
+		t.Fatalf("aggregateSourceIdeas = %v, want %v", got, want)
+	}
+
+	var seenIdeas []string
+	judge := &fakeRelevanceJudge{fn: func(req llm.RelevanceRequest) (llm.RelevanceResult, error) {
+		seenIdeas = req.MainIdeas
+		return llm.RelevanceResult{Score: 0.9}, nil
+	}}
+	store := &fakeStore{records: records}
+	if _, err := NewRelevancePass(store, judge, nil, nil, relevanceEng(t), RelevanceConfig{}, &nopLogger{}).Run(context.Background(), "job-1"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !reflect.DeepEqual(seenIdeas, want) {
+		t.Fatalf("prompt MainIdeas = %v, want %v", seenIdeas, want)
+	}
+}
+
+type fixedCause flow.Cause
+
+func (c fixedCause) Cause(context.Context, error) flow.Cause { return flow.Cause(c) }
+
+// In API mode with APICause == nil, an API error must not fall back to LocalCause
+// (which would park the flow as CauseService); instead flow.FromError classifies it
+// as CauseUnknown, retries once (2 attempts), and leaves the candidate unscored.
+func TestRelevance_APIMode_NilAPICauseDoesNotFallbackToLocalCause(t *testing.T) {
+	rec := candRecord("a", 0, "short_answer", "pregunta original corta", "r", nil, []string{"idea"})
+	rec.ChunkID = "chunk-a"
+	store := &fakeStore{records: []m2m.CandidateRecord{rec}}
+
+	localJudge := &fakeRelevanceJudge{fn: constScore(0.9)}
+	apiJudge := &fakeRelevanceJudge{fn: func(llm.RelevanceRequest) (llm.RelevanceResult, error) {
+		return llm.RelevanceResult{}, errors.New("api 502 bad gateway")
+	}}
+	resolver := &fakeChunkResolver{texts: map[string]string{"chunk-a": "chunk sin coincidencia literal"}}
+	eng := RelevanceEngine{
+		Engine:     testReduceEngine(t),
+		Flow:       "material",
+		LocalCause: fixedCause(flow.CauseService),
+		APICause:   nil,
+	}
+
+	pass := NewRelevancePass(store, localJudge, apiJudge, resolver, eng, RelevanceConfig{Mode: relevanceModeAPI}, &nopLogger{})
+	rep, err := pass.Run(context.Background(), "job-1")
+	if err != nil {
+		t.Fatalf("expected no StepStopError when APICause is nil, got: %v", err)
+	}
+	if apiJudge.calls != 2 || localJudge.calls != 0 {
+		t.Fatalf("expected 2 API attempts and 0 local calls, got api=%d local=%d", apiJudge.calls, localJudge.calls)
+	}
+	if rep.Unscored != 1 || rep.Scored != 0 || scoreByID(store)["a"] != nil || statusByID(store)["a"] != statusCandidate {
+		t.Fatalf("expected unscored candidate preserved, rep=%+v score=%v status=%q", rep, scoreByID(store)["a"], statusByID(store)["a"])
+	}
+}
+
+type ctxCheckStore struct {
+	*fakeStore
+	updateCtxErr error
+	hasDeadline  bool
+}
+
+func (s *ctxCheckStore) UpdateCandidates(ctx context.Context, updates []m2m.CandidateUpdate) (int, error) {
+	s.updateCtxErr = ctx.Err()
+	_, s.hasDeadline = ctx.Deadline()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.fakeStore.UpdateCandidates(ctx, updates)
+}
+
+// Canceling ctx right after the last ScoreRelevance completes must not drop the final
+// UpdateCandidates call: final persistence uses context.WithoutCancel with a bounded timeout.
+func TestRelevance_FinalSaveSurvivesContextCancel(t *testing.T) {
+	base := &fakeStore{records: []m2m.CandidateRecord{
+		candRecord("c1", 0, "short_answer", "p1", "r", nil, []string{"idea 1"}),
+		candRecord("c2", 1, "short_answer", "p2", "r", nil, []string{"idea 2"}),
+	}}
+	store := &ctxCheckStore{fakeStore: base}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	completed := 0
+	tr := ollama.NewTranslator(func(context.Context) error { return nil }, nil)
+	eng := RelevanceEngine{
+		Engine: testReduceEngine(t, flow.WithObserver(func(flow.TryEvent) {
+			completed++
+			if completed == 2 {
+				cancel()
+			}
+		})),
+		Flow:       "material",
+		LocalCause: tr,
+		APICause:   tr,
+	}
+	judge := &fakeRelevanceJudge{fn: constScore(0.85)}
+
+	rep, err := NewRelevancePass(store, judge, nil, nil, eng, RelevanceConfig{}, &nopLogger{}).Run(ctx, "job-1")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("expected parent ctx to be canceled before final save")
+	}
+	if store.updateCtxErr != nil || !store.hasDeadline {
+		t.Fatalf("expected non-canceled context with deadline, got err=%v hasDeadline=%v", store.updateCtxErr, store.hasDeadline)
+	}
+	sc := scoreByID(base)
+	if rep.Scored != 2 || sc["c1"] == nil || *sc["c1"] != 0.85 || sc["c2"] == nil || *sc["c2"] != 0.85 {
+		t.Fatalf("expected both scores persisted, rep=%+v scores=%v", rep, sc)
 	}
 }

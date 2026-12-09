@@ -9,12 +9,12 @@ import (
 
 type translator struct{}
 
-// NewTranslator construye un flow.Translator para errores de extracción de PDF.
+// NewTranslator builds a flow.Translator for PDF extraction errors.
 func NewTranslator() flow.Translator {
 	return translator{}
 }
 
-// Cause clasifica los centinelas de PDF inválido como CauseData, cancelación como "" y el resto como CauseUnknown.
+// Cause classifies invalid PDF sentinels as CauseData, cancellation as "", and the rest as CauseUnknown.
 func (translator) Cause(_ context.Context, err error) flow.Cause {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""
