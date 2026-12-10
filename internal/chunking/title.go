@@ -5,9 +5,8 @@ import (
 	"unicode"
 )
 
-// isTitleLine decide si una línea parece un encabezado de sección. Reimplementa
-// (sin importar) la heurística de internal/infrastructure/nlp/fallback para
-// mantener este paquete puro. Reconoce: líneas TODO EN MAYÚSCULAS, numeración
+// isTitleLine decide si una línea parece un encabezado de sección. Reconoce:
+// líneas TODO EN MAYÚSCULAS, numeración
 // (1., 1.2, romanos I., II.…), palabras clave de capítulo/sección/tema/unidad/
 // parte (es-ES e inglés) y líneas cortas sin punto final.
 func isTitleLine(line string) bool {

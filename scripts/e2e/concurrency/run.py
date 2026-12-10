@@ -54,7 +54,11 @@ CASES = {
 BASELINE_NO_CAP_SECONDS = 1023
 
 CLIENT_TIMEOUT_NEEDLE = "Client.Timeout exceeded"
-RETRY_MSG = "Mensaje fallido: se reintenta"
+# The queue is only transport (AR-WORKER.4): there is no retry line. What the window can
+# show is a dead-lettered message (transport) and the engine's own lines (internal/flow).
+DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
+STEP_EXHAUSTED_MSG = "paso agotado"
+FLOW_PARKED_MSG = "flujo aparcado"
 TURN_TAKEN_MSG = "turno de inferencia tomado"
 TURN_RELEASED_MSG = "turno de inferencia soltado"
 SLOW_CALL_TURN_MSG = "turno de inferencia por llamada tras una espera larga"
@@ -154,14 +158,18 @@ def case_c1(case, timeout_min=None):
 
     lines = case.tail.drain()
     expired = [ln for ln in lines if CLIENT_TIMEOUT_NEEDLE in ln]
-    retries = [ln for ln in lines if RETRY_MSG in ln]
+    dead_lines = [ln for ln in lines if DEAD_LETTER_MSG in ln]
     case.check("ninguna llamada al modelo agota su tiempo en la ventana", 0, len(expired),
                evidence=expired[:5])
-    case.check("el consumidor no reintenta ningún mensaje en la ventana", 0, len(retries),
-               evidence=retries[:5])
+    case.check("ningún mensaje va a la cola muerta en la ventana", 0, len(dead_lines),
+               evidence=dead_lines[:5])
     case.check("las tres colas muertas quedan como estaban", dead_before, dead_letter_depths())
 
-    # Written down, never asserted: this is what the model produced (ADR 0048).
+    # Written down, never asserted: this is what the model produced (ADR 0048). The
+    # engine's lines say how many steps ran out of attempts and how many flows parked.
+    case.measure("engine_lines", {
+        "step_exhausted": len([ln for ln in lines if STEP_EXHAUSTED_MSG in ln]),
+        "flow_parked": len([ln for ln in lines if FLOW_PARKED_MSG in ln])})
     case.measure("wall_seconds", wall)
     case.measure("baseline_no_cap", {"seconds": BASELINE_NO_CAP_SECONDS,
                                      "load": "2 PDF cortos y 1 revisión, sin tope (2026-11-25)"})

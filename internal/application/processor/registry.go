@@ -14,14 +14,14 @@ import (
 // edugo-shared has no constant for it (MEJ-18).
 const EventTypeAttemptReviewRequested = "attempt.review_requested"
 
-// ErrMalformedEvent marks an event that cannot be decoded or validated. The classifier
-// treats it as permanent: retrying will not fix it, it goes to the dead-letter queue and
-// the decorator reports it as data if it carries the target id. See classifyError in retry.go.
+// ErrMalformedEvent marks an event that cannot be decoded or validated. Retrying will not
+// fix it: like every handler error, it goes to the dead-letter queue at once, and the
+// decorator (failure_report.go) reports it as data if it carries the target id.
 var ErrMalformedEvent = errors.New("evento attempt.review_requested malformado")
 
 // ErrUnroutableMessage marca un mensaje que el registry no puede enrutar: JSON roto,
-// sin event_type o con un event_type sin processor. Reintentar no lo arregla: el
-// clasificador lo trata como permanente (ver classifyError en retry.go).
+// sin event_type o con un event_type sin processor. Reintentar no lo arregla: va a la
+// cola muerta a la primera, como todo error del handler, y nadie lo avisa.
 var ErrUnroutableMessage = errors.New("mensaje no enrutable")
 
 // Registry mantiene un registro de processors por event type

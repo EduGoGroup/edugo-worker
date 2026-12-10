@@ -24,12 +24,8 @@ github.com/EduGoGroup/edugo-shared/messaging/rabbit v0.900.2 h1:BDVFgfGT7V5WHrh9
 github.com/EduGoGroup/edugo-shared/messaging/rabbit v0.900.2/go.mod h1:M4DnEBQWKn3WbB+Zdtc+6xLt7zA6gFfuo+uzMY2KUJo=
 github.com/EduGoGroup/edugo-shared/metrics v0.900.0 h1:u1gG/A5hwDInaVutNKYuLZ85YuHBxR5+5K1ffx8Oic8=
 github.com/EduGoGroup/edugo-shared/metrics v0.900.0/go.mod h1:k/bWAFzl+pReM6tYNkHPR+PuamCKPTSjpQOgfbnuB/c=
-github.com/EduGoGroup/edugo-shared/resilience/circuitbreaker v0.900.0 h1:7NtRuxPhkONTjru+yKewodEfER8YCBZrV3KeijuIPzY=
-github.com/EduGoGroup/edugo-shared/resilience/circuitbreaker v0.900.0/go.mod h1:ZER73By9sjmI9AaPzBl6PDI4fkq5/td+N5EMNi6/aFg=
 github.com/EduGoGroup/edugo-shared/resilience/ratelimiter v0.900.0 h1:ZyCrqYBAsZ6lXjWppRo9CMe3NkGItv0Bt8hcz1srRTc=
 github.com/EduGoGroup/edugo-shared/resilience/ratelimiter v0.900.0/go.mod h1:YYjffSb5cneUSZUdqop1HL1KBaA9Wua/iDD4F642NPU=
-github.com/EduGoGroup/edugo-shared/resilience/retry v0.900.0 h1:nBjDM4829ebcaw/J+pIT7zgvuQ6UKFsmT/SrqZUfLcM=
-github.com/EduGoGroup/edugo-shared/resilience/retry v0.900.0/go.mod h1:/c7SVJWKrL3UlcwvEUclm4Gd3SLmMTb0olufkiwjHVY=
 github.com/EduGoGroup/edugo-shared/testing v0.900.0 h1:/WoHCIjx+c+md9frOBiFb3Y+dpn4WWy3pwGmx2XvUdQ=
 github.com/EduGoGroup/edugo-shared/testing v0.900.0/go.mod h1:P775Rx+ZE71gcZDpD+SS/t1H5Ny9z/H/fnEIcsF9IYU=
 github.com/EduGoGroup/edugo-shared/textmatch v0.900.1 h1:+p04YQat8wzVq+V+EkBGN5OfHWq08Nq6HW7izULx5ps=

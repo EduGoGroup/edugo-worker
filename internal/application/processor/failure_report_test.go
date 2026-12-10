@@ -62,8 +62,9 @@ func materialBody() []byte {
 	return b
 }
 
-// TestFailureReport_Decision: el aviso solo sale cuando el mensaje va a morir, con la
-// clase que corresponde, y nunca cambia el error devuelto.
+// TestFailureReport_Decision: every handler error is the message's death (the transport
+// never retries), so the report goes out with its class and never changes the returned
+// error: a malformed event is data, any other error is service.
 func TestFailureReport_Decision(t *testing.T) {
 	transient := errors.New("modelo caído: timeout")
 	quality := fmt.Errorf("revisando answer a1: %w", llm.ErrLLMQuality)
@@ -71,34 +72,32 @@ func TestFailureReport_Decision(t *testing.T) {
 		name      string
 		body      []byte
 		err       error
-		last      bool
 		want      *m2m.FailureReportRequest
 		reportErr error
 	}{
-		{name: "éxito no avisa", body: reviewBody("att-1"), err: nil, last: true},
+		{name: "éxito no avisa", body: reviewBody("att-1"), err: nil},
 		{name: "revisión permanente avisa data", body: reviewBody("att-1"), err: fmt.Errorf("%w: x", ErrMalformedEvent),
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetAttempt, TargetID: "att-1",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseData}},
 		{name: "preparación ilegible avisa data", body: prepBody("q-1"), err: fmt.Errorf("%w: evento question.prep_requested", ErrMalformedEvent),
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetQuestion, TargetID: "q-1",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseData}},
-		{name: "revisión en el último reintento avisa service", body: reviewBody("att-2"), err: transient, last: true,
+		{name: "revisión con otro error avisa service", body: reviewBody("att-2"), err: transient,
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetAttempt, TargetID: "att-2",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseService}},
-		{name: "bucle de repetición en la revisión que muere es service", body: reviewBody("att-3"), err: quality, last: true,
+		{name: "bucle de repetición en la revisión que muere es service", body: reviewBody("att-3"), err: quality,
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetAttempt, TargetID: "att-3",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseService}},
-		{name: "preparación en el último reintento avisa service", body: prepBody("q-2"), err: transient, last: true,
+		{name: "preparación con otro error avisa service", body: prepBody("q-2"), err: transient,
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetQuestion, TargetID: "q-2",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseService}},
-		{name: "reintento intermedio no avisa", body: reviewBody("att-4"), err: transient, last: false},
 		{name: "material permanente no avisa", body: materialBody(), err: fmt.Errorf("%w: x", ErrMalformedEvent)},
-		{name: "material en el último reintento no avisa", body: materialBody(), err: transient, last: true},
+		{name: "material con otro error no avisa", body: materialBody(), err: transient},
 		{name: "JSON roto no avisa", body: []byte(`{"broken": `), err: fmt.Errorf("%w: decode", ErrUnroutableMessage)},
 		{name: "tipo desconocido no avisa", body: []byte(`{"event_type":"x.y","payload":{"attempt_id":"att-9"}}`),
 			err: fmt.Errorf("%w: no processor", ErrUnroutableMessage)},
 		{name: "sin id no avisa", body: reviewBody(""), err: fmt.Errorf("%w: x", ErrMalformedEvent)},
-		{name: "el aviso que falla no cambia el error", body: reviewBody("att-5"), err: transient, last: true,
+		{name: "el aviso que falla no cambia el error", body: reviewBody("att-5"), err: transient,
 			reportErr: errors.New("learning caído"),
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetAttempt, TargetID: "att-5",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseService}},
@@ -106,9 +105,7 @@ func TestFailureReport_Decision(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rep := &recordingReporter{err: tc.reportErr}
-			last := tc.last
-			h := NewFailureReportingProcessor(fixedProcessor{err: tc.err}, rep, newTestLogger()).
-				WithLastAttempt(func(context.Context) bool { return last })
+			h := NewFailureReportingProcessor(fixedProcessor{err: tc.err}, rep, newTestLogger())
 
 			got := h.Process(context.Background(), tc.body)
 			if got != tc.err { // el mismo valor, no un envoltorio
@@ -140,8 +137,7 @@ func TestFailureReport_Decision(t *testing.T) {
 func TestFailureReport_DetachedContextAndCappedText(t *testing.T) {
 	rep := &recordingReporter{}
 	long := errors.New(strings.Repeat("ñ", 2000))
-	h := NewFailureReportingProcessor(fixedProcessor{err: long}, rep, newTestLogger()).
-		WithLastAttempt(func(context.Context) bool { return true })
+	h := NewFailureReportingProcessor(fixedProcessor{err: long}, rep, newTestLogger())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -163,8 +159,7 @@ func TestFailureReport_DetachedContextAndCappedText(t *testing.T) {
 // Without reporter the decorator only passes the error through.
 func TestFailureReport_NilReporter(t *testing.T) {
 	want := errors.New("x")
-	h := NewFailureReportingProcessor(fixedProcessor{err: want}, nil, newTestLogger()).
-		WithLastAttempt(func(context.Context) bool { return true })
+	h := NewFailureReportingProcessor(fixedProcessor{err: want}, nil, newTestLogger())
 	if got := h.Process(context.Background(), reviewBody("att-1")); got != want {
 		t.Fatalf("got %v", got)
 	}

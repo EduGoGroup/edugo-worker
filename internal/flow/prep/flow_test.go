@@ -454,9 +454,6 @@ func TestFlow_MalformedEvent(t *testing.T) {
 		if !errors.Is(err, ErrMalformedPrepEvent) || !errors.Is(err, processor.ErrMalformedEvent) {
 			t.Errorf("%s: se esperaba ErrMalformedPrepEvent (y ErrMalformedEvent), salió %v", name, err)
 		}
-		if !processor.IsPermanent(err) {
-			t.Errorf("%s: el evento ilegible es permanente", name)
-		}
 	}
 	if _, _, _, events := r.learning.snapshot(); len(events) != 0 {
 		t.Errorf("un evento ilegible no toca learning: %v", events)

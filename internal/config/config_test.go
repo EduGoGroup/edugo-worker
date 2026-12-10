@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	rabbit "github.com/EduGoGroup/edugo-shared/messaging/rabbit"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -215,33 +216,6 @@ func TestGetHealthConfigWithDefaults_SinConfiguracion(t *testing.T) {
 	assert.Equal(t, 3*time.Second, result.Timeouts.RabbitMQ, "RabbitMQ timeout por defecto debería ser 3s")
 }
 
-func TestCircuitBreakerConfig_GetWithDefaults_ConValoresConfigurados(t *testing.T) {
-	cb := CircuitBreakerConfig{
-		MaxFailures:      10,
-		Timeout:          120 * time.Second,
-		MaxRequests:      5,
-		SuccessThreshold: 3,
-	}
-
-	result := cb.GetWithDefaults()
-
-	assert.Equal(t, uint32(10), result.MaxFailures)
-	assert.Equal(t, 120*time.Second, result.Timeout)
-	assert.Equal(t, uint32(5), result.MaxRequests)
-	assert.Equal(t, uint32(3), result.SuccessThreshold)
-}
-
-func TestCircuitBreakerConfig_GetWithDefaults_SinConfiguracion(t *testing.T) {
-	cb := CircuitBreakerConfig{}
-
-	result := cb.GetWithDefaults()
-
-	assert.Equal(t, uint32(5), result.MaxFailures, "MaxFailures por defecto debería ser 5")
-	assert.Equal(t, 60*time.Second, result.Timeout, "Timeout por defecto debería ser 60s")
-	assert.Equal(t, uint32(1), result.MaxRequests, "MaxRequests por defecto debería ser 1")
-	assert.Equal(t, uint32(2), result.SuccessThreshold, "SuccessThreshold por defecto debería ser 2")
-}
-
 func TestValidate_ConfiguracionCompleta(t *testing.T) {
 	cfg := &Config{
 		Messaging: MessagingConfig{
@@ -263,203 +237,39 @@ func TestValidate_SinRabbitMQURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "RABBITMQ_URL is required")
 }
 
-// Tests para GetActiveNLPConfig
-
-func TestGetActiveNLPConfig_OpenAI_ConfiguracionEspecifica(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "openai",
-			OpenAI: OpenAIConfig{
-				APIKey:      "sk-openai-test-key",
-				Model:       "gpt-4-turbo-preview",
-				MaxTokens:   8000,
-				Temperature: 0.5,
-				Timeout:     45 * time.Second,
-				BaseURL:     "https://api.openai.com/v1",
-			},
-		},
+// TestDLQConfig_NoRetries: the queue is only transport. Whatever the dead-letter
+// configuration says, the shared consumer gets zero retries and no backoff.
+func TestDLQConfig_NoRetries(t *testing.T) {
+	cases := map[string]DLQConfig{
+		"zero value": {},
+		"defaults":   (&Config{}).GetDeadLetterConfigWithDefaults(),
+		"custom":     {Enabled: true, DLXExchange: "custom_dlx", DLXRoutingKey: "custom.dlq"},
 	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-openai-test-key", apiKey)
-	assert.Equal(t, "gpt-4-turbo-preview", model)
-	assert.Equal(t, 8000, maxTokens)
-	assert.Equal(t, 0.5, temperature)
-	assert.Equal(t, 45*time.Second, timeout)
-	assert.Equal(t, "https://api.openai.com/v1", baseURL)
+	for name, cfg := range cases {
+		got := cfg.ToShared()
+		if got.MaxRetries != 0 {
+			t.Errorf("%s: ToShared().MaxRetries = %d, want 0", name, got.MaxRetries)
+		}
+		// Whole-struct equality: no delay, no backoff and nothing else set either.
+		want := rabbit.DLQConfig{Enabled: cfg.Enabled, DLXExchange: cfg.DLXExchange, DLXRoutingKey: cfg.DLXRoutingKey}
+		if got != want {
+			t.Errorf("%s: ToShared() = %+v, want %+v", name, got, want)
+		}
+	}
 }
 
-func TestGetActiveNLPConfig_OpenAI_FallbackConfiguracionGeneral(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "openai",
-			// Configuración específica vacía, usa fallback
-			APIKey:      "sk-fallback-key",
-			Model:       "gpt-4",
-			MaxTokens:   4000,
-			Temperature: 0.7,
-			Timeout:     30 * time.Second,
-		},
+// TestDeadLetterConfigWithDefaults: an empty configuration enables the dead-letter queue
+// and names it after the review lane; explicit names survive.
+func TestDeadLetterConfigWithDefaults(t *testing.T) {
+	got := (&Config{}).GetDeadLetterConfigWithDefaults()
+	want := DLQConfig{Enabled: true, DLXExchange: "edugo_dlx", DLXRoutingKey: "edugo.attempt.review_requested.dlq"}
+	if got != want {
+		t.Errorf("defaults = %+v, want %+v", got, want)
 	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-fallback-key", apiKey)
-	assert.Equal(t, "gpt-4", model)
-	assert.Equal(t, 4000, maxTokens)
-	assert.Equal(t, 0.7, temperature)
-	assert.Equal(t, 30*time.Second, timeout)
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_OpenAI_ConDefaults(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "openai",
-			OpenAI: OpenAIConfig{
-				APIKey: "sk-test-key",
-				// Todos los demás valores en cero, deberían aplicarse defaults
-			},
-		},
+	cfg := &Config{}
+	cfg.Messaging.RabbitMQ.DLQ = DLQConfig{DLXExchange: "x_dlx", DLXRoutingKey: "x.dlq"}
+	got = cfg.GetDeadLetterConfigWithDefaults()
+	if !got.Enabled || got.DLXExchange != "x_dlx" || got.DLXRoutingKey != "x.dlq" {
+		t.Errorf("explicit names must survive: %+v", got)
 	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-test-key", apiKey)
-	assert.Equal(t, "gpt-4-turbo-preview", model, "Debería usar modelo por defecto para OpenAI")
-	assert.Equal(t, 4096, maxTokens, "Debería usar maxTokens por defecto")
-	assert.Equal(t, 0.7, temperature, "Debería usar temperature por defecto")
-	assert.Equal(t, 30*time.Second, timeout, "Debería usar timeout por defecto")
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_Anthropic_ConfiguracionEspecifica(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "anthropic",
-			Anthropic: AnthropicConfig{
-				APIKey:      "sk-ant-test-key",
-				Model:       "claude-3-opus-20240229",
-				MaxTokens:   8192,
-				Temperature: 0.3,
-				Timeout:     60 * time.Second,
-			},
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-ant-test-key", apiKey)
-	assert.Equal(t, "claude-3-opus-20240229", model)
-	assert.Equal(t, 8192, maxTokens)
-	assert.Equal(t, 0.3, temperature)
-	assert.Equal(t, 60*time.Second, timeout)
-	assert.Equal(t, "", baseURL, "Anthropic no usa baseURL")
-}
-
-func TestGetActiveNLPConfig_Anthropic_FallbackConfiguracionGeneral(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "anthropic",
-			// Configuración específica vacía, usa fallback
-			APIKey:      "sk-fallback-key",
-			Model:       "claude-3-haiku-20240307",
-			MaxTokens:   2000,
-			Temperature: 0.8,
-			Timeout:     20 * time.Second,
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-fallback-key", apiKey)
-	assert.Equal(t, "claude-3-haiku-20240307", model)
-	assert.Equal(t, 2000, maxTokens)
-	assert.Equal(t, 0.8, temperature)
-	assert.Equal(t, 20*time.Second, timeout)
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_Anthropic_ConDefaults(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "anthropic",
-			Anthropic: AnthropicConfig{
-				APIKey: "sk-ant-key",
-				// Todos los demás valores en cero
-			},
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "sk-ant-key", apiKey)
-	assert.Equal(t, "claude-3-sonnet-20240229", model, "Debería usar modelo por defecto para Anthropic")
-	assert.Equal(t, 4096, maxTokens)
-	assert.Equal(t, 0.7, temperature)
-	assert.Equal(t, 30*time.Second, timeout)
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_Mock_UsaConfiguracionGeneral(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider:    "mock",
-			APIKey:      "mock-key",
-			Model:       "mock-model",
-			MaxTokens:   1000,
-			Temperature: 0.9,
-			Timeout:     10 * time.Second,
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "mock-key", apiKey)
-	assert.Equal(t, "mock-model", model)
-	assert.Equal(t, 1000, maxTokens)
-	assert.Equal(t, 0.9, temperature)
-	assert.Equal(t, 10*time.Second, timeout)
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_ProviderDesconocido_UsaConfiguracionGeneral(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider:    "unknown-provider",
-			APIKey:      "test-key",
-			Model:       "test-model",
-			MaxTokens:   500,
-			Temperature: 0.1,
-			Timeout:     5 * time.Second,
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "test-key", apiKey)
-	assert.Equal(t, "test-model", model)
-	assert.Equal(t, 500, maxTokens)
-	assert.Equal(t, 0.1, temperature)
-	assert.Equal(t, 5*time.Second, timeout)
-	assert.Equal(t, "", baseURL)
-}
-
-func TestGetActiveNLPConfig_SinConfiguracion_AplicaDefaults(t *testing.T) {
-	cfg := &Config{
-		NLP: NLPConfig{
-			Provider: "openai",
-			// Ninguna configuración, todos valores en cero
-		},
-	}
-
-	apiKey, model, maxTokens, temperature, timeout, baseURL := cfg.GetActiveNLPConfig()
-
-	assert.Equal(t, "", apiKey, "APIKey vacío es válido")
-	assert.Equal(t, "gpt-4-turbo-preview", model, "Debería aplicar modelo por defecto")
-	assert.Equal(t, 4096, maxTokens, "Debería aplicar maxTokens por defecto")
-	assert.Equal(t, 0.7, temperature, "Debería aplicar temperature por defecto")
-	assert.Equal(t, 30*time.Second, timeout, "Debería aplicar timeout por defecto")
-	assert.Equal(t, "", baseURL)
 }

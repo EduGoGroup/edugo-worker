@@ -1,7 +1,6 @@
 // Package api implementa llm.LLMProvider contra un proveedor de LLM por API
-// (variante "api" de D-039.3). Implementa Anthropic (Claude) de forma completa y
-// deja Gemini como stub explícito: la interfaz no cambia cuando se complete
-// (decisión de costo/calidad diferida al encender 040/041, design 039 §6).
+// (variante "api" de D-039.3). Implementa Anthropic (Claude); otro proveedor falla
+// al construir.
 //
 // Credenciales/URL/modelo entran por Config (inyectado desde bootstrap/config);
 // el provider NUNCA lee env directo (D-039.3).
@@ -22,11 +21,8 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// Proveedores soportados por el campo Config.Provider.
-const (
-	ProviderAnthropic = "anthropic"
-	ProviderGemini    = "gemini"
-)
+// ProviderAnthropic is the only provider Config.Provider supports.
+const ProviderAnthropic = "anthropic"
 
 const (
 	defaultAnthropicBaseURL = "https://api.anthropic.com"
@@ -36,11 +32,11 @@ const (
 
 // Config configura el provider por API.
 type Config struct {
-	// Provider selecciona el backend: "anthropic" o "gemini".
+	// Provider selecciona el backend: solo "anthropic".
 	Provider string
 	// APIKey es la credencial del proveedor (Secret Manager en cloud).
 	APIKey string
-	// Model a usar (ej. "claude-sonnet-5", "gemini-2.0-flash").
+	// Model a usar (ej. "claude-sonnet-5").
 	Model string
 	// BaseURL opcional (default por proveedor). Útil para tests/proxies.
 	BaseURL string
@@ -67,11 +63,8 @@ func New(cfg Config) (*Provider, error) {
 		if cfg.BaseURL == "" {
 			cfg.BaseURL = defaultAnthropicBaseURL
 		}
-	case ProviderGemini:
-		// Stub: se acepta la construcción para no bloquear el wiring, pero las
-		// llamadas devuelven error claro hasta que se implemente.
 	default:
-		return nil, fmt.Errorf("proveedor LLM API no soportado: %q (soportados: %q, %q)", cfg.Provider, ProviderAnthropic, ProviderGemini)
+		return nil, fmt.Errorf("proveedor LLM API no soportado: %q (soportado: %q)", cfg.Provider, ProviderAnthropic)
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second
@@ -251,8 +244,6 @@ func (p *Provider) complete(ctx context.Context, prompt string) (string, error) 
 	switch p.cfg.Provider {
 	case ProviderAnthropic:
 		return p.completeAnthropic(ctx, prompt)
-	case ProviderGemini:
-		return "", fmt.Errorf("provider gemini aún no implementado (039 F4 entrega anthropic; gemini se completa al encender 040/041)")
 	default:
 		return "", fmt.Errorf("proveedor no soportado: %q", p.cfg.Provider)
 	}

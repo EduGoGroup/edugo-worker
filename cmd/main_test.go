@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
-	rabbit "github.com/EduGoGroup/edugo-shared/messaging/rabbit"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
 )
 
@@ -25,11 +24,9 @@ func TestBuildLaneConsumerConfig(t *testing.T) {
 
 	cfg := &config.Config{}
 	queuesCfg := cfg.GetQueuesConfigWithDefaults()
-	baseDLQ := rabbit.DLQConfig{
-		Enabled:       true,
-		MaxRetries:    3,
-		DLXExchange:   "edugo_dlx",
-		DLXRoutingKey: "review.dlq",
+	baseDLQ := cfg.GetDeadLetterConfigWithDefaults().ToShared()
+	if baseDLQ.MaxRetries != 0 || !baseDLQ.Enabled {
+		t.Fatalf("base DLQ = %+v, want enabled and MaxRetries 0", baseDLQ)
 	}
 
 	specs := defaultLaneSpecs(queuesCfg, baseDLQ)
@@ -71,11 +68,11 @@ func TestBuildLaneConsumerConfig(t *testing.T) {
 		if got.DLQ.DLXRoutingKey != queuesCfg.MaterialAssessmentDLQName() {
 			t.Errorf("material DLQ.DLXRoutingKey = %q, want %q", got.DLQ.DLXRoutingKey, queuesCfg.MaterialAssessmentDLQName())
 		}
-		if baseDLQ.MaxRetries != 3 {
-			t.Errorf("baseDLQ.MaxRetries was mutated to %d, want 3", baseDLQ.MaxRetries)
+		if baseDLQ.DLXRoutingKey != "edugo.attempt.review_requested.dlq" {
+			t.Errorf("baseDLQ.DLXRoutingKey was mutated to %q", baseDLQ.DLXRoutingKey)
 		}
-		if got.IsPermanent == nil || got.OnRetry == nil || got.OnDeadLetter == nil {
-			t.Fatalf("expected all consumer hooks attached: %+v", got)
+		if got.IsPermanent == nil || got.OnRetry != nil || got.OnDeadLetter == nil {
+			t.Fatalf("expected the transport hooks and no retry hook: %+v", got)
 		}
 		if got.IsPermanent(nil) {
 			t.Error("IsPermanent(nil) = true, want false")
@@ -102,11 +99,11 @@ func TestBuildLaneConsumerConfig(t *testing.T) {
 		if got.DLQ.MaxRetries != 0 || got.DLQ.DLXRoutingKey != spec.dlxKey {
 			t.Fatalf("prep DLQ = %+v, want MaxRetries 0 and its own routing key", got.DLQ)
 		}
-		if baseDLQ.MaxRetries != 3 {
-			t.Errorf("baseDLQ.MaxRetries was mutated to %d, want 3", baseDLQ.MaxRetries)
+		if baseDLQ.DLXRoutingKey != "edugo.attempt.review_requested.dlq" {
+			t.Errorf("baseDLQ.DLXRoutingKey was mutated to %q", baseDLQ.DLXRoutingKey)
 		}
-		if got.IsPermanent == nil || got.OnRetry == nil || got.OnDeadLetter == nil {
-			t.Fatalf("expected all consumer hooks attached: %+v", got)
+		if got.IsPermanent == nil || got.OnRetry != nil || got.OnDeadLetter == nil {
+			t.Fatalf("expected the transport hooks and no retry hook: %+v", got)
 		}
 		if got.IsPermanent(nil) {
 			t.Error("IsPermanent(nil) = true, want false")

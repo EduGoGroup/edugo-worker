@@ -103,7 +103,7 @@ func main() {
 		prefetchCount = 5
 	}
 
-	dlqCfg := cfg.GetDLQConfigWithDefaults().ToShared()
+	dlqCfg := cfg.GetDeadLetterConfigWithDefaults().ToShared()
 	resubscribeCfg, err := cfg.Messaging.RabbitMQ.Resubscribe.Settings()
 	if err != nil {
 		log.Fatal("❌ Configuración rabbitmq.resubscribe inválida:", err)
@@ -179,8 +179,7 @@ func main() {
 		"prep_queue", prepQueue,
 		"material_queue", materialQueue,
 		"prefetch_count", prefetchCount,
-		"dlq_enabled", dlqCfg.Enabled,
-		"max_retries", dlqCfg.MaxRetries)
+		"dlq_enabled", dlqCfg.Enabled)
 
 	// 7b. Planificador del rescate (HU-IA.6): cada ai_rescue.sweep_interval pide el
 	// barrido a learning. Con ai_rescue.enabled=false no arranca; con la puerta local
@@ -280,25 +279,19 @@ func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []
 	}
 }
 
-// buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration.
-// The three lanes (material, review and prep) delegate retries to the flow engine, so
-// RabbitMQ never retries (MaxRetries=0) and dead-letters any handler error immediately
-// via WithTransportHooks.
+// buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration. The queue
+// is only transport: the flows retry on the engine, so RabbitMQ never retries (MaxRetries
+// is 0 from config.DLQConfig.ToShared) and dead-letters any handler error at once via
+// WithTransportHooks.
 func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DLQConfig, log logger.Logger) rabbit.ConsumerConfig {
 	laneDLQ := baseDLQ
 	laneDLQ.DLXRoutingKey = spec.dlxKey
-	consumerCfg := rabbit.ConsumerConfig{
+	return bootstrap.WithTransportHooks(rabbit.ConsumerConfig{
 		Name:          spec.consumerName,
 		AutoAck:       false,
 		PrefetchCount: prefetchCount,
 		DLQ:           laneDLQ,
-	}
-	if spec.name == "material" || spec.name == "review" || spec.name == "prep" {
-		laneDLQ.MaxRetries = 0
-		consumerCfg.DLQ = laneDLQ
-		return bootstrap.WithTransportHooks(consumerCfg, log)
-	}
-	return bootstrap.WithFailureHooks(consumerCfg, log)
+	}, log)
 }
 
 // setupRabbitMQ configures exchanges, queue and bindings.
@@ -319,7 +312,7 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 func setupRabbitMQ(ch *amqp.Channel, cfg *config.Config) error {
 	exchanges := cfg.GetExchangesConfigWithDefaults()
 	queues := cfg.GetQueuesConfigWithDefaults()
-	dlq := cfg.GetDLQConfigWithDefaults()
+	dlq := cfg.GetDeadLetterConfigWithDefaults()
 
 	// Declarar exchange de materiales (solo declaración; sin cola/consumer — plan 041).
 	if err := ch.ExchangeDeclare(

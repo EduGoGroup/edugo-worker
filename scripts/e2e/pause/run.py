@@ -4,7 +4,7 @@
 Runs against the LOCAL environment (`make -C EduBack up-local`), enforced by `e2e_env.py`:
 - `PZ1,PZ2` (must run together): puts a loopback proxy in front of the worker's Ollama
   (`EDUGO_PAUSE_UPSTREAM`, default `EDUGO_OLLAMA_URL`), closes its port while seeding two
-  local-mode review attempts and a short PDF, verifies zero retries / dead-letters over
+  local-mode review attempts and a short PDF, verifies that no step is exhausted and nothing is dead-lettered over
   90 s (`PZ1`, no model), then reopens the proxy and waits for completion (`PZ2`, model).
 - `PZ3` (`--no-model`): closes the RabbitMQ connection serving `edugo-worker-material` via
   the management API, asserts resubscription in < 60 s and zero dead-letter changes.
@@ -71,7 +71,9 @@ PAUSED_MSG = "inferencia local pausada: Ollama no responde"
 RESUMED_MSG = "inferencia local reanudada: Ollama responde"
 SUB_LOST_MSG = "suscripción de carril perdida; se volverá a suscribir"
 SUB_RESTORED_MSG = "suscripción de carril restablecida"
-RETRY_MSG = "Mensaje fallido: se reintenta"
+# The queue is only transport (AR-WORKER.4): there is no retry line. While the gate is
+# closed no step runs, so the engine (internal/flow) must not exhaust any.
+STEP_EXHAUSTED_MSG = "paso agotado"
 DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
 
 HOP_BY_HOP_HEADERS = frozenset({
@@ -385,10 +387,10 @@ def run_pz1_pz2(run_dir, timeout_min=None):
         time.sleep(cfg1["pause_seconds"])
 
         lines = case1.tail.drain()
-        retries = [ln for ln in lines if RETRY_MSG in ln]
+        exhausted = [ln for ln in lines if STEP_EXHAUSTED_MSG in ln]
         dead_lines = [ln for ln in lines if DEAD_LETTER_MSG in ln]
-        case1.check(f"cero líneas «{RETRY_MSG}» durante {cfg1['pause_seconds']} s",
-                    0, len(retries), evidence=retries[:5])
+        case1.check(f"cero líneas «{STEP_EXHAUSTED_MSG}» durante {cfg1['pause_seconds']} s",
+                    0, len(exhausted), evidence=exhausted[:5])
         case1.check(f"cero líneas «{DEAD_LETTER_MSG}» durante {cfg1['pause_seconds']} s",
                     0, len(dead_lines), evidence=dead_lines[:5])
         case1.check("las tres colas muertas quedan como estaban",

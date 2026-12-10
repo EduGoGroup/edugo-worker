@@ -18,7 +18,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/health"
 	httpInfra "github.com/EduGoGroup/edugo-worker/internal/infrastructure/http"
 	workermetrics "github.com/EduGoGroup/edugo-worker/internal/infrastructure/metrics"
-	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/nlp"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	llmapi "github.com/EduGoGroup/edugo-worker/internal/llm/api"
@@ -74,7 +73,6 @@ type ResourceBuilder struct {
 
 	// Servicios de infraestructura externa
 	pdfExtractor pdf.Extractor
-	nlpClient    nlp.Client
 
 	// Recursos de aplicación
 	authClient             *client.AuthClient
@@ -441,7 +439,7 @@ func buildAPIProvider(cfg config.LLMAPIConfig, limiter *inferencecap.Limiter) (l
 	})
 }
 
-// WithInfrastructure configura los servicios de infraestructura externa (PDF, NLP).
+// WithInfrastructure configura los servicios de infraestructura externa (PDF).
 //
 // El storage (S3/MinIO) se retiró del bootstrap (bug 0040): ningún processor lo
 // consume tras la dieta del plan 037 y su validación de bucket (HeadBucket) mataba
@@ -469,14 +467,6 @@ func (b *ResourceBuilder) WithInfrastructure() *ResourceBuilder {
 		return b
 	}
 	b.pdfExtractor = pdfExtractor
-
-	// Crear cliente NLP
-	nlpClient, err := factory.CreateNLPClient()
-	if err != nil {
-		b.err = fmt.Errorf("failed to create NLP client: %w", err)
-		return b
-	}
-	b.nlpClient = nlpClient
 
 	b.logger.Info("✅ Infrastructure services initialized successfully")
 	return b

@@ -31,8 +31,8 @@ NO_PENDING_MSG = "review sin pendientes"
 TEACHER_FLOW_MSG = "review completada, flujo teacher/short_answer: release-claim (sin finalize)"
 DIRECT_MSG = "attempt finalizado (flow direct)"
 HANDLER_ERROR_MSG = "Error procesando evento"
-# The two lines of internal/bootstrap/consumer_hooks.go (HU-IA.3).
-RETRY_MSG = "Mensaje fallido: se reintenta"
+# The line of internal/bootstrap/consumer_hooks.go: the queue is only transport, so a
+# handler error dead-letters at once and there is no retry line (AR-WORKER.4).
 DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
 # The rescue (HU-IA.6): internal/application/processor/failure_report.go and
 # internal/application/rescue/sweeper.go.
@@ -690,8 +690,8 @@ def case_r12b(case):
                 for r in rows}
     case.measure("verdict_lines_per_answer", verdicts)
     case.measure("resumed_only_missing", all(n <= 1 for n in verdicts.values()))
-    case.check("ningún reintento del transporte", 0,
-               len(case.tail.grep(RETRY_MSG, "queue=" + c.REVIEW_QUEUE)))
+    case.check("log: ninguna línea de cola muerta en la cola de revisión", 0,
+               len(case.tail.grep(DEAD_LETTER_MSG, "queue=" + c.REVIEW_QUEUE)))
     case.check("nada en la cola muerta de revisión", 0,
                len(c.find_messages(c.dlq(c.REVIEW_QUEUE), attempt_id, 500)))
     case.check("al final no queda ninguna respuesta pending", [],
@@ -713,10 +713,22 @@ def case_r13(case):
     unknown = json.dumps({"event_id": str(uuid.uuid4()), "event_type": unknown_type,
                           "event_version": "1.0", "timestamp": c.now_iso(), "payload": {}})
     broken = '{"broken_' + suffix + '": '
+    # The third message is readable: a review of an attempt that does not exist. The flow
+    # handles it (the engine closes the run and the message is acked), so it must not
+    # reach the dead-letter queue: only the unreadable goes there.
+    ghost_attempt = str(uuid.uuid4())
+    ghost = json.dumps({
+        "event_id": str(uuid.uuid4()), "event_type": "attempt.review_requested",
+        "event_version": "1.0", "timestamp": c.now_iso(),
+        "payload": {"attempt_id": ghost_attempt, "assessment_id": exam["assessment_id"],
+                    "school_id": actors["school"],
+                    "answers": [{"answer_id": str(uuid.uuid4()), "question_type": "open_ended"}]}})
     case.ids["suffix"] = suffix
+    case.ids["ghost_attempt_id"] = ghost_attempt
     t0 = time.time()
     c.publish(c.REVIEW_QUEUE, unknown)
     c.publish(c.REVIEW_QUEUE, broken)
+    c.publish(c.REVIEW_QUEUE, ghost)
     # The probe: creating a question makes learning publish a real message meanwhile.
     probe = f.add_question(actors, exam["assessment_id"], cfg["probe_question"])
     case.ids["probe_question_id"] = probe["id"]
@@ -752,15 +764,25 @@ def case_r13(case):
     broken_lines, _ = error_times(case, "invalid message format")
     case.check("JSON roto: una sola ejecución fallida", 1, len(broken_lines),
                evidence=broken_lines[-1] if broken_lines else None)
-    # Each poison message leaves one dead-letter line in the worker log, and no retry line.
+    # Each poison message leaves one dead-letter line in the worker log. The line no
+    # longer carries the retry fields: the transport never retries.
     dead_lines = case.tail.grep(DEAD_LETTER_MSG, "reason=permanent")
     case.check("log: una línea de envío a la cola muerta por mensaje", 2, len(dead_lines),
                evidence=dead_lines[-1] if dead_lines else None)
-    case.check("log: ninguna línea de reintento", 0, len(case.tail.grep(RETRY_MSG, "queue=" + c.REVIEW_QUEUE)))
+    case.check("log: la línea de la cola muerta no trae campos de reintento", [],
+               [ln for ln in dead_lines if "max_retries=" in ln or "backoff=" in ln])
     case.check("el worker sigue vivo", True, c.worker_alive())
     case.check("la cola de revisión queda vacía", True, c.wait_queue_empty(c.REVIEW_QUEUE, 60))
-    case.note("los dos mensajes de prueba quedan en la cola muerta de revisión (sufijo "
-              + suffix + "); la evaluación de la sonda queda en borrador")
+    ghost_lines = case.tail.grep("attempt_id=" + ghost_attempt)
+    case.check("mensaje legible de un intento que no existe: el flujo lo atiende", True,
+               bool(ghost_lines), evidence=ghost_lines[-1] if ghost_lines else None)
+    case.check("mensaje legible de un intento que no existe: no llega a la cola muerta", 0,
+               len(c.find_messages(c.dlq(c.REVIEW_QUEUE), ghost_attempt, 500)))
+    case.check("log: sigue habiendo dos líneas de cola muerta, las de lo ilegible", 2,
+               len(case.tail.grep(DEAD_LETTER_MSG, "queue=" + c.REVIEW_QUEUE)))
+    case.note("los dos mensajes ilegibles quedan en la cola muerta de revisión (sufijo "
+              + suffix + "); la evaluación de la sonda queda en borrador y el intento inventado "
+              + ghost_attempt + " puede dejar un aviso en learning")
 
 
 def wait_min_age(case, attempt_id, min_age_seconds):

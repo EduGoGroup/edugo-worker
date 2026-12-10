@@ -223,7 +223,7 @@ func TestReviewCalls_TemperatureOverrideAndRaw(t *testing.T) {
 	srv := capturingServer(t, `{"verdict":"Correct","score":0.3,"feedback":"ok"}`, &bodies)
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m"})
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 
 	res, err := p.CheckCriterion(context.Background(), llm.CriterionCheckRequest{})
 	if err != nil {
@@ -339,7 +339,7 @@ func TestGenerate_SeedOnlyOnMaterialRetry(t *testing.T) {
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: defaultOutputCaps(t)})
 	ctx := context.Background()
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 
 	options := func(from int) []map[string]any {
 		out := make([]map[string]any, 0, len(bodies)-from)
@@ -615,7 +615,7 @@ func TestPrepareQuestion_TemperatureOverride(t *testing.T) {
 	srv := capturingServer(t, `{"version":1}`, &bodies)
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m"})
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 
 	if _, err := p.PrepareQuestion(context.Background(), llm.PrepRequest{}); err != nil {
 		t.Fatal(err)
