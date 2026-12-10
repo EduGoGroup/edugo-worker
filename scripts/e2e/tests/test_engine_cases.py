@@ -72,7 +72,7 @@ class LogTailRestartTest(unittest.TestCase):
         """The new log keeps make's banner and outgrows the old offset before any poll."""
         with open(self.path, "w", encoding="utf-8") as fh:
             fh.write(self.BANNER)
-        self._write("a", ["Worker listo", "Mensaje fallido: se reintenta"] + [f"linea {i}" for i in range(6)])
+        self._write("a", ["Worker listo", "Mensaje enviado a la cola muerta"] + [f"linea {i}" for i in range(6)])
 
     def test_plain_poll_misses_a_restart_that_outgrew_the_offset(self):
         with open(self.path, "w", encoding="utf-8") as fh:
@@ -80,10 +80,10 @@ class LogTailRestartTest(unittest.TestCase):
         self._write("a", [f"viejo {i}" for i in range(5)])
         tail = mat_run.LogTail(path=self.path)
         self._restart_longer()
-        # This is the M2 hole: the old offset lands past the retry line of the new start,
+        # This is the M2 hole: the old offset lands past the dead-letter line of the new start,
         # the banner did not change and the file did not shrink, so it is never seen.
         self.assertEqual(tail.truncations, 0)
-        self.assertEqual(tail.find("Mensaje fallido: se reintenta"), [])
+        self.assertEqual(tail.find("Mensaje enviado a la cola muerta"), [])
         self.assertEqual(tail.truncations, 0)
 
     def test_restarting_start_reads_the_old_tail_and_the_whole_new_log(self):
@@ -102,7 +102,7 @@ class LogTailRestartTest(unittest.TestCase):
         start = engine_cases.restarting_start(tail, fake_start)
         self.assertTrue(start(timeout=7))
         self.assertEqual(calls, [7])
-        self.assertEqual(len(tail.find("Mensaje fallido: se reintenta")), 1)
+        self.assertEqual(len(tail.find("Mensaje enviado a la cola muerta")), 1)
         msgs = [line["msg"] for line in tail.lines]
         self.assertEqual(msgs[0], "viejo 2")
         self.assertIn("Worker listo", msgs)
@@ -134,7 +134,7 @@ class LogTailRestartTest(unittest.TestCase):
             with engine_cases._worker_with_double(res, double) as tail:
                 self._write("a", ["chunk procesado (fase 1)"])  # before the SIGKILL
                 self.assertTrue(mat_run.start_worker(timeout=5))  # the restart inside M2
-                self.assertEqual(len(tail.find("Mensaje fallido: se reintenta")), 1)
+                self.assertEqual(len(tail.find("Mensaje enviado a la cola muerta")), 1)
                 msgs = [line["msg"] for line in tail.lines]
                 self.assertEqual(msgs[0], "chunk procesado (fase 1)")
             self.assertEqual(len(starts), 2)
@@ -143,12 +143,12 @@ class LogTailRestartTest(unittest.TestCase):
 
 
 class _FakeTail:
-    def __init__(self, retry_lines=None):
-        self._retry_lines = list(retry_lines or [])
+    def __init__(self, dead_lines=None):
+        self._dead_lines = list(dead_lines or [])
 
     def find(self, msg_prefix, start=0, **fields):
-        if msg_prefix == "Mensaje fallido: se reintenta":
-            return list(self._retry_lines)
+        if msg_prefix == "Mensaje enviado a la cola muerta":
+            return list(self._dead_lines)
         return []
 
 

@@ -157,13 +157,18 @@ def _worker_with_double(res, double):
         mat_run.start_worker()
 
 
-def _check_no_retry_log_and_dlq(res, tail, dlq_base):
-    retry_lines = tail.find("Mensaje fallido: se reintenta")
+# The queue is only transport (AR-WORKER.4): the consumer never retries, so the one line
+# it can write about a failed message is the dead-letter one.
+DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
+
+
+def _check_no_dead_letter_log_and_dlq(res, tail, dlq_base):
+    dead_lines = tail.find(DEAD_LETTER_MSG)
     res.check(
-        "cero líneas «Mensaje fallido: se reintenta» en el log del worker",
+        "cero líneas «Mensaje enviado a la cola muerta» en el log del worker",
         0,
-        len(retry_lines),
-        not retry_lines,
+        len(dead_lines),
+        not dead_lines,
     )
     ok, work = mat_run.wait_queue(mat_run.Q_MATERIAL, lambda d: d["total"] == 0, 60)
     res.check("la cola del material queda vacía", 0, work["total"], ok, work)
@@ -258,7 +263,7 @@ def _run_loop_case(res, args, cfg, loop_types, expected_reason, expected_propose
             len(degraded_chunks) == 1 and degraded_chunks[0]["reason_code"] == expected_reason,
             chunk_reasons,
         )
-        _check_no_retry_log_and_dlq(res, tail, dlq_base)
+        _check_no_dead_letter_log_and_dlq(res, tail, dlq_base)
 
 
 def case_m6(res, args, cfg):
@@ -421,7 +426,7 @@ def case_m7(res, args, cfg):
             job.get("resume_count"),
             (job.get("resume_count") or 0) >= 1,
         )
-        _check_no_retry_log_and_dlq(res, tail, dlq_base)
+        _check_no_dead_letter_log_and_dlq(res, tail, dlq_base)
 
 
 def case_m2(res, args, cfg):
@@ -440,12 +445,12 @@ def case_m2(res, args, cfg):
             window_hit,
             window,
         )
-        retry_lines = tail.find("Mensaje fallido: se reintenta")
+        dead_lines = tail.find(DEAD_LETTER_MSG)
         res.check(
-            "M2: cero líneas «Mensaje fallido: se reintenta»",
+            "M2: cero líneas «Mensaje enviado a la cola muerta»",
             0,
-            len(retry_lines),
-            not retry_lines,
+            len(dead_lines),
+            not dead_lines,
         )
 
 
@@ -453,12 +458,12 @@ def case_m3(res, args, cfg):
     double = OllamaDouble()
     with _worker_with_double(res, double) as tail:
         mat_run.case_m3(res, args, cfg)
-        retry_lines = tail.find("Mensaje fallido: se reintenta")
+        dead_lines = tail.find(DEAD_LETTER_MSG)
         res.check(
-            "M3: cero líneas «Mensaje fallido: se reintenta»",
+            "M3: cero líneas «Mensaje enviado a la cola muerta»",
             0,
-            len(retry_lines),
-            not retry_lines,
+            len(dead_lines),
+            not dead_lines,
         )
 
 
