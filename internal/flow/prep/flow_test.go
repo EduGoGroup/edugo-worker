@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func reportsText(reps []m2m.FailureReportRequest) []string {
 // status, its row in «lo fallado» and the reports, in order.
 func expect(t *testing.T, r *rig, temps []string, status, row string, reports ...string) {
 	t.Helper()
-	if got := r.model.tempsText(); !reflect.DeepEqual(got, append([]string{}, temps...)) && !(len(got) == 0 && len(temps) == 0) {
+	if got := r.model.tempsText(); !slices.Equal(got, temps) {
 		t.Errorf("llamadas al modelo %v, se esperaban %v", got, temps)
 	}
 	gotStatus, gotRow, reps, _ := r.learning.snapshot()
@@ -39,7 +40,7 @@ func expect(t *testing.T, r *rig, temps []string, status, row string, reports ..
 	if gotRow != row {
 		t.Errorf("fila de lo fallado %q, se esperaba %q", gotRow, row)
 	}
-	if got := reportsText(reps); !reflect.DeepEqual(got, append([]string{}, reports...)) && !(len(got) == 0 && len(reports) == 0) {
+	if got := reportsText(reps); !slices.Equal(got, reports) {
 		t.Errorf("avisos %v, se esperaban %v", got, reports)
 	}
 }
@@ -212,6 +213,9 @@ func TestFlow_SourceGoneEndsWithoutWork(t *testing.T) {
 	expect(t, r, nil, "pending", rowNone)
 	if _, _, _, events := l.snapshot(); !reflect.DeepEqual(events, []string{"source"}) {
 		t.Errorf("una pregunta borrada no escribe nada: %v", events)
+	}
+	if len(r.log.byMsg(logFlowFailed)) != 0 || len(r.log.byMsg("la pregunta ya no existe, la preparación termina sin trabajo (ACK)")) != 1 {
+		t.Error("una pregunta borrada no es un flujo fallido: termina sin trabajo")
 	}
 }
 
