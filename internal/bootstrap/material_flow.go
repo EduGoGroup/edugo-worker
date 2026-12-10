@@ -74,6 +74,9 @@ func (b *ResourceBuilder) registerMaterialFlow() error {
 		return fmt.Errorf("material lane executors required before registering material flow")
 	}
 
+	// La sección ya viene validada (Config.Validate al cargar) y con el máximo, el
+	// mínimo y la fusión derivados de sus porcentajes del objetivo (AR-PDF.1). El
+	// extractor recibe el mismo tope de tamaño que la descarga (factory).
 	mpCfg := b.config.GetMaterialPipelineConfigWithDefaults()
 	chunkCfg := chunking.Config{
 		TargetWords:         mpCfg.ChunkTargetWords,

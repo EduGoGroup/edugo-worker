@@ -108,14 +108,18 @@ func newIntegrationMaterialRegistry(
 	learningCause := m2m.NewTranslator()
 	genCause := ollama.NewTranslator(nil, gen)
 
+	// La configuración del troceo va escrita en el test: es la que tenía al escribirse
+	// y la prueba es del transporte, no del tamaño de los trozos.
+	chunkCfg := chunking.Config{TargetWords: 650, MaxWords: 800, MinWords: 500, MergeThresholdWords: 150}
+
 	matFlow := material.New(material.Config{
 		Engine:            eng,
 		Settings:          stubSettingsReader{mode: schoolsettings.PipelineModeOn},
 		Store:             store,
-		Extractor:         pdf.NewExtractor(log),
+		Extractor:         pdf.NewExtractor(log, pdf.WithMaxBytes(1024*1024)),
 		Download:          m2m.DownloadFile,
 		Provider:          gen,
-		ChunkConfig:       chunking.DefaultConfig(),
+		ChunkConfig:       chunkCfg,
 		DownloadMaxBytes:  1024 * 1024,
 		HeartbeatInterval: 0,
 		ParkTimeout:       3 * time.Second,

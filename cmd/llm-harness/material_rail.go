@@ -281,7 +281,7 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		Engine:           eng,
 		Settings:         pipelineOnSettings{},
 		Store:            store,
-		Extractor:        pdf.NewExtractor(deps.log),
+		Extractor:        pdf.NewExtractor(deps.log, pdf.WithMaxBytes(deps.cfg.DownloadMaxBytes)),
 		Download:         localFileDownload,
 		Provider:         model,
 		ChunkConfig:      chunkConfigFrom(deps.cfg),

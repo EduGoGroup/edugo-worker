@@ -55,11 +55,15 @@ type goldenFile struct {
 	Docs   []goldenDoc  `json:"docs"`
 }
 
-// productionChunkConfig arma la configuración del troceo como la arma el worker
-// (internal/bootstrap/material_flow.go).
+// productionChunkConfig carga la sección material_pipeline de config/config.yaml
+// como la carga el worker y arma con ella la configuración del troceo como la arma
+// internal/bootstrap/material_flow.go.
 func productionChunkConfig(t *testing.T) chunking.Config {
 	t.Helper()
-	mp := (&config.Config{}).GetMaterialPipelineConfigWithDefaults()
+	mp, err := config.LoadMaterialPipeline("../../config")
+	if err != nil {
+		t.Fatalf("cargando material_pipeline: %v", err)
+	}
 	return chunking.Config{
 		TargetWords:         mp.ChunkTargetWords,
 		MaxWords:            mp.ChunkMaxWords,

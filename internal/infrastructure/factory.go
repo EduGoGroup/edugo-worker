@@ -21,8 +21,10 @@ func NewFactory(cfg config.Config, logger logger.Logger) *Factory {
 	}
 }
 
-// CreatePDFExtractor crea un extractor de PDF según configuración
+// CreatePDFExtractor crea un extractor de PDF según configuración: su tope de tamaño
+// es el de la descarga (material_pipeline.download_max_bytes), el único que hay.
 func (f *Factory) CreatePDFExtractor() (pdf.Extractor, error) {
 	f.logger.Info("creando extractor PDF")
-	return pdf.NewExtractor(f.logger), nil
+	maxBytes := f.config.GetMaterialPipelineConfigWithDefaults().DownloadMaxBytes
+	return pdf.NewExtractor(f.logger, pdf.WithMaxBytes(maxBytes)), nil
 }

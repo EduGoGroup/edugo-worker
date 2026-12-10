@@ -28,20 +28,24 @@ type Config struct {
 	MergeThresholdWords int
 }
 
-// DefaultConfig devuelve los parámetros por defecto del contrato de diseño:
-// objetivo ~650, máximo 800, mínimo 500, umbral de fusión 150 palabras.
+// DefaultConfig devuelve los mismos parámetros con los que trocea el worker:
+// objetivo 300, máximo 400, mínimo 200 y umbral de fusión 80 palabras. La fuente
+// es la sección material_pipeline de la configuración (internal/config, que deriva
+// los tres últimos de porcentajes del objetivo); un test de ese paquete comprueba
+// que los dos juegos coinciden, así que este no se cambia por su cuenta.
 func DefaultConfig() Config {
 	return Config{
-		TargetWords:         650,
-		MaxWords:            800,
-		MinWords:            500,
-		MergeThresholdWords: 150,
+		TargetWords:         300,
+		MaxWords:            400,
+		MinWords:            200,
+		MergeThresholdWords: 80,
 	}
 }
 
-// Validate comprueba que la Config sea coherente. Split no la exige (normaliza
-// valores inválidos a los defaults), pero se expone para quien quiera validar
-// explícitamente antes de invocar.
+// Validate comprueba que la Config sea coherente. El worker no llega a llamar a
+// Split con una Config incoherente: valida la sección material_pipeline al
+// arrancar y no arranca si no cuadra. Split, como función pura, conserva su red
+// (normalized) para quien la llame sin validar, como los tests y el arnés.
 func (c Config) Validate() error {
 	if c.TargetWords <= 0 || c.MaxWords <= 0 || c.MinWords <= 0 || c.MergeThresholdWords <= 0 {
 		return fmt.Errorf("chunking: todos los parámetros deben ser mayores que 0")
@@ -58,7 +62,8 @@ func (c Config) Validate() error {
 // normalized devuelve una copia de la Config con los valores inválidos
 // reemplazados por defaults y el orden Min <= Target <= Max asegurado. Se aplica
 // al inicio de Split para que la función nunca panique ni produzca trozos
-// absurdos ante una Config mal armada.
+// absurdos ante una Config mal armada. En el worker no se dispara: la
+// configuración se valida al arrancar (internal/config, material_pipeline).
 func (c Config) normalized() Config {
 	d := DefaultConfig()
 	if c.TargetWords <= 0 {
