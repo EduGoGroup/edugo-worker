@@ -16,8 +16,10 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/config"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/prep"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/api"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
 
@@ -170,6 +172,22 @@ func TestPrepFlowRegistered(t *testing.T) {
 	}
 	if local.Provider != llm.LLMProvider(lane.Generate) {
 		t.Fatalf("the local provider must be the generate executor of flows.prep.executors")
+	}
+
+	// With the paid API configured the api mode gets its own executor: the paid
+	// provider with its translator, and the local one stays the lane's.
+	b.apiProvider = lane.Generate // any provider stands in for the paid one
+	withAPI, err := b.prepExecutors()
+	b.apiProvider = nil
+	if err != nil {
+		t.Fatalf("prepExecutors with the API: %v", err)
+	}
+	paid, ok := withAPI[schoolsettings.ReviewModeAPI]
+	if !ok || len(withAPI) != 2 || paid.Provider == nil || paid.Cause == nil {
+		t.Fatalf("executors with the API = %+v, want local and api", withAPI)
+	}
+	if got := paid.Cause.Cause(context.Background(), &api.StatusError{Code: 400, Msg: "x"}); got != flow.CauseData {
+		t.Fatalf("the api executor must carry the paid provider's translator, got cause %q", got)
 	}
 
 	if err := res.ProcessorRegistry.Process(context.Background(), prepEventPayload(t, "q-1")); err != nil {
