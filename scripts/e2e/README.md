@@ -64,8 +64,8 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
   - `M2`: reanudación tras `SIGKILL` en fase 1 contra el doble con demora (`0.5s`); si no se acierta la
     ventana de fase 1 el caso se marca `not_tested` y falla con salida distinta de 0 (nunca falso verde). La
     cuenta de `Mensaje enviado a la cola muerta` (la cola no reintenta: es la única línea que el consumidor
-    escribe de un mensaje fallido; M1, M2 y M3 afirman que no hay ninguna) lee el log del arranque anterior hasta el `SIGKILL` y el del
-    arranque nuevo entero.
+    escribe de un mensaje fallido; M6, M8, M7, M2 y M3 afirman que no hay ninguna) lee el log del arranque
+    anterior hasta el `SIGKILL` y el del arranque nuevo entero.
   - `M3`: escuela con pipeline apagado (`failed` en fase 0 sin pasar por `processing`, y segundo disparo `202`).
   - El doble clasifica aparte la preparación (`prepare_question`) y la revisión (`review_answer`): la
     preparación de las `short_answer` y `open_ended` que learning encola al recibir el borrador llega al
