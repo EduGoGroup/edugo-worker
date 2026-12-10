@@ -11,8 +11,8 @@
 
 **Worker de inferencia** de EduGo. No expone API HTTP de negocio: consume mensajes de **RabbitMQ** que
 publica `edugo-api-learning` y hace el trabajo pesado con un modelo (Ollama local o un proveedor por API).
-No tiene base de datos: todo lo que lee y escribe pasa por la API interna de learning (M2M, con un JWT de
-servicio). No está desplegado en Cloud Run (decisión de costo).
+No tiene base de datos: lo que lee y escribe pasa por la API interna de learning (M2M, con un JWT de
+servicio); los ajustes de cada escuela los lee de academic. No está desplegado en Cloud Run (decisión de costo).
 
 Corre **tres flujos**, uno por carril, sobre un mismo motor (ADR 0051 del ecosistema):
 
@@ -44,7 +44,7 @@ internal/
                              failure_report.go (el aviso a learning del evento ilegible y el «no aplica»)
     rescue/                  el planificador del barrido
   client/                    AuthClient (identity) y m2m/ (learning: revisión, preparación, material,
-                             rescate, ajustes de escuela)
+                             rescate, y academic: ajustes de escuela)
   llm/                       proveedores (ollama/, api/), prompts, esquemas, tope de inferencias
                              (inferencecap/) y la sonda de salud (readiness/)
   materialpipeline/ chunking/ openended/ shortanswer/ questionprep/ assessmentimport/ schoolsettings/
@@ -97,8 +97,9 @@ planificador del rescate salta el tic. Los mensajes esperan en su cola; no muere
   si hay hallazgos. El `.golangci.yml` lleva `build-tags: [integration]`, así que también lintea
   `test/integration/`.
 - Configuración por variables: `RABBITMQ_URL`, `SERVICE_JWT_SECRET`, `API_LEARNING_BASE_URL`,
-  `API_ACADEMIC_BASE_URL`, `API_IDENTITY_*`, `LLM_*`, `AI_RESCUE_*`, `LOG_*`. La lista completa, en
-  `config/README.md`. No usa `POSTGRES_*`, `MONGODB_*` ni `OPENAI_API_KEY`.
+  `API_ACADEMIC_BASE_URL`, `LLM_*`, `AI_RESCUE_*`, `MATERIAL_PIPELINE_*` (los nombres exactos, en
+  `internal/config/loader.go`); el resto de la configuración, con el prefijo `EDUGO_WORKER_`
+  (`config/README.md`). No usa `POSTGRES_*`, `MONGODB_*` ni `OPENAI_API_KEY`.
 
 ### Gates antes de cada PR (todos en verde, en local, sin pipe)
 
@@ -125,7 +126,7 @@ La CI del PR es un solo workflow, `ci.yml` (tests con `-race`, govulncheck, lint
 
 | Métrica | Etiqueta | Qué dice |
 |---|---|---|
-| `worker_local_inference_paused` | `host` | 1 si la puerta de ese host está cerrada (Ollama no responde); una serie por host de la política |
+| `worker_local_inference_paused` | `host` | 1 si la puerta de ese host está cerrada (Ollama no responde); una serie por host con sonda, desde su primer cambio de estado |
 | `worker_lane_subscribed` | `lane` | 1 si el carril está suscrito a RabbitMQ |
 | `worker_inference_wait_seconds` | `limiter` | cuánto esperó una llamada o un mensaje su turno de inferencia |
 | `worker_rate_limiter_waits_total`, `worker_rate_limiter_wait_duration_seconds`, `worker_rate_limiter_allowed_total`, `worker_rate_limiter_tokens_available` | `event_type` | el limitador de entrada por tipo de evento |

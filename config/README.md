@@ -122,8 +122,8 @@ se ajusta únicamente en `hosts.<host>.probe` de `config/policy-<ambiente>.json`
 El worker es el reloj del rescate (ADR 0050): cada `sweep_interval` llama a
 `POST /api/v1/internal/ai-failures/sweep` de learning con estos números, y learning, dueña de la tabla
 `assessment.ai_failure`, decide qué republicar. Además, cuando un mensaje de revisión o de preparación va
-a morir, el worker lo avisa (`POST /api/v1/internal/ai-failures/report`): un error permanente es de
-clase `data`; uno transitorio en el último reintento, de clase `service`. Con la IA apagada avisa «no
+a morir, el worker lo avisa (`POST /api/v1/internal/ai-failures/report`): un evento ilegible es de
+clase `data`; cualquier otro error, de clase `service` (la cola no reintenta: todo error es el último). Con la IA apagada avisa «no
 aplica». Token propio, scope `ai_failures.rescue`.
 
 | Clave | Variable | Por defecto | Qué fija |
@@ -151,9 +151,11 @@ aplica». Token propio, scope `ai_failures.rescue`.
 **NUNCA** commitear secretos en archivos YAML.
 
 Usar variables de ambiente:
-- `POSTGRES_PASSWORD` - Password de PostgreSQL
-- `MONGODB_URI` - URI completa de MongoDB
 - `RABBITMQ_URL` - URL completa de RabbitMQ
+- `SERVICE_JWT_SECRET` - secreto del JWT de servicio (M2M)
+- `LLM_API_KEY` - clave del proveedor por API
+
+El worker no tiene base de datos: no usa `POSTGRES_*` ni `MONGODB_*`.
 
 ## Agregar Nueva Configuración
 

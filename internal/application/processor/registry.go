@@ -19,9 +19,9 @@ const EventTypeAttemptReviewRequested = "attempt.review_requested"
 // decorator (failure_report.go) reports it as data if it carries the target id.
 var ErrMalformedEvent = errors.New("evento attempt.review_requested malformado")
 
-// ErrUnroutableMessage marca un mensaje que el registry no puede enrutar: JSON roto,
-// sin event_type o con un event_type sin processor. Reintentar no lo arregla: va a la
-// cola muerta a la primera, como todo error del handler, y nadie lo avisa.
+// ErrUnroutableMessage marks a message the registry cannot route: broken JSON, no
+// event_type or an event_type without a processor. Retrying will not fix it: like every
+// handler error, it goes to the dead-letter queue at once, and nobody reports it.
 var ErrUnroutableMessage = errors.New("mensaje no enrutable")
 
 // Registry mantiene un registro de processors por event type

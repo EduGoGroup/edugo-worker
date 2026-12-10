@@ -770,7 +770,8 @@ def case_r13(case):
     case.check("log: una línea de envío a la cola muerta por mensaje", 2, len(dead_lines),
                evidence=dead_lines[-1] if dead_lines else None)
     case.check("log: la línea de la cola muerta no trae campos de reintento", [],
-               [ln for ln in dead_lines if "max_retries=" in ln or "backoff=" in ln])
+               [ln for ln in dead_lines
+                if " retry=" in ln or "max_retries=" in ln or "backoff=" in ln])
     case.check("el worker sigue vivo", True, c.worker_alive())
     case.check("la cola de revisión queda vacía", True, c.wait_queue_empty(c.REVIEW_QUEUE, 60))
     ghost_lines = case.tail.grep("attempt_id=" + ghost_attempt)

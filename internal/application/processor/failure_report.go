@@ -34,7 +34,9 @@ type MessageProcessor interface {
 // no delivery counter to read. A malformed event is a data failure; any other error, a
 // service one. The flows report their own outcomes and only return an error for a
 // malformed event, so in practice this is the report of a malformed event that still
-// carries its target id. The report is best-effort and never changes the returned error.
+// carries its target id. One edge is left open: an error that arrives with the context
+// cancelled (a shutdown) goes back to its queue instead of dying, and it is still reported.
+// The report is best-effort and never changes the returned error.
 // The material does not report (P11), nor does an unroutable message or one without an
 // id: it stays in the dead-letter queue.
 type FailureReportingProcessor struct {
