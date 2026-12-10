@@ -103,10 +103,22 @@ func TestPrepFlowRegistered(t *testing.T) {
 		generations++
 		genMu.Unlock()
 	})
+	// The prep lane gets an executor of its own, so the test tells it apart from the
+	// other lanes' (with the default policy the three share gen_main).
 	pol, src := loadOverlayPolicy(t, `{
   "version": 1,
   "environment": "local",
-  "hosts": { "local": { "warmup": null, "probe": { "enabled": false } } }
+  "calibrated_by": { "executors.gen_prep.output_cap_tokens": "sin corrida" },
+  "hosts": { "local": { "warmup": null, "probe": { "enabled": false } } },
+  "executors": {
+    "gen_prep": {
+      "host": "local",
+      "class": "generate",
+      "model": "gemma4:e2b",
+      "output_cap_tokens": {"review_answer":null,"judge_pair":null,"check_criterion":null,"extract_ideas":null,"score_relevance":null,"digest_summary":null,"digest_ideas":null,"propose_multiple_choice":null,"propose_multiple_select":null,"propose_true_false":null,"propose_short_answer":null,"propose_open_ended":null,"verify_candidate":null,"prepare_question":null,"generate_assessment":null}
+    }
+  },
+  "flows": { "prep": { "executors": { "generate": "gen_prep" } } }
 }`)
 
 	cfg := &config.Config{
@@ -149,6 +161,13 @@ func TestPrepFlowRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lane(prep): %v", err)
 	}
+	materialLane, err := b.Lane("material")
+	if err != nil {
+		t.Fatalf("Lane(material): %v", err)
+	}
+	if lane.Generate == materialLane.Generate {
+		t.Fatal("the overlay must give the prep lane an executor of its own")
+	}
 	if local.Provider != llm.LLMProvider(lane.Generate) {
 		t.Fatalf("the local provider must be the generate executor of flows.prep.executors")
 	}
@@ -178,8 +197,8 @@ func TestPrepFlowRegistered(t *testing.T) {
 	}
 }
 
-// With the paid API configured the api mode gets its own executor.
-func TestPrepExecutors_APIMode(t *testing.T) {
+// Without executors or engine the builder refuses to mount the flow.
+func TestPrepFlow_RequiresExecutorsAndEngine(t *testing.T) {
 	t.Parallel()
 	b := &ResourceBuilder{}
 	if _, err := b.prepExecutors(); err == nil {
