@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/openended"
 )
@@ -17,13 +19,13 @@ import (
 //     conteo de llamadas (una por criterio) y el veredicto/score agregados en Go.
 //
 // Una corrida por caso; se mide, no se juzga (ADR 0048).
-func runOpenEndedPrep(base llm.LLMProvider, timeout time.Duration) []reviewPrepRun {
+func runOpenEndedPrep(eng *flow.Engine, base llm.LLMProvider, timeout time.Duration) []reviewPrepRun {
 	fmt.Printf("== llm-harness (review-prep · carril open_ended con prep F4a/F4b/F4c) ==\n")
 	fmt.Printf("provider : %s\n\n", base.Name())
 
 	runs := runOpenEndedEnrich(base, timeout)
 	fmt.Printf("\n")
-	return append(runs, runOpenEndedCriteria(base, timeout)...)
+	return append(runs, runOpenEndedCriteria(eng, base)...)
 }
 
 // --- F4a: enriquecimiento del prompt global (con vs sin prep) ---
@@ -108,17 +110,16 @@ var oeCriteriaCases = []oeCriteriaCase{
 	},
 }
 
-func runOpenEndedCriteria(base llm.LLMProvider, timeout time.Duration) []reviewPrepRun {
+func runOpenEndedCriteria(eng *flow.Engine, base llm.LLMProvider) []reviewPrepRun {
 	fmt.Printf("-- F4b: carril por criterios (una llamada binaria por criterio) --\n")
 
 	runs := make([]reviewPrepRun, 0, len(oeCriteriaCases))
 	for _, tc := range oeCriteriaCases {
 		prov := &countingProvider{LLMProvider: base}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		steps := review.NewLaneSteps(eng, laneExecutor(base, prov), tc.name, harnessLog())
 		start := time.Now()
-		res, err := openended.Grade(ctx, prov, tc.in)
+		res, err := openended.Grade(context.Background(), steps, tc.in)
 		elapsed := time.Since(start)
-		cancel()
 
 		r := reviewPrepRun{Battery: "open_ended_criteria", Name: tc.name, Verdict: string(res.Verdict), Score: res.Score,
 			Calls: prov.criterionCalls, WantCalls: tc.wantCalls, ElapsedMS: elapsed.Milliseconds()}

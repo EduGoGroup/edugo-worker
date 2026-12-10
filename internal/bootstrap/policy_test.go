@@ -298,7 +298,7 @@ func TestPolicyHosts_MissingInConfigStops(t *testing.T) {
 func TestCeilings_PerHost(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.LLM.Hosts = map[string]config.LLMHostConfig{
-		"local": {BaseURL: "http://localhost:11434", Timeout: 30 * time.Second},
+		"local": {BaseURL: "http://localhost:11434", Timeout: 130 * time.Second},
 		"gpu":   {BaseURL: "http://gpu:11434", Timeout: 180 * time.Second},
 	}
 
@@ -340,13 +340,8 @@ func TestCeilings_PerHost(t *testing.T) {
       }
     },
     "review": {
-      "lock": "120s",
       "steps": {
-        "review_answer": {
-          "attempts": 2,
-          "timeout": "%s",
-          "on_exhausted": { "item": "degraded", "reason": "review_exhausted" }
-        }
+        "review_answer": { "timeout": "%s" }
       }
     }
   }
@@ -354,18 +349,50 @@ func TestCeilings_PerHost(t *testing.T) {
 
 	t.Run("each flow checked against its own host timeout", func(t *testing.T) {
 		dir := t.TempDir()
-		writeOverlayFile(t, dir, "local", strings.Replace(baseHostExec, `"%s"`, `"25s"`, 1))
+		writeOverlayFile(t, dir, "local", strings.Replace(baseHostExec, `"%s"`, `"125s"`, 1))
 		if _, _, err := LoadPolicy(cfg, "local", []string{dir}); err != nil {
-			t.Fatalf("material 150s <= gpu 180s and review 25s <= local 30s must pass, got %v", err)
+			t.Fatalf("material 150s <= gpu 180s and review 125s <= local 130s must pass, got %v", err)
 		}
 	})
 
 	t.Run("review above local timeout fails even if below gpu timeout", func(t *testing.T) {
 		dir := t.TempDir()
-		writeOverlayFile(t, dir, "local", strings.Replace(baseHostExec, `"%s"`, `"45s"`, 1))
+		writeOverlayFile(t, dir, "local", strings.Replace(baseHostExec, `"%s"`, `"145s"`, 1))
 		_, _, err := LoadPolicy(cfg, "local", []string{dir})
 		if !errors.Is(err, policy.ErrInvalidPolicy) || !strings.Contains(err.Error(), "flows.review.steps.review_answer.timeout") {
-			t.Fatalf("expected ErrInvalidPolicy for review timeout > local 30s, got %v", err)
+			t.Fatalf("expected ErrInvalidPolicy for review timeout > local 130s, got %v", err)
 		}
 	})
+}
+
+// The rescue's minimum age must exceed flows.review.lock (it was a constant copy of the
+// lock in config/ai_rescue.go until HU-WORKER.2).
+func TestValidateWorkerPolicy_MinAgeAgainstReviewLock(t *testing.T) {
+	pol := policy.Default()
+	lock, ok := pol.Lock("review")
+	if !ok || lock != 10*time.Minute {
+		t.Fatalf("flows.review.lock = %s (%v)", lock, ok)
+	}
+	for name, c := range map[string]struct {
+		minAge time.Duration
+		ok     bool
+	}{
+		"por defecto (15m)": {0, true},
+		"10m1s":             {10*time.Minute + time.Second, true},
+		"igual al candado":  {10 * time.Minute, false},
+		"con fracción":      {10*time.Minute + 500*time.Millisecond, false},
+		"bajo el candado":   {5 * time.Minute, false},
+		"negativa":          {-time.Minute, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{AIRescue: config.AIRescueConfig{MinAge: c.minAge}}
+			err := ValidateWorkerPolicy(pol, cfg)
+			if c.ok && err != nil {
+				t.Fatalf("se esperaba válida: %v", err)
+			}
+			if !c.ok && !errors.Is(err, config.ErrInvalidAIRescue) {
+				t.Fatalf("se esperaba ErrInvalidAIRescue, salió %v", err)
+			}
+		})
+	}
 }

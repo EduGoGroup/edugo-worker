@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -75,66 +74,23 @@ func TestValidateVerdictOutput(t *testing.T) {
 	}
 }
 
-// scriptedCall devuelve, llamada a llamada, lo que se le fija, y guarda la
-// temperatura con que se pidió cada una.
-type scriptedCall struct {
-	outs  []ReviewResult
-	errs  []error
-	temps []*float64
-}
-
-func (s *scriptedCall) call(_ context.Context, temperature *float64) (ReviewResult, error) {
-	i := len(s.temps)
-	s.temps = append(s.temps, temperature)
-	var err error
-	if i < len(s.errs) {
-		err = s.errs[i]
-	}
-	if i < len(s.outs) {
-		return s.outs[i], err
-	}
-	return ReviewResult{}, err
-}
-
-func TestCallVerdict(t *testing.T) {
-	valid := ReviewResult{Verdict: VerdictCorrect, Score: 1}
-
-	t.Run("válida a la primera: una llamada, a la temperatura del proveedor", func(t *testing.T) {
-		s := &scriptedCall{outs: []ReviewResult{valid}}
-		if _, err := CallVerdict(context.Background(), BinaryVerdicts, s.call); err != nil {
-			t.Fatal(err)
-		}
-		if len(s.temps) != 1 || s.temps[0] != nil {
-			t.Fatalf("se esperaba una llamada sin temperatura propia, hubo %d", len(s.temps))
-		}
-	})
-
-	t.Run("inválida y luego válida: un reintento con otra temperatura", func(t *testing.T) {
-		s := &scriptedCall{outs: []ReviewResult{{Verdict: "maybe"}, valid}}
-		res, err := CallVerdict(context.Background(), BinaryVerdicts, s.call)
+func TestValidateVerdictOutput_Cases(t *testing.T) {
+	t.Run("válida: veredicto en minúsculas", func(t *testing.T) {
+		res, err := ValidateVerdictOutput(ReviewResult{Verdict: "Correct", Score: 1}, BinaryVerdicts)
 		if err != nil || res.Verdict != VerdictCorrect {
-			t.Fatalf("el reintento válido sigue: %v %q", err, res.Verdict)
-		}
-		if len(s.temps) != 2 || s.temps[1] == nil || *s.temps[1] != InvalidOutputRetryTemperature {
-			t.Fatalf("se esperaba un reintento a %.1f, hubo %d llamadas", InvalidOutputRetryTemperature, len(s.temps))
+			t.Fatalf("se esperaba correct: %v %q", err, res.Verdict)
 		}
 	})
-
-	t.Run("no parsea dos veces: error, nunca un «no»", func(t *testing.T) {
-		quality := ErrLLMQuality
-		s := &scriptedCall{errs: []error{quality, quality}}
-		_, err := CallVerdict(context.Background(), BinaryVerdicts, s.call)
-		if !errors.Is(err, ErrInvalidOutput) || len(s.temps) != 2 {
-			t.Fatalf("se esperaba ErrInvalidOutput tras 2 llamadas: %v (%d)", err, len(s.temps))
+	t.Run("veredicto fuera de la lista: salida inválida, nunca un «no»", func(t *testing.T) {
+		_, err := ValidateVerdictOutput(ReviewResult{Verdict: "maybe"}, BinaryVerdicts)
+		if !errors.Is(err, ErrInvalidOutput) || !errors.Is(err, ErrLLMQuality) {
+			t.Fatalf("se esperaba ErrInvalidOutput (calidad): %v", err)
 		}
 	})
-
-	t.Run("error de transporte: se propaga sin reintento", func(t *testing.T) {
-		boom := errors.New("connection refused")
-		s := &scriptedCall{errs: []error{boom}}
-		_, err := CallVerdict(context.Background(), BinaryVerdicts, s.call)
-		if !errors.Is(err, boom) || errors.Is(err, ErrLLMQuality) || len(s.temps) != 1 {
-			t.Fatalf("se esperaba el error tal cual y una sola llamada: %v (%d)", err, len(s.temps))
+	t.Run("el crudo se revalida contra el esquema", func(t *testing.T) {
+		_, err := ValidateVerdictOutput(ReviewResult{Verdict: VerdictCorrect, Raw: json.RawMessage(`{}`)}, BinaryVerdicts)
+		if !errors.Is(err, ErrInvalidOutput) {
+			t.Fatalf("un {} no pasa el esquema: %v", err)
 		}
 	})
 }
@@ -223,80 +179,38 @@ func TestCriterionVerdictSchema_Validate(t *testing.T) {
 	}
 }
 
-func TestCallVerdictWith_CriterionAcceptsVerdictOnly(t *testing.T) {
-	t.Run("solo verdict válido sin reintento", func(t *testing.T) {
-		for _, v := range []Verdict{VerdictCorrect, VerdictIncorrect} {
-			s := &scriptedCall{outs: []ReviewResult{
-				{Verdict: v, Raw: json.RawMessage(`{"verdict":"` + string(v) + `"}`)},
-			}}
-			res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
-			if err != nil {
-				t.Fatalf("veredicto %q debe ser válido: %v", v, err)
-			}
-			if res.Verdict != v || len(s.temps) != 1 || s.temps[0] != nil {
-				t.Fatalf("resultado=%q llamadas=%d (esperado 1 sin temperatura)", res.Verdict, len(s.temps))
-			}
+func TestValidateVerdictWith_CriterionAcceptsVerdictOnly(t *testing.T) {
+	for _, v := range []Verdict{VerdictCorrect, VerdictIncorrect} {
+		res, err := ValidateVerdictWith(ReviewResult{Verdict: v, Raw: json.RawMessage(`{"verdict":"` + string(v) + `"}`)},
+			CriterionVerdictSchema, BinaryVerdicts)
+		if err != nil || res.Verdict != v {
+			t.Fatalf("veredicto %q debe ser válido: %v", v, err)
 		}
-	})
-
-	t.Run("tres claves de hoy también valen sin reintento", func(t *testing.T) {
-		s := &scriptedCall{outs: []ReviewResult{
-			{Verdict: VerdictCorrect, Score: 1, Feedback: "bien", Raw: json.RawMessage(`{"verdict":"correct","score":1,"feedback":"bien"}`)},
-		}}
-		res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
-		if err != nil || res.Verdict != VerdictCorrect || len(s.temps) != 1 {
-			t.Fatalf("las tres claves deben seguir valiendo: err=%v res=%+v calls=%d", err, res, len(s.temps))
+	}
+	res, err := ValidateVerdictWith(ReviewResult{Verdict: VerdictCorrect, Score: 1, Feedback: "bien",
+		Raw: json.RawMessage(`{"verdict":"correct","score":1,"feedback":"bien"}`)}, CriterionVerdictSchema, BinaryVerdicts)
+	if err != nil || res.Verdict != VerdictCorrect {
+		t.Fatalf("las tres claves deben seguir valiendo: %v", err)
+	}
+	for name, out := range map[string]ReviewResult{
+		"sin verdict":            {Score: 1, Feedback: "x", Raw: json.RawMessage(`{"score":1,"feedback":"x"}`)},
+		"con partial":            {Verdict: VerdictPartial, Raw: json.RawMessage(`{"verdict":"partial"}`)},
+		"veredicto no es cadena": {Raw: json.RawMessage(`{"verdict":1}`)},
+	} {
+		if _, err := ValidateVerdictWith(out, CriterionVerdictSchema, BinaryVerdicts); !errors.Is(err, ErrInvalidOutput) {
+			t.Fatalf("%s: se esperaba ErrInvalidOutput, salió %v", name, err)
 		}
-	})
-
-	t.Run("salidas inválidas: error de salida inválida y un solo reintento", func(t *testing.T) {
-		invalidCases := []struct {
-			name string
-			out  ReviewResult
-		}{
-			{"sin verdict", ReviewResult{Score: 1, Feedback: "x", Raw: json.RawMessage(`{"score":1,"feedback":"x"}`)}},
-			{"con partial", ReviewResult{Verdict: VerdictPartial, Raw: json.RawMessage(`{"verdict":"partial"}`)}},
-			{"veredicto no es cadena", ReviewResult{Raw: json.RawMessage(`{"verdict":1}`)}},
-		}
-		for _, tc := range invalidCases {
-			t.Run(tc.name, func(t *testing.T) {
-				s := &scriptedCall{outs: []ReviewResult{tc.out, tc.out}}
-				_, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
-				if !errors.Is(err, ErrInvalidOutput) || len(s.temps) != 2 || s.temps[0] != nil || s.temps[1] == nil || *s.temps[1] != InvalidOutputRetryTemperature {
-					t.Fatalf("se esperaba ErrInvalidOutput y 1 reintento a %.1f: err=%v temps=%v", InvalidOutputRetryTemperature, err, s.temps)
-				}
-			})
-		}
-	})
-
-	t.Run("inválida y luego solo verdict: el reintento resuelve", func(t *testing.T) {
-		s := &scriptedCall{outs: []ReviewResult{
-			{Verdict: VerdictPartial, Raw: json.RawMessage(`{"verdict":"partial"}`)},
-			{Verdict: VerdictCorrect, Raw: json.RawMessage(`{"verdict":"correct"}`)},
-		}}
-		res, err := CallVerdictWith(context.Background(), CriterionVerdictSchema, BinaryVerdicts, s.call)
-		if err != nil || res.Verdict != VerdictCorrect || len(s.temps) != 2 {
-			t.Fatalf("el reintento válido debe pasar: err=%v res=%+v calls=%d", err, res, len(s.temps))
-		}
-	})
+	}
 }
 
-func TestCallVerdict_StillRequiresThreeKeys(t *testing.T) {
+func TestValidateVerdictOutput_StillRequiresThreeKeys(t *testing.T) {
 	verdictOnly := ReviewResult{Verdict: VerdictCorrect, Raw: json.RawMessage(`{"verdict":"correct"}`)}
-	cases := []struct {
-		name    string
-		allowed []Verdict
-	}{
-		{"par binario", BinaryVerdicts},
-		{"juicio global abierto", ReviewVerdicts(QuestionTypeOpenEnded)},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s := &scriptedCall{outs: []ReviewResult{verdictOnly, verdictOnly}}
-			_, err := CallVerdict(context.Background(), tc.allowed, s.call)
-			if !errors.Is(err, ErrInvalidOutput) || len(s.temps) != 2 {
-				t.Fatalf("CallVerdict debe seguir exigiendo las tres claves: err=%v calls=%d", err, len(s.temps))
-			}
-		})
+	for name, allowed := range map[string][]Verdict{
+		"par binario":           BinaryVerdicts,
+		"juicio global abierto": ReviewVerdicts(QuestionTypeOpenEnded),
+	} {
+		if _, err := ValidateVerdictOutput(verdictOnly, allowed); !errors.Is(err, ErrInvalidOutput) {
+			t.Fatalf("%s: el juicio y el par siguen exigiendo las tres claves: %v", name, err)
+		}
 	}
 }

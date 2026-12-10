@@ -2,88 +2,55 @@ package openended
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// mockProvider resuelve CheckCriterion consultando met por texto de criterio; ausente
-// ⇒ incorrect. Cuenta las llamadas para verificar «una por criterio». Para F4 también
-// simula ExtractIdeas (ideas/extractErr configurables) y captura las ExtractedIdeas que
-// recibió cada CheckCriterion.
+// mockProvider is the test's steps: CheckCriterion looks up met by criterion text
+// (absent ⇒ incorrect) and counts the calls to verify «one per criterion».
+// ExtractIdeas returns ideas, or degrades (extractDegraded), or aborts (extractErr);
+// gotIdeas stores the ExtractedIdeas each criterion received.
 type mockProvider struct {
 	met       map[string]bool
 	calls     int
 	critError error
-	// critOuts, si no está vacío, fija la salida llamada a llamada (la última se repite);
-	// critTemps guarda la temperatura que pidió cada llamada (HU-INF.5).
-	critOuts  []llm.ReviewResult
-	critTemps []*float64
 
-	// extracción de ideas (F4/D-045.9).
-	ideas        []string
-	extractErr   error
-	extractCalls int
-	// gotIdeas guarda, por cada CheckCriterion, las ExtractedIdeas que llegaron.
-	gotIdeas [][]string
+	ideas           []string
+	extractDegraded bool
+	extractErr      error
+	extractCalls    int
+	gotIdeas        [][]string
+	order           []string // every call in order: "ideas" or the criterion's text
 }
 
-func (m *mockProvider) GenerateAssessment(_ context.Context, _ llm.MaterialInput, _ llm.GenerationParams) (json.RawMessage, error) {
-	return nil, nil
-}
-func (m *mockProvider) ReviewAnswer(_ context.Context, _ llm.ReviewRequest) (llm.ReviewResult, error) {
-	return llm.ReviewResult{}, nil
-}
-func (m *mockProvider) PrepareQuestion(_ context.Context, _ llm.PrepRequest) (json.RawMessage, error) {
-	return nil, nil
-}
-func (m *mockProvider) JudgePairEquivalence(_ context.Context, _ llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
-	return llm.ReviewResult{}, nil
-}
 func (m *mockProvider) CheckCriterion(_ context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
 	m.calls++
+	m.order = append(m.order, req.Criterion)
 	m.gotIdeas = append(m.gotIdeas, req.ExtractedIdeas)
-	m.critTemps = append(m.critTemps, req.Temperature)
 	if m.critError != nil {
 		return llm.ReviewResult{}, m.critError
 	}
-	if len(m.critOuts) > 0 {
-		return m.critOuts[min(m.calls, len(m.critOuts))-1], nil
-	}
-	v := llm.VerdictIncorrect
 	if m.met[req.Criterion] {
-		v = llm.VerdictCorrect
+		return llm.ReviewResult{Verdict: llm.VerdictCorrect, Score: 1}, nil
 	}
-	score := 0.0
-	if v == llm.VerdictCorrect {
-		score = 1.0
-	}
-	return llm.ReviewResult{Verdict: v, Score: score}, nil
+	return llm.ReviewResult{Verdict: llm.VerdictIncorrect}, nil
 }
-func (m *mockProvider) ExtractIdeas(_ context.Context, _ llm.ExtractIdeasRequest) ([]string, error) {
+
+func (m *mockProvider) ExtractIdeas(_ context.Context, _ llm.ExtractIdeasRequest) ([]string, bool, error) {
 	m.extractCalls++
+	m.order = append(m.order, "ideas")
 	if m.extractErr != nil {
-		return nil, m.extractErr
+		return nil, false, m.extractErr
 	}
-	return m.ideas, nil
+	if m.extractDegraded {
+		return nil, true, nil
+	}
+	return m.ideas, false, nil
 }
-func (m *mockProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
-	return nil, nil
-}
-
-func (m *mockProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	return nil, nil
-}
-
-func (m *mockProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
-	return llm.VerifySupported, nil
-}
-
-func (m *mockProvider) Name() string { return "mock" }
 
 func TestAggregate(t *testing.T) {
 	cases := []struct {
@@ -265,14 +232,14 @@ func TestGrade_ExtraccionVacia_CaeARaw(t *testing.T) {
 	}
 }
 
-// TestGrade_ExtraccionError_NoRompeYCaeARaw verifica que un error de ExtractIdeas NO se
-// propaga como fallo del intento: se cae a la respuesta cruda (ExtractedIdeas nil) y la
-// corrección por criterios sigue normal (D-045.9, fallback seguro).
+// TestGrade_ExtraccionError_NoRompeYCaeARaw verifies that an exhausted extraction (the
+// degraded extract_ideas step) does NOT stop grading: it falls back to the raw answer
+// (ExtractedIdeas nil) and the criteria proceed as normal (D-045.9, safe fallback).
 func TestGrade_ExtraccionError_NoRompeYCaeARaw(t *testing.T) {
 	criteria := []string{"c1", "c2"}
 	prov := &mockProvider{
-		met:        map[string]bool{"c1": true, "c2": true},
-		extractErr: context.DeadlineExceeded, // la extracción falla
+		met:             map[string]bool{"c1": true, "c2": true},
+		extractDegraded: true, // the extraction is exhausted
 	}
 	res, err := Grade(context.Background(), prov, fotosintesis(criteria))
 	if err != nil {
@@ -294,42 +261,26 @@ func TestGrade_ExtraccionError_NoRompeYCaeARaw(t *testing.T) {
 	}
 }
 
-// HU-INF.5: un criterio con salida inválida se reintenta UNA vez con otra temperatura;
-// si la segunda vale, se usa.
-func TestGrade_InvalidCriterion_RetriedOnce(t *testing.T) {
-	m := &mockProvider{critOuts: []llm.ReviewResult{{Verdict: "partial"}, {Verdict: llm.VerdictCorrect, Score: 1}}}
-	res, err := Grade(context.Background(), m, fotosintesis([]string{"menciona la luz"}))
-	if err != nil {
-		t.Fatalf("el reintento válido no debe fallar: %v", err)
-	}
-	if res.Verdict != llm.VerdictCorrect {
-		t.Fatalf("la segunda salida (correct) decide, salió %q", res.Verdict)
-	}
-	if m.calls != 2 || m.critTemps[0] != nil || m.critTemps[1] == nil || *m.critTemps[1] != llm.InvalidOutputRetryTemperature {
-		t.Fatalf("se esperaban 2 llamadas, la segunda a %.1f; llamadas=%d", llm.InvalidOutputRetryTemperature, m.calls)
-	}
-}
-
-// HU-INF.5: si sigue inválida tras el reintento, la revisión es un error, nunca un
-// «no cumple».
-func TestGrade_InvalidCriterionTwice_IsError(t *testing.T) {
-	m := &mockProvider{critOuts: []llm.ReviewResult{{Verdict: ""}}}
-	_, err := Grade(context.Background(), m, fotosintesis([]string{"uno", "dos"}))
-	if !errors.Is(err, llm.ErrInvalidOutput) {
-		t.Fatalf("se esperaba un error que envuelva ErrInvalidOutput, salió %v", err)
-	}
-	if m.calls != 2 {
-		t.Fatalf("un solo reintento y se corta: se esperaban 2 llamadas, hubo %d", m.calls)
-	}
-}
-
-// Un error de transporte en el criterio se propaga igual, sin reintento propio.
-func TestGrade_CriterionTransportError_NoRetry(t *testing.T) {
-	boom := errors.New("connection refused")
+// An error in the criterion step stops grading: it is propagated wrapped and the
+// following criteria are not requested (the retry belongs to the engine's check_criterion
+// step).
+func TestGrade_CriterionErrorStopsGrading(t *testing.T) {
+	boom := errors.New("paso agotado")
 	m := &mockProvider{critError: boom}
-	_, err := Grade(context.Background(), m, fotosintesis([]string{"uno"}))
+	_, err := Grade(context.Background(), m, fotosintesis([]string{"uno", "dos", "tres"}))
 	if !errors.Is(err, boom) || m.calls != 1 {
-		t.Fatalf("se esperaba el error tal cual y una llamada: %v (%d)", err, m.calls)
+		t.Fatalf("se esperaba el error envuelto y una llamada: %v (%d)", err, m.calls)
+	}
+}
+
+// An error in the extraction (not its degradation) stops grading before the first
+// criterion: it parks the flow (service), it is not «no cumple».
+func TestGrade_ExtractionErrorStopsGrading(t *testing.T) {
+	boom := errors.New("servicio caído")
+	m := &mockProvider{extractErr: boom}
+	_, err := Grade(context.Background(), m, fotosintesis([]string{"uno"}))
+	if !errors.Is(err, boom) || m.calls != 0 {
+		t.Fatalf("se esperaba el error envuelto y ningún criterio: %v (%d)", err, m.calls)
 	}
 }
 
@@ -343,7 +294,7 @@ func TestGrade_IdeasExtractionMark(t *testing.T) {
 		m    *mockProvider
 		want llm.IdeasOutcome
 	}{
-		{"falla", &mockProvider{met: met, extractErr: llm.ErrInvalidOutput}, llm.IdeasFailed},
+		{"falla", &mockProvider{met: met, extractDegraded: true}, llm.IdeasFailed},
 		{"vacía", &mockProvider{met: met, ideas: []string{}}, llm.IdeasEmpty},
 		{"con ideas", &mockProvider{met: met, ideas: []string{"la luz"}}, llm.IdeasUsed},
 	}
@@ -360,5 +311,17 @@ func TestGrade_IdeasExtractionMark(t *testing.T) {
 				t.Fatalf("marca %q, se esperaba %q", res.Ideas, c.want)
 			}
 		})
+	}
+}
+
+// The calls keep their order: the extraction first, then each criterion in the prep's
+// order (the order of the calls the flow's steps receive).
+func TestGrade_CallOrder(t *testing.T) {
+	m := &mockProvider{ideas: []string{"la luz"}}
+	if _, err := Grade(context.Background(), m, fotosintesis([]string{"usa la luz", "  ", "produce glucosa", "libera oxígeno"})); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ideas", "usa la luz", "produce glucosa", "libera oxígeno"}; !slices.Equal(m.order, want) {
+		t.Fatalf("llamadas %v, se esperaban %v", m.order, want)
 	}
 }

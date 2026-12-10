@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // rescueServer responde con status y body fijos y guarda la última petición.
@@ -156,5 +158,53 @@ func TestLearningRescueClient_NetworkErrorIsTransient(t *testing.T) {
 	_, err := newRescueClient(url).Sweep(context.Background(), SweepRequest{})
 	if err == nil || errors.Is(err, ErrLearningPermanent) {
 		t.Fatalf("un fallo de red es transitorio: %v", err)
+	}
+}
+
+// cause_detail travels when set and is omitted when empty (before AR-WORKER.1).
+func TestLearningRescueClient_CauseDetail(t *testing.T) {
+	var seen map[string]any
+	srv := rescueServer(t, http.StatusOK, `{"status":"failed"}`, &seen, nil)
+	defer srv.Close()
+	c := newRescueClient(srv.URL)
+	if _, err := c.Report(context.Background(), FailureReportRequest{TargetType: RescueTargetAttempt, TargetID: "att-1",
+		Kind: RescueKindFailure, CauseClass: RescueCauseData, CauseDetail: "quality"}); err != nil {
+		t.Fatal(err)
+	}
+	if seen["cause_detail"] != "quality" {
+		t.Fatalf("cause_detail no viajó: %+v", seen)
+	}
+	seen = nil
+	if _, err := c.Report(context.Background(), FailureReportRequest{TargetType: RescueTargetAttempt, TargetID: "att-1",
+		Kind: RescueKindFailure, CauseClass: RescueCauseService}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := seen["cause_detail"]; ok {
+		t.Fatalf("vacío no viaja: %+v", seen)
+	}
+}
+
+type cancelSeenReporter struct{ ctxErr error }
+
+func (r *cancelSeenReporter) Report(ctx context.Context, req FailureReportRequest) (FailureReportResponse, error) {
+	r.ctxErr = ctx.Err()
+	return FailureReportResponse{Status: req.Error}, nil
+}
+
+// SendReport survives the message's cancellation and caps the text without splitting a rune.
+func TestSendReport_DetachedAndCapped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := &cancelSeenReporter{}
+	long := strings.Repeat("ñ", MaxReportErrorBytes)
+	out, err := SendReport(ctx, r, FailureReportRequest{Error: long})
+	if err != nil || r.ctxErr != nil {
+		t.Fatalf("el aviso no hereda la cancelación: %v %v", err, r.ctxErr)
+	}
+	if len(out.Status) > MaxReportErrorBytes || !utf8.ValidString(out.Status) {
+		t.Fatalf("texto sin acotar o roto: %d bytes", len(out.Status))
+	}
+	if CapUTF8("abc", 10) != "abc" || CapUTF8("ñ", 1) != "" {
+		t.Fatal("CapUTF8")
 	}
 }

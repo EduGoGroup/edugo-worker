@@ -59,3 +59,16 @@ func TestPipelineModeConstants(t *testing.T) {
 		t.Fatalf("PipelineModeOn = %q, esperaba %q", PipelineModeOn, "on")
 	}
 }
+
+// The review keys and values are learning's contract (llm.review.mode/flow).
+func TestReviewKeysAndValues(t *testing.T) {
+	for got, want := range map[string]string{
+		KeyReviewMode: "llm.review.mode", KeyReviewFlow: "llm.review.flow",
+		ReviewModeOff: "off", ReviewModeLocal: "local", ReviewModeAPI: "api",
+		ReviewFlowTeacher: "teacher", ReviewFlowDirect: "direct",
+	} {
+		if got != want {
+			t.Fatalf("constante = %q, esperaba %q", got, want)
+		}
+	}
+}

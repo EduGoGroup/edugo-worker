@@ -157,6 +157,19 @@
     "review": {
       "executors": {
         "generate": "gen_main"
+      },
+      "lock": "10m",
+      "steps": {
+        "settings": { "attempts": 1, "timeout": "5s", "on_exhausted": { "flow": "failed", "reason": "settings_rejected" } },
+        "claim": { "attempts": 1, "timeout": "5s", "on_exhausted": { "flow": "failed", "reason": "claim_rejected" } },
+        "list_pending": { "attempts": 1, "timeout": "5s", "on_exhausted": { "flow": "failed", "reason": "list_pending_rejected" } },
+        "review_answer": { "attempts": 2, "timeout": "120s", "retry": { "temperature": 0.3 }, "on_exhausted": { "child": "waiting_person", "reason": "review_answer" } },
+        "judge_pair": { "attempts": 2, "timeout": "120s", "retry": { "temperature": 0.3 }, "on_exhausted": { "child": "waiting_person", "reason": "judge_pair" } },
+        "extract_ideas": { "attempts": 1, "timeout": "120s", "on_exhausted": { "step": "degraded", "reason": "ideas_from_raw_answer" } },
+        "check_criterion": { "attempts": 2, "timeout": "120s", "retry": { "temperature": 0.3 }, "on_exhausted": { "child": "waiting_person", "reason": "check_criterion" } },
+        "write_review": { "attempts": 1, "timeout": "5s", "on_exhausted": { "child": "waiting_person", "reason": "write_review" } },
+        "write_mark": { "attempts": 1, "timeout": "5s", "on_exhausted": { "flow": "failed", "reason": "write_mark_rejected" } },
+        "finalize": { "attempts": 1, "timeout": "5s", "on_exhausted": { "flow": "failed", "reason": "finalize_rejected" } }
       }
     },
     "prep": {

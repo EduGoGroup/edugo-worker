@@ -1,0 +1,345 @@
+{
+  "blank": [],
+  "criteria": [
+    {
+      "op": "extract_ideas",
+      "request": {
+        "QuestionText": "¿Pregunta a8?",
+        "StudentAnswer": "el sol calienta el agua",
+        "Language": "es"
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a8?",
+        "ExpectedAnswer": "esperada a8",
+        "Criterion": "menciona el sol",
+        "StudentAnswer": "el sol calienta el agua",
+        "ExtractedIdeas": [
+          "el sol calienta",
+          "el agua"
+        ],
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a8?",
+        "ExpectedAnswer": "esperada a8",
+        "Criterion": "menciona el sol",
+        "StudentAnswer": "el sol calienta el agua",
+        "ExtractedIdeas": [
+          "el sol calienta",
+          "el agua"
+        ],
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a8?",
+        "ExpectedAnswer": "esperada a8",
+        "Criterion": "menciona el agua",
+        "StudentAnswer": "el sol calienta el agua",
+        "ExtractedIdeas": [
+          "el sol calienta",
+          "el agua"
+        ],
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ],
+  "criteria_exhausted": [
+    {
+      "op": "extract_ideas",
+      "request": {
+        "QuestionText": "¿Pregunta a10?",
+        "StudentAnswer": "el sol",
+        "Language": "es"
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a10?",
+        "ExpectedAnswer": "esperada a10",
+        "Criterion": "menciona el sol",
+        "StudentAnswer": "el sol",
+        "ExtractedIdeas": [
+          "el sol"
+        ],
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a10?",
+        "ExpectedAnswer": "esperada a10",
+        "Criterion": "menciona el agua",
+        "StudentAnswer": "el sol",
+        "ExtractedIdeas": [
+          "el sol"
+        ],
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a10?",
+        "ExpectedAnswer": "esperada a10",
+        "Criterion": "menciona el agua",
+        "StudentAnswer": "el sol",
+        "ExtractedIdeas": [
+          "el sol"
+        ],
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "criteria_ideas_fail": [
+    {
+      "op": "extract_ideas",
+      "request": {
+        "QuestionText": "¿Pregunta a9?",
+        "StudentAnswer": "el sol",
+        "Language": "es"
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a9?",
+        "ExpectedAnswer": "esperada a9",
+        "Criterion": "menciona el sol",
+        "StudentAnswer": "el sol",
+        "ExtractedIdeas": null,
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "check_criterion",
+      "request": {
+        "QuestionText": "¿Pregunta a9?",
+        "ExpectedAnswer": "esperada a9",
+        "Criterion": "menciona el agua",
+        "StudentAnswer": "el sol",
+        "ExtractedIdeas": null,
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ],
+  "global_open": [
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a1?",
+        "ExpectedAnswer": "esperada a1",
+        "Rubric": "rúbrica a1",
+        "StudentAnswer": "el agua se evapora",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": null,
+        "Temperature": null
+      }
+    }
+  ],
+  "global_open_exhausted": [
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a3?",
+        "ExpectedAnswer": "esperada a3",
+        "Rubric": "rúbrica a3",
+        "StudentAnswer": "no sé",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": null,
+        "Temperature": null
+      }
+    },
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a3?",
+        "ExpectedAnswer": "esperada a3",
+        "Rubric": "rúbrica a3",
+        "StudentAnswer": "no sé",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": null,
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "global_open_prep": [
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a4?",
+        "ExpectedAnswer": "esperada a4",
+        "Rubric": "rúbrica a4",
+        "StudentAnswer": "la idea",
+        "Language": "es",
+        "Prep": {
+          "QuestionIntent": "medir algo",
+          "MainIdeas": [
+            "idea principal"
+          ],
+          "SecondaryIdeas": [
+            "idea menor"
+          ],
+          "ValidVariants": [
+            "otra forma"
+          ]
+        },
+        "AnswerSpec": null,
+        "Temperature": null
+      }
+    }
+  ],
+  "global_open_retry": [
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a2?",
+        "ExpectedAnswer": "esperada a2",
+        "Rubric": "rúbrica a2",
+        "StudentAnswer": "el agua sube",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": null,
+        "Temperature": null
+      }
+    },
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta a2?",
+        "ExpectedAnswer": "esperada a2",
+        "Rubric": "rúbrica a2",
+        "StudentAnswer": "el agua sube",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": null,
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "global_short_term_spec": [
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta a5?",
+        "ExpectedAnswer": "esperada a5\nRespuesta esperada (normalizada): lima",
+        "Rubric": "rúbrica a5",
+        "StudentAnswer": "Lima",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": {
+          "Alternatives": [
+            "Ciudad de los Reyes"
+          ],
+          "Rules": {
+            "accents": true
+          }
+        },
+        "Temperature": null
+      }
+    },
+    {
+      "op": "review_answer",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta a5?",
+        "ExpectedAnswer": "esperada a5\nRespuesta esperada (normalizada): lima",
+        "Rubric": "rúbrica a5",
+        "StudentAnswer": "Lima",
+        "Language": "es",
+        "Prep": null,
+        "AnswerSpec": {
+          "Alternatives": [
+            "Ciudad de los Reyes"
+          ],
+          "Rules": {
+            "accents": true
+          }
+        },
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "list_pair_exhausted": [
+    {
+      "op": "judge_pair",
+      "request": {
+        "QuestionText": "¿Pregunta a7?",
+        "Expected": "Ecuador",
+        "Candidate": "quito",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "judge_pair",
+      "request": {
+        "QuestionText": "¿Pregunta a7?",
+        "Expected": "Ecuador",
+        "Candidate": "quito",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "list_pairs": [
+    {
+      "op": "judge_pair",
+      "request": {
+        "QuestionText": "¿Pregunta a6?",
+        "Expected": "Ecuador",
+        "Candidate": "quito",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "judge_pair",
+      "request": {
+        "QuestionText": "¿Pregunta a6?",
+        "Expected": "Ecuador",
+        "Candidate": "quito",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    },
+    {
+      "op": "judge_pair",
+      "request": {
+        "QuestionText": "¿Pregunta a6?",
+        "Expected": "Colombia",
+        "Candidate": "bogota",
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ]
+}

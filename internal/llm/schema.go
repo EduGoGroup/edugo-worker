@@ -2,9 +2,7 @@ package llm
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -25,10 +23,11 @@ import (
 // ErrLLMQuality: es un fallo de calidad, no de transporte.
 var ErrInvalidOutput = fmt.Errorf("%w: salida fuera de esquema", ErrLLMQuality)
 
-// InvalidOutputRetryTemperature es la temperatura del único reintento de una salida
-// inválida. A temperatura 0, repetir la misma llamada devuelve lo mismo; el pipeline
-// de material usa el mismo valor en su reintento por calidad. La primera llamada
-// sigue con la temperatura del proveedor (0 en producción, R-048).
+// InvalidOutputRetryTemperature is the temperature of the single retry of an invalid
+// output. At temperature 0, repeating the same call returns the same thing; the material
+// pipeline uses the same value in its quality retry. The first call keeps the provider's
+// temperature (0 in production, R-048). In the review, the retry is done by the engine
+// with the policy row (flows.review), which carries the same value.
 const InvalidOutputRetryTemperature = 0.3
 
 // schemaProp y schemaProps conservan el orden de declaración de las propiedades al
@@ -234,10 +233,14 @@ func DecodeVerdictOutput(out, what string) (ReviewResult, error) {
 // el crudo (Raw), contra el esquema estándar {verdict,score,feedback}; sin él (un doble
 // de prueba), solo el veredicto. Devuelve el resultado con el veredicto en minúsculas.
 func ValidateVerdictOutput(res ReviewResult, allowed []Verdict) (ReviewResult, error) {
-	return validateVerdictWith(res, VerdictSchema(allowed), allowed)
+	return ValidateVerdictWith(res, VerdictSchema(allowed), allowed)
 }
 
-func validateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
+// ValidateVerdictWith revalidates a verdict result against schema: with the raw output
+// (Raw), against the schema; without it, only the verdict. An invalid output wraps
+// ErrInvalidOutput (quality). It is used by the review flow step that makes the call: the
+// engine decides the retry, not this function.
+func ValidateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdict) (ReviewResult, error) {
 	if len(res.Raw) > 0 {
 		if err := schema.Validate(res.Raw); err != nil {
 			return res, err
@@ -251,37 +254,4 @@ func validateVerdictWith(res ReviewResult, schema OutputSchema, allowed []Verdic
 		}
 	}
 	return res, fmt.Errorf("%w: veredicto %q no está en %v", ErrInvalidOutput, res.Verdict, allowed)
-}
-
-// CallVerdictWith hace una llamada de veredicto y la revalida contra schema. Si la
-// salida es inválida (no parsea o no cumple el esquema), la repite UNA vez con
-// InvalidOutputRetryTemperature; si sigue inválida, devuelve un error que envuelve
-// ErrInvalidOutput, junto con el último resultado crudo. Un error de transporte (que
-// no envuelve ErrLLMQuality) se devuelve tal cual, sin reintento. call recibe la
-// temperatura de la llamada: nil en la primera (la del proveedor).
-func CallVerdictWith(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
-	res, err := callAndValidate(ctx, schema, allowed, call, nil)
-	if err == nil || !errors.Is(err, ErrLLMQuality) {
-		return res, err
-	}
-	retryTemp := InvalidOutputRetryTemperature
-	res, retryErr := callAndValidate(ctx, schema, allowed, call, &retryTemp)
-	if retryErr == nil || !errors.Is(retryErr, ErrLLMQuality) {
-		return res, retryErr
-	}
-	return res, fmt.Errorf("%w: tras un reintento: %v (primera: %v)", ErrInvalidOutput, retryErr, err)
-}
-
-// CallVerdict envuelve CallVerdictWith con el esquema estándar VerdictSchema(allowed)
-// para el juicio global y el par.
-func CallVerdict(ctx context.Context, allowed []Verdict, call func(ctx context.Context, temperature *float64) (ReviewResult, error)) (ReviewResult, error) {
-	return CallVerdictWith(ctx, VerdictSchema(allowed), allowed, call)
-}
-
-func callAndValidate(ctx context.Context, schema OutputSchema, allowed []Verdict, call func(context.Context, *float64) (ReviewResult, error), temperature *float64) (ReviewResult, error) {
-	res, err := call(ctx, temperature)
-	if err != nil {
-		return res, err
-	}
-	return validateVerdictWith(res, schema, allowed)
 }

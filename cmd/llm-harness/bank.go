@@ -13,20 +13,25 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
-	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
+	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/api"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
+	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
-// El modo bank (AR-INF.1, decisiones 3 y 4): pasa el banco etiquetado de learning
-// por el carril de corrección real del worker (processor.ReviewAnswerLane), una
-// corrida por caso, y saca una tabla por categoría. Mide, no juzga (ADR 0048): no
-// hay PASS/FAIL por caso, no se repite nada y no termina con código != 0 por lo
-// que diga el modelo; sí, si no pudo correr (sin modelo, sin banco, informe de otro
-// banco).
+// The bank mode (AR-INF.1, decisions 3 and 4): runs learning's labeled bank through the
+// worker's real grading lane (review.ReviewAnswerLane), one run per case, and outputs a
+// table per category. It measures, it does not judge (ADR 0048): there is no PASS/FAIL
+// per case, nothing is repeated and it does not exit with a code != 0 because of what
+// the model says; it does if it could not run (no model, no bank, a report from another
+// bank).
 //
-// Solo pasan por el modelo los casos que la parte determinista de learning dejó
-// pendientes (el informe de -deterministic): son los que en producción le llegan.
+// Only the cases that learning's deterministic part left pending go through the model
+// (the -deterministic report): those are the ones that reach it in production.
 
 // bankCase es un caso del banco (internal/core/domain/testdata/answer_bank.json de
 // edugo-api-learning). answer_spec viaja al carril tal cual, como lo serviría el GET
@@ -117,9 +122,15 @@ type bankRunData struct {
 	CallMarkdown string           `json:"call_markdown"`
 }
 
-func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string, timeout time.Duration, calls *callRecorder) {
+func runBank(p llm.LLMProvider, pol policy.Policy, info runInfo, bankPath, detPath, runsDir string, calls *callRecorder) {
 	if strings.TrimSpace(bankPath) == "" || strings.TrimSpace(detPath) == "" {
 		fatalf("el modo bank pide -bank (el banco de learning) y -deterministic (su informe)")
+	}
+	// The case runs as the review flow's child: its steps take attempts, timeouts and the
+	// retry temperature from flows.review of the policy (HU-WORKER.2).
+	eng, err := flow.New(pol, bootstrap.FlowSpecs())
+	if err != nil {
+		fatalf("motor de flujos: %v", err)
 	}
 	bankRaw, err := os.ReadFile(bankPath)
 	if err != nil {
@@ -165,10 +176,10 @@ func runBank(p llm.LLMProvider, info runInfo, bankPath, detPath, runsDir string,
 	fmt.Printf("banco    : sha256 %s · %d casos · %d llegan al modelo\n", bankSum, len(bank.Cases), len(toModel))
 	fmt.Printf("worker   : %s (árbol sucio: %v)\n\n", info.WorkerCommit, info.WorkerDirty)
 
-	log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	log := harnessLog()
 	runs := make([]bankCaseRun, 0, len(toModel))
 	for i, c := range toModel {
-		r := runBankCase(p, c, log, timeout, calls)
+		r := runBankCase(eng, p, c, log, calls)
 		runs = append(runs, r)
 		fmt.Printf("[%3d/%3d] %-26s %-15s etiqueta=%-9s veredicto=%-9s %-14s %6dms\n",
 			i+1, len(toModel), c.ID, c.Category, c.Label, orDash(r.Verdict), r.Outcome, r.ElapsedMS)
@@ -204,8 +215,25 @@ func summarizeBankCalls(runs []bankCaseRun) ([]callSummaryRow, string) {
 	return summarizeCalls(perCase...)
 }
 
-// runBankCase pasa UN caso por el carril real, una sola vez.
-func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout time.Duration, calls *callRecorder) bankCaseRun {
+// harnessLog is the review lanes' logger in the harness: warnings and up, to stderr.
+func harnessLog() logger.Logger {
+	return logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+}
+
+// laneExecutor is the review executor over prov (base, possibly wrapped to count calls):
+// the mode and the error translator follow base, Ollama's or the paid API's, as in the
+// worker. The harness has no host probe: a timeout stays time.
+func laneExecutor(base, prov llm.LLMProvider) review.Executor {
+	if _, ok := base.(*ollama.Provider); ok {
+		return review.Executor{Mode: "local", Provider: prov, Cause: ollama.NewTranslator(nil, nil)}
+	}
+	return review.Executor{Mode: "api", Provider: prov, Cause: api.NewTranslator()}
+}
+
+// runBankCase runs ONE case through the real lane, a single time: as the review flow's
+// child, with the attempts and timeouts of each step of the policy (no cap of its own per
+// case: each row sets it).
+func runBankCase(eng *flow.Engine, base llm.LLMProvider, c bankCase, log logger.Logger, calls *callRecorder) bankCaseRun {
 	questionType := llm.QuestionTypeShortAnswer
 	if c.Kind == "long" {
 		questionType = llm.QuestionTypeOpenEnded
@@ -222,11 +250,10 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 		AnswerSpec:     c.AnswerSpec,
 	}
 	audit := &auditProvider{LLMProvider: base}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	start := time.Now()
-	res, err := processor.ReviewAnswerLane(ctx, audit, ans, log)
+	res, err := review.ReviewAnswerLane(context.Background(), eng,
+		laneExecutor(base, audit), ans, log)
 	elapsed := time.Since(start)
-	cancel()
 
 	r := bankCaseRun{
 		ID: c.ID, Kind: c.Kind, Category: c.Category, Group: c.Group, Label: c.Label,
@@ -263,13 +290,16 @@ func runBankCase(base llm.LLMProvider, c bankCase, log logger.Logger, timeout ti
 	return r
 }
 
-// classifyLaneError separa lo que es del modelo (un veredicto inválido, una salida
-// que no parsea) de lo que no lo es (red, timeout, servidor). El proveedor local no
-// tipa sus errores de parseo (internal/llm, fuera de esta ficha): se reconocen por
-// su texto, «no parseable», y por llm.ErrLLMQuality.
+// classifyLaneError separates what belongs to the model (an invalid verdict, an output
+// that does not parse: the answer stopped on quality) from what does not (network,
+// timeout, server). The flow's stop states its cause; an error without a stop is
+// recognized by llm.ErrLLMQuality or by its text, «no parseable».
 func classifyLaneError(err error) string {
-	if errors.Is(err, processor.ErrInvalidVerdict) || errors.Is(err, llm.ErrLLMQuality) ||
-		strings.Contains(err.Error(), "no parseable") {
+	var stop *review.StopError
+	if errors.As(err, &stop) && stop.End.Cause == flow.CauseQuality {
+		return bankInvalid
+	}
+	if errors.Is(err, llm.ErrLLMQuality) || strings.Contains(err.Error(), "no parseable") {
 		return bankInvalid
 	}
 	return bankProviderError

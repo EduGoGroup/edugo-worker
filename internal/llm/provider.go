@@ -82,8 +82,8 @@ type ReviewRequest struct {
 	// de R-054). nil = el prompt de siempre, carácter a carácter.
 	AnswerSpec *AnswerSpec
 
-	// Temperature, si != nil, fuerza la temperatura SOLO en esta llamada. La usa el
-	// único reintento de una salida inválida (CallVerdict). nil = la del proveedor.
+	// Temperature, if != nil, forces the temperature ONLY on this call. The retry of the
+	// review_answer step (flows.review) uses it. nil = the provider's own.
 	Temperature *float64
 }
 

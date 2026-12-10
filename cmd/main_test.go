@@ -40,6 +40,16 @@ func TestBuildLaneConsumerConfig(t *testing.T) {
 		byName[s.name] = s
 	}
 
+	t.Run("review disables transport retries and uses transport hooks (HU-WORKER.2)", func(t *testing.T) {
+		got := buildLaneConsumerConfig(byName["review"], 5, baseDLQ, nopLogger{})
+		if got.DLQ.MaxRetries != 0 || got.DLQ.DLXRoutingKey != byName["review"].dlxKey {
+			t.Fatalf("review DLQ = %+v, want MaxRetries 0 and its own routing key", got.DLQ)
+		}
+		if got.IsPermanent == nil || !got.IsPermanent(errors.New("transient model failure")) {
+			t.Error("review IsPermanent(transient) = false, want true (WithTransportHooks)")
+		}
+	})
+
 	t.Run("material disables transport retries and uses transport hooks", func(t *testing.T) {
 		spec, ok := byName["material"]
 		if !ok {
@@ -80,7 +90,7 @@ func TestBuildLaneConsumerConfig(t *testing.T) {
 		}
 	})
 
-	for _, laneName := range []string{"review", "prep"} {
+	for _, laneName := range []string{"prep"} {
 		t.Run(laneName+" keeps base MaxRetries and uses failure hooks", func(t *testing.T) {
 			spec, ok := byName[laneName]
 			if !ok {

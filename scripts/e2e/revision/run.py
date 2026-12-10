@@ -38,11 +38,10 @@ DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
 # internal/application/rescue/sweeper.go.
 FAILURE_REPORTED_MSG = "aviso de fallo enviado a learning"
 NOT_APPLICABLE_MSG = "aviso «no aplica» enviado a learning"
-SWEEP_STARTED_MSG = "planificador del rescate arrancado"
 SWEPT_MSG = "barrido del rescate hecho"
 RESCUE_SCOPE = "ai_failures.rescue"
-# R12 restarts the worker with short waits; the minimum age cannot be short (it must
-# exceed the 10 minutes of the lock) and R12 does not need it: its row comes from the report.
+# R12b restarts the worker with short waits; the minimum age cannot be short (it must
+# exceed the 10 minutes of the lock) and R12b does not need it: its row comes from the report.
 SHORT_RESCUE_ENV = {"AI_RESCUE_SWEEP_INTERVAL": "10s",
                     "AI_RESCUE_RETRY_BACKOFF": "15s,15s,15s,15s,15s"}
 # The sweep numbers of R14n: the P9 waits, and a minimum age just above the lock.
@@ -614,83 +613,6 @@ def error_times(case, needle):
     return lines, gaps
 
 
-def wait_dead(queue, needle, timeout):
-    return c.poll_soft(lambda: c.find_messages(c.dlq(queue), needle, 500), timeout, 3) or []
-
-
-def review_until_dead_letter(case, cfg):
-    """Body of R12 and R12n: Ollama down before the submit, up to the dead-letter queue.
-
-    Ollama is only stopped (and brought back in the cleanup) if it was up: a run without
-    model, with Ollama already down, kills nothing.
-    """
-    actors = ACTORS[cfg["actors"]]
-    exam = f.prepare_exam(case, actors, cfg)  # worker stopped, prep queue purged
-    attempt_id = f.start_attempt(case, actors, exam)
-    c.start_worker(case.tail)  # the queues are empty
-    if c.ollama_up():
-        case.defer("levantar Ollama", c.start_ollama)
-        case.measure("ollama_stopped_by", c.stop_ollama())
-    else:
-        case.measure("ollama_stopped_by", "already_down")
-    case.check("Ollama está parado antes de entregar", False, c.ollama_up())
-    t0 = time.time()
-    f.submit_attempt(case, actors, attempt_id)
-    dead = wait_dead(c.REVIEW_QUEUE, attempt_id, 240)
-    case.measure("seconds_to_dead_letter", round(time.time() - t0, 1))
-    case.check("el mensaje llega a la cola muerta", 1, len(dead))
-    lines, gaps = error_times(case, attempt_id)
-    if not lines:
-        lines, gaps = error_times(case, "")
-        case.note("«Error procesando evento» no nombra el intento: se cuentan todas las líneas")
-    case.check("cuatro ejecuciones fallidas (la original y tres reintentos)", 4, len(lines),
-               evidence=lines[-1] if lines else None)
-    case.measure("seconds_between_failures", gaps)
-    case.note("lo esperado entre fallas: 5, 10 y 20 s; x-retry-count de 1 a 3 no se ve en la "
-              "cola (el reintento se consume al instante): se deduce de las 4 fallas y del 3 final")
-    case.check("log: tres líneas de reintento", 3, len(case.tail.grep(RETRY_MSG, "queue=" + c.REVIEW_QUEUE)))
-    dead_lines = case.tail.grep(DEAD_LETTER_MSG, "queue=" + c.REVIEW_QUEUE,
-                                "reason=max_retries")
-    case.check("log: una línea de envío a la cola muerta", 1, len(dead_lines),
-               evidence=dead_lines[-1] if dead_lines else None)
-    released = case.tail.grep("candado liberado", "attempt_id=" + attempt_id)
-    case.check("candado liberado en cada salida (4 líneas)", 4, len(released))
-    attempt = f.attempt_row(attempt_id)
-    case.check("candado liberado (ai_review_claimed_at nulo)", None,
-               attempt["ai_review_claimed_at"])
-    row = f.by_key(exam, f.answer_rows(attempt_id))["abierta"]
-    case.check("la respuesta sigue pending", "pending", row["review_status"])
-    case.check("la cola de revisión queda vacía", True, c.wait_queue_empty(c.REVIEW_QUEUE, 60))
-    if dead:
-        headers = dead[0]["headers"]
-        case.check("cola muerta: x-retry-count", 3, headers.get("x-retry-count"), evidence=headers)
-        case.check("cola muerta: x-original-routing-key", c.REVIEW_QUEUE,
-                   headers.get("x-original-routing-key"))
-        case.check("cola muerta: hay x-failed-at", True, "x-failed-at" in headers)
-        case.check("cola muerta: el mensaje es persistente (delivery_mode 2)",
-                   2, dead[0]["delivery_mode"])
-        case.check("cola muerta: x-dead-reason", "max_retries", headers.get("x-dead-reason"))
-        case.check("cola muerta: x-error no vacío", True, bool(headers.get("x-error")),
-                   evidence=headers.get("x-error"))
-    # HU-IA.6: on the last retry the worker reports a service failure and the row appears.
-    reported = case.tail.wait_for((FAILURE_REPORTED_MSG, "target_id=" + attempt_id,
-                                   "cause_class=service"), 30)
-    case.check("el worker avisa el fallo de servicio al morir el mensaje", 1, len(reported),
-               evidence=reported[-1] if reported else None)
-    row = ai_failure_row(attempt_id)
-    case.check("aparece la fila en assessment.ai_failure", True, row is not None, evidence=row)
-    case.check("la fila nace retrying", "retrying", (row or {}).get("status"))
-    case.check("la fila es de clase service", "service", (row or {}).get("cause_class"))
-    return exam, attempt_id, dead
-
-
-def case_r12n(case):
-    """R12 up to the dead-letter queue and the rescue row: no call to the model."""
-    review_until_dead_letter(case, CASES["R12n"])
-    case.note("el mensaje queda en la cola muerta de revisión y el intento en pending_review; la "
-              "fila queda retrying y el planificador del worker lo republicará (HU-IA.6)")
-
-
 def ai_failure_row(target_id):
     rows = c.sql_rows(
         "SELECT id, target_type, status, cause_class, last_error, retry_count, next_retry_at, "
@@ -723,42 +645,11 @@ def restart_worker_with(case, env):
     c.start_worker(case.tail)
 
 
-def case_r12(case):
-    """R12 inverted (HU-IA.6): nobody reinjects; the rescue corrects the attempt by itself."""
-    exam, attempt_id, _ = review_until_dead_letter(case, CASES["R12"])
-    c.start_ollama()
-    case.check("Ollama vuelve", True, c.ollama_up())
-    # The worker restarts with short waits: its clock is what republishes, not the script.
-    restart_worker_with(case, SHORT_RESCUE_ENV)
-    case.measure("rescue_env", SHORT_RESCUE_ENV)
-    since = len(case.tail.drain())
-    started = case.tail.grep(SWEEP_STARTED_MSG)
-    case.check("el planificador arranca con las esperas cortas", True,
-               bool(started) and "sweep_interval=10s" in started[-1],
-               evidence=started[-1] if started else None)
-    resolved = c.poll_soft(lambda: (ai_failure_row(attempt_id) or {}).get("status") == "resolved",
-                           c.PER_ANSWER_TIMEOUT * 2 + 120, 5)
-    f.wait_reviewed(case, attempt_id, 1)
-    swept = [ln for ln in case.tail.drain()[since:] if SWEPT_MSG in ln]
-    republished = [ln for ln in swept if int(c.parse_line(ln).get("republished", "0") or 0) >= 1]
-    case.measure("sweep_lines", swept[-10:])
-    case.check("log: un barrido del worker republica", True, bool(republished),
-               evidence=republished[0] if republished else None)
-    rows = f.answer_rows(attempt_id)
-    f.record_lanes(case, rows)
-    f.measure_proposals(case, exam, rows)
-    f.assert_ai_reviewed(case, "abierta (rescatada sin reinyectar)", rows[0])
-    case.check("candado liberado tras corregir", None,
-               f.attempt_row(attempt_id)["ai_review_claimed_at"])
-    row = ai_failure_row(attempt_id)
-    case.check("la fila acaba resolved", True, bool(resolved), evidence=row)
-    case.measure("ai_failure_row", row)
-    case.note("nadie reinyecta: la copia original sigue en la cola muerta de revisión; los "
-              "huérfanos anteriores al caso también se republican (el barrido es retroactivo)")
-
-
 def case_r12b(case):
-    """Optional. Everything here is measured: the window cannot be hit at will."""
+    """Measured (it needs the model). Ollama stops in the middle of an attempt of several
+    open answers (HU-WORKER.2): the review flow parks, reports a service failure and acks;
+    the transport never retries and nothing reaches the dead-letter queue. Nobody
+    reinjects: the rescue republishes and the next execution reviews what was missing."""
     cfg = CASES["R12b"]
     actors = ACTORS[cfg["actors"]]
     exam = f.prepare_exam(case, actors, cfg)
@@ -769,21 +660,29 @@ def case_r12b(case):
     first = case.tail.wait_for((c.REVIEWED_MSG, "attempt_id=" + attempt_id), c.PER_ANSWER_TIMEOUT)
     case.measure("reviewed_before_stopping", len(first))
     case.measure("ollama_stopped_by", c.stop_ollama())
-    failed = case.tail.wait_for(("candado liberado", "attempt_id=" + attempt_id), 300)
-    case.measure("released_after_failure", len(failed))
+    reported = case.tail.wait_for((FAILURE_REPORTED_MSG, "target_id=" + attempt_id), 300)
+    case.check("el flujo aparca y avisa un fallo de servicio", True,
+               bool(reported) and "cause_class=service" in reported[-1],
+               evidence=reported[-1] if reported else None)
+    case.check("candado liberado al aparcar", True,
+               bool(case.tail.grep("candado liberado", "attempt_id=" + attempt_id)))
+    row = ai_failure_row(attempt_id)
+    case.check("la fila nace retrying", "retrying", (row or {}).get("status"), evidence=row)
+    case.check("la fila es de clase service", "service", (row or {}).get("cause_class"))
     c.start_ollama()
-    # With Ollama back, the retries in flight either correct the attempt or end in the
-    # dead-letter queue within about 35 s: look there first, not after the long wait.
-    early = c.poll_soft(lambda: c.find_messages(c.dlq(c.REVIEW_QUEUE), attempt_id, 500), 60, 3)
-    if early:
-        case.note("el mensaje llegó a la cola muerta antes de que Ollama volviera: se reinyecta")
-        c.publish(c.REVIEW_QUEUE, early[0]["payload"], headers={})
-    settled = f.wait_reviewed(case, attempt_id, len(exam["questions"]))
-    dead = c.find_messages(c.dlq(c.REVIEW_QUEUE), attempt_id, 500)
-    if not settled and dead and not early:
-        case.note("el mensaje llegó a la cola muerta antes de que Ollama volviera: se reinyecta")
-        c.publish(c.REVIEW_QUEUE, dead[0]["payload"], headers={})
-        settled = f.wait_reviewed(case, attempt_id, len(exam["questions"]))
+    case.check("Ollama vuelve", True, c.ollama_up())
+    # The worker restarts with short waits: its clock is what republishes, not the script.
+    restart_worker_with(case, SHORT_RESCUE_ENV)
+    case.measure("rescue_env", SHORT_RESCUE_ENV)
+    since = len(case.tail.drain())
+    resolved = c.poll_soft(lambda: (ai_failure_row(attempt_id) or {}).get("status") == "resolved",
+                           c.PER_ANSWER_TIMEOUT * len(exam["questions"]) + 120, 5)
+    f.wait_reviewed(case, attempt_id, len(exam["questions"]))
+    swept = [ln for ln in case.tail.drain()[since:] if SWEPT_MSG in ln]
+    republished = [ln for ln in swept if int(c.parse_line(ln).get("republished", "0") or 0) >= 1]
+    case.measure("sweep_lines", swept[-10:])
+    case.check("log: un barrido del worker republica", True, bool(republished),
+               evidence=republished[0] if republished else None)
     rows = f.answer_rows(attempt_id)
     f.record_lanes(case, rows)
     f.measure_proposals(case, exam, rows)
@@ -791,10 +690,14 @@ def case_r12b(case):
                 for r in rows}
     case.measure("verdict_lines_per_answer", verdicts)
     case.measure("resumed_only_missing", all(n <= 1 for n in verdicts.values()))
-    case.measure("reached_dead_letter", bool(dead))
+    case.check("ningún reintento del transporte", 0,
+               len(case.tail.grep(RETRY_MSG, "queue=" + c.REVIEW_QUEUE)))
+    case.check("nada en la cola muerta de revisión", 0,
+               len(c.find_messages(c.dlq(c.REVIEW_QUEUE), attempt_id, 500)))
     case.check("al final no queda ninguna respuesta pending", [],
                [r["answer_id"] for r in rows if r["review_status"] == "pending"])
     case.check("candado liberado al final", None, f.attempt_row(attempt_id)["ai_review_claimed_at"])
+    case.check("la fila acaba resolved", True, bool(resolved), evidence=ai_failure_row(attempt_id))
 
 
 def case_r13(case):
@@ -947,7 +850,7 @@ def case_r14n(case):
 FUNCTIONS = {"P1": case_p1, "P2": case_p2, "P3": case_p3, "P3n": case_p3n, "R1": case_r1, "R2": case_r2,
              "R3": case_r3, "R4": case_r4, "R5": case_r5, "R6": case_r6, "R7": case_r7,
              "R7n": case_r7n, "R8": case_r8, "R9": case_r9, "R10": case_r10, "R11": case_r11,
-             "R12": case_r12, "R12n": case_r12n, "R12b": case_r12b, "R13": case_r13,
+             "R12b": case_r12b, "R13": case_r13,
              "R14n": case_r14n}
 
 

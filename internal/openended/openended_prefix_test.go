@@ -82,7 +82,7 @@ func TestGrade_CriterionPromptsSharePrefix(t *testing.T) {
 		Language: "es",
 	}
 
-	res, err := Grade(context.Background(), p, in)
+	res, err := Grade(context.Background(), providerSteps{p}, in)
 	if err != nil {
 		t.Fatalf("Grade falló: %v", err)
 	}
@@ -138,4 +138,38 @@ func TestGrade_CriterionPromptsSharePrefix(t *testing.T) {
 			t.Errorf("llamada %d sin verdict primero en format: %s", idx, captured[idx].Format)
 		}
 	}
+}
+
+// providerSteps runs the criterion-lane calls against a real provider the way the
+// review policy rows do: check_criterion has 2 attempts, the 2nd at 0.3, and the verdict
+// is revalidated against CriterionVerdictSchema; extract_ideas has 1 attempt and degrades.
+// In production the engine does this (internal/flow/review); here it keeps the
+// provider's bytes under test without importing the flow.
+type providerSteps struct{ p llm.LLMProvider }
+
+func (s providerSteps) ExtractIdeas(ctx context.Context, req llm.ExtractIdeasRequest) ([]string, bool, error) {
+	ideas, err := s.p.ExtractIdeas(ctx, req)
+	if err != nil {
+		return nil, true, nil
+	}
+	return ideas, false, nil
+}
+
+func (s providerSteps) CheckCriterion(ctx context.Context, req llm.CriterionCheckRequest) (llm.ReviewResult, error) {
+	var err error
+	for try := 1; try <= 2; try++ {
+		if try == 2 {
+			t := llm.InvalidOutputRetryTemperature
+			req.Temperature = &t
+		}
+		var res llm.ReviewResult
+		res, err = s.p.CheckCriterion(ctx, req)
+		if err == nil {
+			res, err = llm.ValidateVerdictWith(res, llm.CriterionVerdictSchema, llm.BinaryVerdicts)
+		}
+		if err == nil {
+			return res, nil
+		}
+	}
+	return llm.ReviewResult{}, err
 }

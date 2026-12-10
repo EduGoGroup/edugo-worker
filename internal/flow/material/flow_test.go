@@ -9,6 +9,7 @@ import (
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
@@ -174,7 +175,7 @@ func TestFlow_MessageByJobState(t *testing.T) {
 func TestFlow_TakeJob409AcksWithoutWriting(t *testing.T) {
 	var takeEvents []flow.TryEvent
 	h := newTestHarness(t, func(_ *testHarness, cfg *Config) {
-		eng, err := flow.New(policy.Default(), []flow.Spec{Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+		eng, err := flow.New(policy.Default(), []flow.Spec{Spec(), review.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
 			if ev.Step == StepTakeJob {
 				takeEvents = append(takeEvents, ev)
 			}

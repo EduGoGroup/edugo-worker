@@ -20,7 +20,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/bootstrap"
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
-	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/messaging/lane"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
@@ -92,7 +91,7 @@ func newIntegrationMaterialRegistry(
 	t.Helper()
 
 	log := discardLogger()
-	eng, err := bootstrap.NewFlowEngine(policy.Default(), []flow.Spec{material.Spec()}, log)
+	eng, err := bootstrap.NewFlowEngine(policy.Default(), bootstrap.FlowSpecs(), log)
 	require.NoError(t, err)
 
 	store := m2m.NewLearningPipelineClient(m2m.LearningPipelineClientConfig{

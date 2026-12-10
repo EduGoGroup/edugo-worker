@@ -2,70 +2,34 @@ package shortanswer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
-	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 )
 
-// mockProvider implementa llm.LLMProvider; solo JudgePairEquivalence hace algo. Cuenta
-// las llamadas de par (para verificar el modelo de costo del carril) y responde según
-// la config: pairErr fuerza un error; alwaysCorrect devuelve siempre correct/1.0. Sin
-// config, el par devuelve incorrect por defecto.
+// mockProvider is the test's pair judge: it counts the calls (to verify the lane's cost
+// model) and answers according to the config: pairErr forces an error; alwaysCorrect
+// always returns correct/1.0. Without config, the pair returns incorrect.
 type mockProvider struct {
 	alwaysCorrect bool
 	pairCalls     int
 	pairErr       error
-	// pairOuts, si no está vacío, fija la salida llamada a llamada (la última se repite);
-	// pairTemps guarda la temperatura que pidió cada llamada (HU-INF.5).
-	pairOuts  []llm.ReviewResult
-	pairTemps []*float64
+	pairs         []llm.PairEquivalenceRequest // in the order they were asked
 }
 
-func (m *mockProvider) GenerateAssessment(_ context.Context, _ llm.MaterialInput, _ llm.GenerationParams) (json.RawMessage, error) {
-	return nil, nil
-}
-func (m *mockProvider) ReviewAnswer(_ context.Context, _ llm.ReviewRequest) (llm.ReviewResult, error) {
-	return llm.ReviewResult{}, nil
-}
-func (m *mockProvider) PrepareQuestion(_ context.Context, _ llm.PrepRequest) (json.RawMessage, error) {
-	return nil, nil
-}
-func (m *mockProvider) JudgePairEquivalence(_ context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
+func (m *mockProvider) JudgePair(_ context.Context, req llm.PairEquivalenceRequest) (llm.ReviewResult, error) {
 	m.pairCalls++
-	m.pairTemps = append(m.pairTemps, req.Temperature)
+	m.pairs = append(m.pairs, req)
 	if m.pairErr != nil {
 		return llm.ReviewResult{}, m.pairErr
-	}
-	if len(m.pairOuts) > 0 {
-		return m.pairOuts[min(m.pairCalls, len(m.pairOuts))-1], nil
 	}
 	if m.alwaysCorrect {
 		return llm.ReviewResult{Verdict: llm.VerdictCorrect, Score: 1.0}, nil
 	}
 	return llm.ReviewResult{Verdict: llm.VerdictIncorrect, Score: 0.0}, nil
 }
-func (m *mockProvider) CheckCriterion(_ context.Context, _ llm.CriterionCheckRequest) (llm.ReviewResult, error) {
-	return llm.ReviewResult{}, nil
-}
-func (m *mockProvider) ExtractIdeas(_ context.Context, _ llm.ExtractIdeasRequest) ([]string, error) {
-	return nil, nil
-}
-func (m *mockProvider) DigestChunk(_ context.Context, _ llm.DigestChunkInput) (*llm.DigestChunkResult, error) {
-	return nil, nil
-}
-
-func (m *mockProvider) ProposeQuestions(_ context.Context, _ llm.ProposeQuestionsInput) ([]materialpipeline.CandidatePayloadV1, error) {
-	return nil, nil
-}
-
-func (m *mockProvider) VerifyCandidate(_ context.Context, _ llm.VerifyCandidateRequest) (llm.VerifyVerdict, error) {
-	return llm.VerifySupported, nil
-}
-
-func (m *mockProvider) Name() string { return "mock" }
 
 // TestGrade_Caso1_TodoFuzzy_SinLlamadas es el ASSERT ESTRELLA del plan 045 F3: el Caso 1
 // del research (redes sociales con dos typos + relleno de cortesía) se resuelve por la
@@ -196,50 +160,40 @@ func TestGrade_TodoDeterminista_SinLlamadas(t *testing.T) {
 	}
 }
 
-// aztecsInput es una entrada que escala exactamente un par al modelo.
-func aztecsInput() GradeInput {
-	return GradeInput{
-		QuestionText:  "¿Cuál es el país de los aztecas?",
-		StudentAnswer: "pais azteca",
-		Items:         []string{"mexico"},
-		ItemsVerbatim: []string{"México"},
+// A judge error stops grading: it is propagated wrapped and the following pairs are not
+// requested (the retry belongs to the engine's judge_pair step, not to Grade).
+func TestGrade_JudgeErrorStopsGrading(t *testing.T) {
+	stop := errors.New("paso agotado")
+	prov := &mockProvider{pairErr: stop}
+	_, err := Grade(context.Background(), prov, grandColombia("Venezuela, Quito y Bogotá"))
+	if !errors.Is(err, stop) || prov.pairCalls != 1 {
+		t.Fatalf("se esperaba el error envuelto y una sola llamada: %v (%d)", err, prov.pairCalls)
 	}
 }
 
-// HU-INF.5: un par con salida inválida se reintenta UNA vez con otra temperatura; si
-// la segunda vale, el carril sigue con ella.
-func TestGrade_InvalidPair_RetriedOnce(t *testing.T) {
-	prov := &mockProvider{pairOuts: []llm.ReviewResult{{Verdict: "maybe"}, {Verdict: "CORRECT", Score: 1}}}
-	res, err := Grade(context.Background(), prov, aztecsInput())
-	if err != nil {
-		t.Fatalf("el reintento válido no debe fallar: %v", err)
-	}
-	if res.Verdict != llm.VerdictCorrect {
-		t.Fatalf("la segunda salida (correct) decide, salió %q", res.Verdict)
-	}
-	if prov.pairCalls != 2 || prov.pairTemps[0] != nil || prov.pairTemps[1] == nil || *prov.pairTemps[1] != llm.InvalidOutputRetryTemperature {
-		t.Fatalf("se esperaban 2 llamadas, la segunda a %.1f; llamadas=%d", llm.InvalidOutputRetryTemperature, prov.pairCalls)
-	}
-}
-
-// HU-INF.5: si la salida del par sigue inválida tras el reintento, es un error, nunca
-// un «no» (antes, un veredicto vacío contaba como ítem ausente).
-func TestGrade_InvalidPairTwice_IsError(t *testing.T) {
-	prov := &mockProvider{pairOuts: []llm.ReviewResult{{Verdict: ""}}}
-	_, err := Grade(context.Background(), prov, aztecsInput())
-	if !errors.Is(err, llm.ErrInvalidOutput) {
-		t.Fatalf("se esperaba un error que envuelva ErrInvalidOutput, salió %v", err)
+// Without an error, the same input requests two pairs (the test above cuts it at one).
+func TestGrade_TwoPairsEscalated(t *testing.T) {
+	prov := &mockProvider{}
+	if _, err := Grade(context.Background(), prov, grandColombia("Venezuela, Quito y Bogotá")); err != nil {
+		t.Fatal(err)
 	}
 	if prov.pairCalls != 2 {
-		t.Fatalf("un solo reintento: se esperaban 2 llamadas, hubo %d", prov.pairCalls)
+		t.Fatalf("se esperaban 2 pares, hubo %d", prov.pairCalls)
 	}
 }
 
-// Un error de transporte en el par se propaga igual que antes, sin reintento propio.
-func TestGrade_PairTransportError_NoRetry(t *testing.T) {
-	prov := &mockProvider{pairErr: context.DeadlineExceeded}
-	_, err := Grade(context.Background(), prov, aztecsInput())
-	if !errors.Is(err, context.DeadlineExceeded) || prov.pairCalls != 1 {
-		t.Fatalf("se esperaba el error tal cual y una llamada: %v (%d)", err, prov.pairCalls)
+// The pairs are asked in the order of the items (the order of the calls the flow's steps
+// receive): Ecuador before Colombia, each against its best leftover candidate.
+func TestGrade_PairsInItemOrder(t *testing.T) {
+	prov := &mockProvider{}
+	if _, err := Grade(context.Background(), prov, grandColombia("Venezuela, Quito y Bogotá")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(prov.pairs))
+	for i, p := range prov.pairs {
+		got[i] = p.Expected + "~" + p.Candidate
+	}
+	if want := []string{"Ecuador~quito", "Colombia~bogota"}; !slices.Equal(got, want) {
+		t.Fatalf("pares %v, se esperaban %v", got, want)
 	}
 }

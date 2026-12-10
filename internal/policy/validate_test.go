@@ -241,6 +241,7 @@ func TestValidate_ReviewLock(t *testing.T) {
 	t.Run("steps_without_lock_or_timeout_fail", func(t *testing.T) {
 		m := readDefaultMap(t)
 		rev := m["flows"].(map[string]any)["review"].(map[string]any)
+		delete(rev, "lock")
 		rev["steps"] = map[string]any{
 			"review_answer": map[string]any{
 				"attempts":     2,
@@ -256,6 +257,16 @@ func TestValidate_ReviewLock(t *testing.T) {
 		_, _, err = Parse(mustMarshal(t, m))
 		assertInvalidPolicyKey(t, err, "flows.review.steps.review_answer.timeout")
 	})
+}
+
+func TestPolicy_Lock(t *testing.T) {
+	p := Default()
+	if lock, ok := p.Lock("review"); !ok || lock != 10*time.Minute {
+		t.Fatalf("flows.review.lock = %s (%v), want 10m", lock, ok)
+	}
+	if _, ok := p.Lock("material"); ok {
+		t.Fatal("only flows.review declares a lock")
+	}
 }
 
 func TestValidate_UnassignedExecutorIsValid(t *testing.T) {

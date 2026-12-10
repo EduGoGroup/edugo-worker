@@ -152,7 +152,7 @@ func TestFailureReport_DetachedContextAndCappedText(t *testing.T) {
 	if rep.ctxErr != nil {
 		t.Fatalf("el aviso no debe heredar la cancelación del mensaje: %v", rep.ctxErr)
 	}
-	if n := len(rep.reports[0].Error); n > maxReportErrorBytes {
+	if n := len(rep.reports[0].Error); n > m2m.MaxReportErrorBytes {
 		t.Fatalf("el texto del error pasa del tope: %d bytes", n)
 	}
 	if !strings.HasPrefix(long.Error(), rep.reports[0].Error) {

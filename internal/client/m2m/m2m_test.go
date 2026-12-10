@@ -343,3 +343,85 @@ func TestLearningClient_Transient5xx(t *testing.T) {
 		t.Fatal("503 NO debe ser permanente (es transitorio)")
 	}
 }
+
+// GET answers carries ai_review_reason for a marked answer (AR-WORKER.1).
+func TestLearningClient_GetPendingAnswers_AIReviewReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"attempt_id":"att-1","answers":[{"answer_id":"a1"},` +
+			`{"answer_id":"a2","ai_review_reason":"review_answer_quality"}]}`))
+	}))
+	defer srv.Close()
+	c := NewLearningClient(LearningClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"t"}})
+	resp, err := c.GetPendingAnswers(context.Background(), "att-1")
+	if err != nil || len(resp.Answers) != 2 || resp.Answers[0].AIReviewReason != "" ||
+		resp.Answers[1].AIReviewReason != "review_answer_quality" {
+		t.Fatalf("respuesta %+v (%v)", resp, err)
+	}
+}
+
+// The mark: POST with {"reason_code"}; 204 is nil; 404 and 409 are permanent.
+func TestLearningClient_MarkAnswerReason(t *testing.T) {
+	var path string
+	var body map[string]any
+	status := http.StatusNoContent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("método esperado POST, hubo %s", r.Method)
+		}
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.WriteHeader(status)
+		if status != http.StatusNoContent {
+			_, _ = w.Write([]byte(`{"error":"conflict","code":"ATTEMPT_ANSWER_NOT_PENDING"}`))
+		}
+	}))
+	defer srv.Close()
+	c := NewLearningClient(LearningClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"t"}})
+	if err := c.MarkAnswerReason(context.Background(), "att-1", "a1", "check_criterion_time"); err != nil {
+		t.Fatalf("204 es nil: %v", err)
+	}
+	if path != "/api/v1/internal/attempts/att-1/answers/a1/ai-review-reason" || body["reason_code"] != "check_criterion_time" {
+		t.Fatalf("petición %s %+v", path, body)
+	}
+	for _, st := range []int{http.StatusNotFound, http.StatusConflict} {
+		status = st
+		if err := c.MarkAnswerReason(context.Background(), "att-1", "a1", "x"); !errors.Is(err, ErrLearningPermanent) {
+			t.Fatalf("%d debe ser permanente: %v", st, err)
+		}
+	}
+	if err := c.MarkAnswerReason(context.Background(), "att-1", "", "x"); err == nil {
+		t.Fatal("sin answer_id no se llama")
+	}
+}
+
+// The write's 4xx with their own sentinel, read from the body's code, not the text.
+func TestLearningClient_PostAnswerReview_Sentinels(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   error
+		not    []error
+	}{
+		{http.StatusConflict, `{"error":"x","code":"ATTEMPT_ANSWER_NOT_REVIEWABLE"}`, ErrAnswerNotReviewable, []error{ErrPointsOutOfRange}},
+		{http.StatusBadRequest, `{"error":"x","code":"INVALID_POINTS_AWARDED"}`, ErrPointsOutOfRange, []error{ErrAnswerNotReviewable}},
+		{http.StatusConflict, `{"error":"x","code":"OTRO"}`, ErrLearningPermanent, []error{ErrAnswerNotReviewable, ErrPointsOutOfRange}},
+		{http.StatusConflict, `ATTEMPT_ANSWER_NOT_REVIEWABLE en texto plano`, ErrLearningPermanent, []error{ErrAnswerNotReviewable}},
+	}
+	for _, c := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.body))
+		}))
+		cl := NewLearningClient(LearningClientConfig{BaseURL: srv.URL, TokenProvider: staticToken{"t"}})
+		_, err := cl.PostAnswerReview(context.Background(), "att-1", "a1", AnswerReviewRequest{})
+		srv.Close()
+		if !errors.Is(err, c.want) || !errors.Is(err, ErrLearningPermanent) {
+			t.Fatalf("%d %s: se esperaba %v, salió %v", c.status, c.body, c.want, err)
+		}
+		for _, n := range c.not {
+			if errors.Is(err, n) {
+				t.Fatalf("%d %s: no debía ser %v", c.status, c.body, n)
+			}
+		}
+	}
+}

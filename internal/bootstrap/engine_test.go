@@ -9,6 +9,7 @@ import (
 
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
@@ -27,9 +28,13 @@ func TestEngine_BuildsWithMaterialSpec(t *testing.T) {
 
 	log := &lineLogger{}
 	defPol := policy.Default()
-	eng, err := NewFlowEngine(defPol, []flow.Spec{material.Spec()}, log)
+	eng, err := NewFlowEngine(defPol, FlowSpecs(), log)
 	if err != nil {
-		t.Fatalf("NewFlowEngine(default, material.Spec) unexpected error: %v", err)
+		t.Fatalf("NewFlowEngine(default, FlowSpecs) unexpected error: %v", err)
+	}
+	// flows.review has steps since HU-WORKER.2: an engine with material alone no longer builds.
+	if _, err := NewFlowEngine(defPol, []flow.Spec{material.Spec()}, log); !errors.Is(err, policy.ErrInvalidPolicy) {
+		t.Fatalf("an engine without the review spec must not build: %v", err)
 	}
 	fetchRow, ok := defPol.Row(string(material.Kind), string(material.StepFetchPDF))
 	if !ok || fetchRow.Timeout != 120*time.Second {
@@ -121,7 +126,7 @@ func TestEngine_BuildsWithMaterialSpec(t *testing.T) {
 	// Undeclared step added to spec.
 	undeclaredSpec := material.Spec()
 	undeclaredSpec.Steps = append(append([]flow.StepKind(nil), undeclaredSpec.Steps...), "undeclared_step")
-	if _, err := NewFlowEngine(policy.Default(), []flow.Spec{undeclaredSpec}, log); !errors.Is(err, policy.ErrInvalidPolicy) {
+	if _, err := NewFlowEngine(policy.Default(), []flow.Spec{undeclaredSpec, review.Spec()}, log); !errors.Is(err, policy.ErrInvalidPolicy) {
 		t.Fatalf("expected ErrInvalidPolicy for undeclared step in spec, got: %v", err)
 	}
 
@@ -142,7 +147,7 @@ func TestEngine_BuildsWithMaterialSpec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("policy.Load: %v", err)
 	}
-	if _, err := NewFlowEngine(extraRowPolicy, []flow.Spec{material.Spec()}, log); !errors.Is(err, policy.ErrInvalidPolicy) {
+	if _, err := NewFlowEngine(extraRowPolicy, FlowSpecs(), log); !errors.Is(err, policy.ErrInvalidPolicy) {
 		t.Fatalf("expected ErrInvalidPolicy for undeclared step in policy, got: %v", err)
 	}
 }
@@ -151,7 +156,7 @@ func TestEngine_ObserverLogsTriesAndUnknownWarning(t *testing.T) {
 	t.Parallel()
 
 	log := &lineLogger{}
-	eng, err := NewFlowEngine(policy.Default(), []flow.Spec{material.Spec()}, log)
+	eng, err := NewFlowEngine(policy.Default(), FlowSpecs(), log)
 	if err != nil {
 		t.Fatalf("NewFlowEngine: %v", err)
 	}
