@@ -70,7 +70,7 @@ func TestReport_ParkLines(t *testing.T) {
 	}
 }
 
-// «No aplica» goes over the question; without a reporter nothing is sent.
+// «No aplica» goes over the question, with no cause class or detail.
 func TestReport_Off(t *testing.T) {
 	l := newFakeLearning(pendingSource(llm.QuestionTypeOpenEnded))
 	r := newRig(t, l, newFakeModel())

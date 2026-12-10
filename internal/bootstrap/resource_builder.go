@@ -484,8 +484,8 @@ func (b *ResourceBuilder) WithInfrastructure() *ResourceBuilder {
 
 // WithProcessors crea el registry de processors y registra los del carril LLM.
 //
-// Registers the material and review flows on the engine (HU-WORKER.1 and .2) and the
-// question prep processor. Requires WithM2MClients first (settingsClient ready).
+// Registers the material, review and prep flows on the engine (HU-WORKER.1, .2 and .3).
+// Requires WithM2MClients first (settingsClient ready).
 func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 	if b.err != nil {
 		return b

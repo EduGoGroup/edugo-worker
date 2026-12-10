@@ -57,8 +57,9 @@ const logFlowFailed = "flujo fallido"
 // so the message is dead-lettered and the decorator reports it as data.
 var ErrMalformedPrepEvent = fmt.Errorf("%w: evento question.prep_requested", processor.ErrMalformedEvent)
 
-// Spec declares the six steps of the preparation flow. Every reason derives from
-// on_exhausted or from a step's _service, so it declares none of its own.
+// Spec declares the six steps of the preparation flow. Every reason the engine settles
+// derives from on_exhausted or from a step's _service, so it declares none of its own;
+// the reasons of the rules outside the engine (above) only travel in the report.
 func Spec() flow.Spec {
 	return flow.Spec{
 		Flow: Kind,

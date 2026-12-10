@@ -203,6 +203,34 @@ func TestFlow_ReviewOff_NoneWriteDownParks(t *testing.T) {
 	r := newRig(t, l, newFakeModel(), withSettings(fakeSettings{mode: schoolsettings.ReviewModeOff}))
 	process(t, r)
 	expect(t, r, nil, "pending", rowRetrying, "failure:service:service")
+	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, reasonNoneService) {
+		t.Errorf("el aviso debe llevar el motivo %q: %+v", reasonNoneService, reps)
+	}
+}
+
+// If learning rejects the none write (a 4xx), the preparation closes failed with its
+// own reason: first the report, then the failed write.
+func TestFlow_ReviewOff_NoneWriteRejectedFails(t *testing.T) {
+	l := newFakeLearning(pendingSource(llm.QuestionTypeOpenEnded))
+	l.outcomeErr[m2m.PrepStatusNone] = errLearning422
+	r := newRig(t, l, newFakeModel(), withSettings(fakeSettings{mode: schoolsettings.ReviewModeOff}))
+	process(t, r)
+	expect(t, r, nil, m2m.PrepStatusFailed, rowFailed, "failure:data:data")
+	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, reasonNoneRejected) {
+		t.Errorf("el aviso debe llevar el motivo %q: %+v", reasonNoneRejected, reps)
+	}
+}
+
+// An artifact that does not validate and then a valid one: the second is saved (the
+// invalid one never is), with the retry at 0.3 and no report.
+func TestFlow_InvalidThenValidIsSaved(t *testing.T) {
+	l := newFakeLearning(pendingSource(llm.QuestionTypeOpenEnded))
+	r := newRig(t, l, newFakeModel(prepReply{raw: invalidPrep}, prepReply{raw: validOpenPrep}))
+	process(t, r)
+	expect(t, r, []string{"nil", "0.3"}, m2m.PrepStatusReady, rowNone)
+	if len(l.saved) != 1 || string(l.saved[0].LLMPrep) != validOpenPrep || len(l.outcomes) != 0 {
+		t.Fatalf("solo se guarda el artefacto válido: guardados %+v, cierres %+v", l.saved, l.outcomes)
+	}
 }
 
 func TestFlow_SourceGoneEndsWithoutWork(t *testing.T) {
