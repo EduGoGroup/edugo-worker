@@ -203,8 +203,8 @@ func TestFlow_ReviewOff_NoneWriteDownParks(t *testing.T) {
 	r := newRig(t, l, newFakeModel(), withSettings(fakeSettings{mode: schoolsettings.ReviewModeOff}))
 	process(t, r)
 	expect(t, r, nil, "pending", rowRetrying, "failure:service:service")
-	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, reasonNoneService) {
-		t.Errorf("el aviso debe llevar el motivo %q: %+v", reasonNoneService, reps)
+	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, "mark_none_service:") {
+		t.Errorf("el aviso debe llevar el motivo mark_none_service: %+v", reps)
 	}
 }
 
@@ -216,8 +216,8 @@ func TestFlow_ReviewOff_NoneWriteRejectedFails(t *testing.T) {
 	r := newRig(t, l, newFakeModel(), withSettings(fakeSettings{mode: schoolsettings.ReviewModeOff}))
 	process(t, r)
 	expect(t, r, nil, m2m.PrepStatusFailed, rowFailed, "failure:data:data")
-	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, reasonNoneRejected) {
-		t.Errorf("el aviso debe llevar el motivo %q: %+v", reasonNoneRejected, reps)
+	if _, _, reps, _ := l.snapshot(); len(reps) != 1 || !strings.HasPrefix(reps[0].Error, "mark_none_rejected:") {
+		t.Errorf("el aviso debe llevar el motivo mark_none_rejected: %+v", reps)
 	}
 }
 
