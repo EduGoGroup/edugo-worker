@@ -116,7 +116,7 @@ func failureTarget(payload []byte) (targetType, targetID string) {
 
 // ReportNotApplicable reports «no aplica» (AI turned off at the school, decision 6). It is
 // best-effort: the caller acks the message even if the report fails. It is used by the
-// preparation and by the review flow.
+// preparation and the review flows.
 func ReportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logger, targetType, targetID string) {
 	if r == nil {
 		return
@@ -129,10 +129,4 @@ func ReportNotApplicable(ctx context.Context, r FailureReporter, log logger.Logg
 		return
 	}
 	log.Info(NotApplicableReportedLogMessage, "target_type", targetType, "target_id", targetID, "status", out.Status)
-}
-
-// WithFailureReporter fija a quién se avisa el «no aplica» de la preparación apagada.
-func (p *QuestionPrepProcessor) WithFailureReporter(r FailureReporter) *QuestionPrepProcessor {
-	p.failures = r
-	return p
 }

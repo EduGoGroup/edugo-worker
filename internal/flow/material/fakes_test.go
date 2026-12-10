@@ -12,6 +12,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/prep"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
@@ -538,7 +539,7 @@ func newTestHarness(t *testing.T, opts ...func(*testHarness, *Config)) *testHarn
 		pair:     &fakePairJudge{},
 		rel:      &fakeRelevanceJudge{},
 	}
-	eng, err := flow.New(policy.Default(), []flow.Spec{Spec(), review.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
+	eng, err := flow.New(policy.Default(), []flow.Spec{Spec(), review.Spec(), prep.Spec()}, flow.WithObserver(func(ev flow.TryEvent) {
 		if ev.Cause == flow.CauseUnknown {
 			log.Warn(flow.LogUnknownUncaught, "flow", string(ev.Flow), "step", string(ev.Step), "try", ev.Try, "error", ev.Err)
 		}

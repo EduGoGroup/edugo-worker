@@ -281,9 +281,9 @@ func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []
 }
 
 // buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration.
-// The material and review lanes delegate retries to the flow engine, so RabbitMQ never
-// retries (MaxRetries=0) and dead-letters any handler error immediately via
-// WithTransportHooks.
+// The three lanes (material, review and prep) delegate retries to the flow engine, so
+// RabbitMQ never retries (MaxRetries=0) and dead-letters any handler error immediately
+// via WithTransportHooks.
 func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DLQConfig, log logger.Logger) rabbit.ConsumerConfig {
 	laneDLQ := baseDLQ
 	laneDLQ.DLXRoutingKey = spec.dlxKey
@@ -293,7 +293,7 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 		PrefetchCount: prefetchCount,
 		DLQ:           laneDLQ,
 	}
-	if spec.name == "material" || spec.name == "review" {
+	if spec.name == "material" || spec.name == "review" || spec.name == "prep" {
 		laneDLQ.MaxRetries = 0
 		consumerCfg.DLQ = laneDLQ
 		return bootstrap.WithTransportHooks(consumerCfg, log)

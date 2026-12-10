@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
 )
@@ -255,4 +257,37 @@ func TestComplete_RespectsItsOwnCap(t *testing.T) {
 			t.Fatalf("sin tope se esperaban %d a la vez, hubo %d", calls, peak)
 		}
 	})
+}
+
+// An output without a JSON object is the model's fault: PrepareQuestion wraps the
+// extraction error with llm.ErrLLMQuality (debt 184; minor 1 of HU-WORKER.3), and the
+// paid provider's translator reads it as quality.
+func TestAnthropic_PrepareQuestion_BrokenJSONIsQuality(t *testing.T) {
+	srv := fakeAnthropic(t, "no pude preparar la pregunta")
+	defer srv.Close()
+	p, err := New(Config{Provider: ProviderAnthropic, APIKey: "secret-key", Model: "m", BaseURL: srv.URL}) // edugo:not-a-secret
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := p.PrepareQuestion(context.Background(), llm.PrepRequest{QuestionType: llm.QuestionTypeOpenEnded})
+	if err == nil {
+		t.Fatalf("se esperaba error, salió %s", raw)
+	}
+	if !errors.Is(err, llm.ErrLLMQuality) {
+		t.Fatalf("se esperaba llm.ErrLLMQuality, salió %v", err)
+	}
+	if c := NewTranslator().Cause(context.Background(), err); c != flow.CauseQuality {
+		t.Fatalf("el traductor da %q, se esperaba quality", c)
+	}
+}
+
+// A valid object still comes back as is.
+func TestAnthropic_PrepareQuestion_ValidObjectPasses(t *testing.T) {
+	srv := fakeAnthropic(t, `{"version":1}`)
+	defer srv.Close()
+	p, _ := New(Config{Provider: ProviderAnthropic, APIKey: "secret-key", Model: "m", BaseURL: srv.URL}) // edugo:not-a-secret
+	raw, err := p.PrepareQuestion(context.Background(), llm.PrepRequest{})
+	if err != nil || string(raw) != `{"version":1}` {
+		t.Fatalf("raw %s, err %v", raw, err)
+	}
 }

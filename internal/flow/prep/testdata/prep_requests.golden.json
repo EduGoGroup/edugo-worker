@@ -1,0 +1,164 @@
+{
+  "already_ready": [],
+  "failed_runs_again": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q9?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ],
+  "invalid_exhausted": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta q5?",
+        "CorrectAnswer": "Lima",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta q5?",
+        "CorrectAnswer": "Lima",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "invalid_then_valid": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q4?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q4?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "open_valid_bare": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q2?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ],
+  "open_valid_feedback": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q3?",
+        "CorrectAnswer": "la luz se convierte en energía química",
+        "Explanation": "rúbrica: menciona la luz y la clorofila",
+        "Feedback": "faltó el criterio de la clorofila",
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ],
+  "quality_exhausted": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q6?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "open_ended",
+        "QuestionText": "¿Pregunta q6?",
+        "CorrectAnswer": "",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "quality_then_valid": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta q7?",
+        "CorrectAnswer": "Quito",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    },
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta q7?",
+        "CorrectAnswer": "Quito",
+        "Explanation": "",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": 0.3
+      }
+    }
+  ],
+  "review_off": [],
+  "short_valid": [
+    {
+      "op": "prepare_question",
+      "request": {
+        "QuestionType": "short_answer",
+        "QuestionText": "¿Pregunta q1?",
+        "CorrectAnswer": "Ecuador, Venezuela y Colombia",
+        "Explanation": "los tres países de la Gran Colombia",
+        "Feedback": "",
+        "Language": "es",
+        "Temperature": null
+      }
+    }
+  ]
+}

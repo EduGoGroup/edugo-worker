@@ -35,11 +35,6 @@ func TestClassifyError(t *testing.T) {
 		expected ErrorType
 	}{
 		{
-			name:     "prep invalido tras su reintento es permanente (HU-IA.4)",
-			err:      fmt.Errorf("prep: %w", ErrInvalidPrep),
-			expected: ErrorTypePermanent,
-		},
-		{
 			name:     "PDF corrupto es permanente",
 			err:      pdfErrors.ErrPDFCorrupt,
 			expected: ErrorTypePermanent,
@@ -114,9 +109,7 @@ func TestDefaultRetryConfig(t *testing.T) {
 func TestIsPermanent(t *testing.T) {
 	assert.False(t, IsPermanent(nil), "nil no es un fallo")
 	assert.False(t, IsPermanent(errors.New("error generico de red")))
-	assert.True(t, IsPermanent(ErrInvalidPrep), "el artefacto invalido tras el reintento es fallo de dato (HU-IA.4)")
-	assert.True(t, IsPermanent(fmt.Errorf("prep: %w", ErrInvalidPrep)))
-	assert.False(t, IsPermanent(llm.ErrLLMQuality), "la calidad sola no cambia de clase fuera del prep")
+	assert.False(t, IsPermanent(llm.ErrLLMQuality), "la calidad sola no es permanente para el clasificador de la cola")
 
 	assert.True(t, IsPermanent(ErrUnroutableMessage))
 	assert.True(t, IsPermanent(fmt.Errorf("%w: missing event_type", ErrUnroutableMessage)))
