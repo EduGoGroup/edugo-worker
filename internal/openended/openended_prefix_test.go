@@ -124,7 +124,7 @@ func TestGrade_CriterionPromptsSharePrefix(t *testing.T) {
 	if captured[3].Prompt != captured[2].Prompt {
 		t.Errorf("el reintento debe repetir el prompt byte a byte")
 	}
-	if captured[2].Options.Temperature != 0 || captured[3].Options.Temperature != llm.InvalidOutputRetryTemperature {
+	if captured[2].Options.Temperature != 0 || captured[3].Options.Temperature != 0.3 {
 		t.Errorf("temperaturas del reintento: base=%v retry=%v", captured[2].Options.Temperature, captured[3].Options.Temperature)
 	}
 
@@ -159,7 +159,7 @@ func (s providerSteps) CheckCriterion(ctx context.Context, req llm.CriterionChec
 	var err error
 	for try := 1; try <= 2; try++ {
 		if try == 2 {
-			t := llm.InvalidOutputRetryTemperature
+			t := 0.3
 			req.Temperature = &t
 		}
 		var res llm.ReviewResult

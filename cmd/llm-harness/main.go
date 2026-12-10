@@ -99,7 +99,7 @@ func main() {
 	keepAlive := flag.Duration("keep-alive", config.DefaultLocalKeepAlive, "keep_alive de cada petición a Ollama, como el del worker (AR-MINT.3; negativo = para siempre)")
 	warmup := flag.Bool("warmup", false, "carga el modelo generador antes del primer caso; la carga va a la cabecera (AR-MINT.3)")
 
-	apiProvider := flag.String("api-provider", "anthropic", "backend del provider api: anthropic|gemini")
+	apiProvider := flag.String("api-provider", "anthropic", "backend del provider api: anthropic")
 	apiKey := flag.String("api-key", os.Getenv("LLM_API_KEY"), "API key (default env LLM_API_KEY)")
 	apiModel := flag.String("api-model", "claude-sonnet-5", "modelo del provider api")
 	apiBaseURL := flag.String("api-base-url", "", "base URL del provider api (vacío = default)")

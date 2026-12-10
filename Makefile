@@ -226,4 +226,3 @@ info: ## Info del proyecto
 	@echo "  Go: $$($(GOCMD) version)"
 
 .PHONY: help build run dev test test-coverage test-unit test-integration benchmark fmt vet lint vuln audit deps tidy tools docker-build docker-run docker-stop docker-logs ci ci-local ci-docker pre-commit clean all info
-export OPENAI_API_KEY ?= sk-test-key

@@ -79,20 +79,11 @@ func TestAnthropic_APIError(t *testing.T) {
 	}
 }
 
-func TestGemini_Stub(t *testing.T) {
-	p, err := New(Config{Provider: ProviderGemini, APIKey: "k", Model: "gemini"})
-	if err != nil {
-		t.Fatalf("New (gemini) no debe fallar en construcción: %v", err)
-	}
-	_, err = p.GenerateAssessment(context.Background(), llm.MaterialInput{}, llm.GenerationParams{})
-	if err == nil || !strings.Contains(err.Error(), "gemini") {
-		t.Fatalf("esperaba error de stub gemini: %v", err)
-	}
-}
-
 func TestNew_UnsupportedProvider(t *testing.T) {
-	if _, err := New(Config{Provider: "openai"}); err == nil {
-		t.Fatal("esperaba error por proveedor no soportado")
+	for _, provider := range []string{"openai", "gemini", ""} {
+		if _, err := New(Config{Provider: provider}); err == nil {
+			t.Fatalf("esperaba error por proveedor no soportado: %q", provider)
+		}
 	}
 }
 
@@ -113,7 +104,7 @@ func TestAnthropic_ReviewCalls_NoSchemaAndRaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 	res, err := p.ReviewAnswer(context.Background(), llm.ReviewRequest{Temperature: &retry})
 	if err != nil {
 		t.Fatal(err)

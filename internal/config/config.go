@@ -9,7 +9,6 @@ import (
 
 type Config struct {
 	Messaging        MessagingConfig        `mapstructure:"messaging"`
-	NLP              NLPConfig              `mapstructure:"nlp"`
 	PDF              PDFConfig              `mapstructure:"pdf"`
 	Logging          LoggingConfig          `mapstructure:"logging"`
 	APIIdentity      APIIdentityConfig      `mapstructure:"api_identity"`
@@ -20,7 +19,6 @@ type Config struct {
 	LLM              LLMConfig              `mapstructure:"llm"`
 	Metrics          MetricsConfig          `mapstructure:"metrics"`
 	Health           HealthConfig           `mapstructure:"health"`
-	CircuitBreakers  CircuitBreakersConfig  `mapstructure:"circuit_breakers"`
 	RateLimiter      RateLimiterConfig      `mapstructure:"rate_limiter"`
 	Shutdown         ShutdownConfig         `mapstructure:"shutdown"`
 	AIRescue         AIRescueConfig         `mapstructure:"ai_rescue"`
@@ -39,29 +37,22 @@ type RabbitMQConfig struct {
 	Resubscribe   ResubscribeConfig `mapstructure:"resubscribe"`
 }
 
-// DLQConfig configura el Dead Letter Queue del worker
+// DLQConfig configures the worker's dead-letter queue. The queue is only transport: there
+// are no retry knobs, the flows retry on the engine (ADR 0051).
 type DLQConfig struct {
-	Enabled               bool   `mapstructure:"enabled"`
-	MaxRetries            int    `mapstructure:"max_retries"`
-	RetryDelay            string `mapstructure:"retry_delay"`
-	DLXExchange           string `mapstructure:"dlx_exchange"`
-	DLXRoutingKey         string `mapstructure:"dlx_routing_key"`
-	UseExponentialBackoff bool   `mapstructure:"use_exponential_backoff"`
+	Enabled       bool   `mapstructure:"enabled"`
+	DLXExchange   string `mapstructure:"dlx_exchange"`
+	DLXRoutingKey string `mapstructure:"dlx_routing_key"`
 }
 
-// ToShared convierte la configuración local a la estructura compartida de rabbit.DLQConfig
+// ToShared converts the local configuration into the shared rabbit.DLQConfig. MaxRetries
+// is always 0: the transport never retries, whatever the configuration says.
 func (c DLQConfig) ToShared() rabbit.DLQConfig {
-	delay, _ := time.ParseDuration(c.RetryDelay)
-	if delay == 0 {
-		delay = 5 * time.Second
-	}
 	return rabbit.DLQConfig{
-		Enabled:               c.Enabled,
-		MaxRetries:            c.MaxRetries,
-		RetryDelay:            delay,
-		DLXExchange:           c.DLXExchange,
-		DLXRoutingKey:         c.DLXRoutingKey,
-		UseExponentialBackoff: c.UseExponentialBackoff,
+		Enabled:       c.Enabled,
+		MaxRetries:    0,
+		DLXExchange:   c.DLXExchange,
+		DLXRoutingKey: c.DLXRoutingKey,
 	}
 }
 
@@ -94,41 +85,6 @@ type ExchangeConfig struct {
 	Assessments string `mapstructure:"assessments"`
 }
 
-type NLPConfig struct {
-	// Provider activo: "openai", "anthropic", "mock"
-	Provider string `mapstructure:"provider"`
-
-	// Configuraciones específicas por provider
-	OpenAI    OpenAIConfig    `mapstructure:"openai"`
-	Anthropic AnthropicConfig `mapstructure:"anthropic"`
-
-	// Configuración general (fallback para compatibilidad)
-	APIKey      string        `mapstructure:"api_key"`
-	Model       string        `mapstructure:"model"`
-	MaxTokens   int           `mapstructure:"max_tokens"`
-	Temperature float64       `mapstructure:"temperature"`
-	Timeout     time.Duration `mapstructure:"timeout"`
-}
-
-// OpenAIConfig configuración específica para OpenAI
-type OpenAIConfig struct {
-	APIKey      string        `mapstructure:"api_key"`
-	Model       string        `mapstructure:"model"`
-	MaxTokens   int           `mapstructure:"max_tokens"`
-	Temperature float64       `mapstructure:"temperature"`
-	Timeout     time.Duration `mapstructure:"timeout"`
-	BaseURL     string        `mapstructure:"base_url"` // Para Azure OpenAI u otros proxies
-}
-
-// AnthropicConfig configuración específica para Anthropic Claude
-type AnthropicConfig struct {
-	APIKey      string        `mapstructure:"api_key"`
-	Model       string        `mapstructure:"model"`
-	MaxTokens   int           `mapstructure:"max_tokens"`
-	Temperature float64       `mapstructure:"temperature"`
-	Timeout     time.Duration `mapstructure:"timeout"`
-}
-
 type PDFConfig struct {
 	MaxSizeMB    int           `mapstructure:"max_size_mb"`
 	AllowedTypes []string      `mapstructure:"allowed_types"`
@@ -153,17 +109,6 @@ type HealthConfig struct {
 
 type HealthTimeoutsConfig struct {
 	RabbitMQ time.Duration `mapstructure:"rabbitmq"`
-}
-
-type CircuitBreakersConfig struct {
-	NLP CircuitBreakerConfig `mapstructure:"nlp"`
-}
-
-type CircuitBreakerConfig struct {
-	MaxFailures      uint32        `mapstructure:"max_failures"`
-	Timeout          time.Duration `mapstructure:"timeout"`
-	MaxRequests      uint32        `mapstructure:"max_requests"`
-	SuccessThreshold uint32        `mapstructure:"success_threshold"`
 }
 
 // APIIdentityConfig configuración para conexión con api-identity (autenticación centralizada)
@@ -264,7 +209,7 @@ type LLMConfig struct {
 	API         LLMAPIConfig             `mapstructure:"api"`
 }
 
-// LLMAPIConfig configura el provider por API (Claude/Gemini). Env:
+// LLMAPIConfig configura el provider por API (Claude). Env:
 // LLM_API_PROVIDER, LLM_API_KEY (Secret Manager en cloud), LLM_API_MODEL.
 type LLMAPIConfig struct {
 	Provider  string        `mapstructure:"provider"`
@@ -282,7 +227,6 @@ func (c *Config) Validate() error {
 	if c.Messaging.RabbitMQ.URL == "" {
 		return fmt.Errorf("RABBITMQ_URL is required")
 	}
-	// NLP.APIKey es opcional - si no está, usamos SmartFallback
 	if err := c.LLM.Validate(); err != nil {
 		return err
 	}
@@ -291,75 +235,6 @@ func (c *Config) Validate() error {
 	}
 	_, err := c.AIRescue.Settings()
 	return err
-}
-
-// GetActiveNLPConfig retorna la configuración del provider NLP activo con valores por defecto
-func (c *Config) GetActiveNLPConfig() (apiKey, model string, maxTokens int, temperature float64, timeout time.Duration, baseURL string) {
-	switch c.NLP.Provider {
-	case "openai":
-		// Usar configuración específica de OpenAI si existe
-		if c.NLP.OpenAI.APIKey != "" {
-			apiKey = c.NLP.OpenAI.APIKey
-			model = c.NLP.OpenAI.Model
-			maxTokens = c.NLP.OpenAI.MaxTokens
-			temperature = c.NLP.OpenAI.Temperature
-			timeout = c.NLP.OpenAI.Timeout
-			baseURL = c.NLP.OpenAI.BaseURL
-		} else {
-			// Fallback a configuración general
-			apiKey = c.NLP.APIKey
-			model = c.NLP.Model
-			maxTokens = c.NLP.MaxTokens
-			temperature = c.NLP.Temperature
-			timeout = c.NLP.Timeout
-		}
-
-	case "anthropic":
-		// Usar configuración específica de Anthropic si existe
-		if c.NLP.Anthropic.APIKey != "" {
-			apiKey = c.NLP.Anthropic.APIKey
-			model = c.NLP.Anthropic.Model
-			maxTokens = c.NLP.Anthropic.MaxTokens
-			temperature = c.NLP.Anthropic.Temperature
-			timeout = c.NLP.Anthropic.Timeout
-		} else {
-			// Fallback a configuración general
-			apiKey = c.NLP.APIKey
-			model = c.NLP.Model
-			maxTokens = c.NLP.MaxTokens
-			temperature = c.NLP.Temperature
-			timeout = c.NLP.Timeout
-		}
-
-	default:
-		// "mock" o cualquier otro provider usa configuración general
-		apiKey = c.NLP.APIKey
-		model = c.NLP.Model
-		maxTokens = c.NLP.MaxTokens
-		temperature = c.NLP.Temperature
-		timeout = c.NLP.Timeout
-	}
-
-	// Aplicar defaults si no están configurados
-	if model == "" {
-		switch c.NLP.Provider {
-		case "openai":
-			model = "gpt-4-turbo-preview"
-		case "anthropic":
-			model = "claude-3-sonnet-20240229"
-		}
-	}
-	if maxTokens == 0 {
-		maxTokens = 4096
-	}
-	if temperature == 0 {
-		temperature = 0.7
-	}
-	if timeout == 0 {
-		timeout = 30 * time.Second
-	}
-
-	return apiKey, model, maxTokens, temperature, timeout, baseURL
 }
 
 // GetAPIIdentityConfigWithDefaults retorna la configuración de api-identity con valores por defecto
@@ -509,18 +384,12 @@ func (c *Config) GetHealthConfigWithDefaults() HealthConfig {
 	return cfg
 }
 
-// GetDLQConfigWithDefaults retorna la configuración DLQ con valores por defecto
-func (c *Config) GetDLQConfigWithDefaults() DLQConfig {
+// GetDeadLetterConfigWithDefaults returns the dead-letter configuration with its defaults.
+func (c *Config) GetDeadLetterConfigWithDefaults() DLQConfig {
 	cfg := c.Messaging.RabbitMQ.DLQ
 
 	if !cfg.Enabled {
 		cfg.Enabled = true
-	}
-	if cfg.MaxRetries == 0 {
-		cfg.MaxRetries = 3
-	}
-	if cfg.RetryDelay == "" {
-		cfg.RetryDelay = "5s"
 	}
 	if cfg.DLXExchange == "" {
 		cfg.DLXExchange = "edugo_dlx"
@@ -530,9 +399,6 @@ func (c *Config) GetDLQConfigWithDefaults() DLQConfig {
 		// la cola muerta se nombra por él. Es también el nombre de la cola DLQ que
 		// declara el consumer compartido (setupDLQ usa la routing key como nombre).
 		cfg.DLXRoutingKey = "edugo.attempt.review_requested.dlq"
-	}
-	if !cfg.UseExponentialBackoff {
-		cfg.UseExponentialBackoff = true
 	}
 
 	return cfg
@@ -587,24 +453,6 @@ func (c QueuesConfig) MaterialAssessmentDLQName() string {
 		q = "edugo.material.assessment.requested"
 	}
 	return q + ".dlq"
-}
-
-// GetCircuitBreakerConfigWithDefaults retorna la configuración de un circuit breaker con valores por defecto
-func (c *CircuitBreakerConfig) GetWithDefaults() CircuitBreakerConfig {
-	cfg := *c
-	if cfg.MaxFailures == 0 {
-		cfg.MaxFailures = 5
-	}
-	if cfg.Timeout == 0 {
-		cfg.Timeout = 60 * time.Second
-	}
-	if cfg.MaxRequests == 0 {
-		cfg.MaxRequests = 1
-	}
-	if cfg.SuccessThreshold == 0 {
-		cfg.SuccessThreshold = 2
-	}
-	return cfg
 }
 
 // RateLimiterConfig configuración del rate limiter

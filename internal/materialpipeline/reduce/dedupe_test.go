@@ -509,8 +509,8 @@ func TestDedupe_JudgeQualityFailure_RetriesThenUndecided(t *testing.T) {
 	if rep.PairsUndecided != 1 || rep.PairsLLM != 0 || rep.LLMCalls != 2 || rep.Clusters != 0 || rep.DroppedDup != 0 {
 		t.Fatalf("reporte inesperado: %+v", rep)
 	}
-	if len(judge.temps) != 2 || judge.temps[0] != nil || judge.temps[1] == nil || *judge.temps[1] != llm.InvalidOutputRetryTemperature {
-		t.Fatalf("se esperaba un reintento a %v, temperaturas: %v", llm.InvalidOutputRetryTemperature, judge.temps)
+	if len(judge.temps) != 2 || judge.temps[0] != nil || judge.temps[1] == nil || *judge.temps[1] != 0.3 {
+		t.Fatalf("se esperaba un reintento a %v, temperaturas: %v", 0.3, judge.temps)
 	}
 	if st := statusByID(store); st["a"] != statusCandidate || st["b"] != statusCandidate {
 		t.Fatalf("un par no decidido no se agrupa: %v", st)
@@ -532,7 +532,7 @@ func TestDedupe_JudgeQualityThenOK_UsesRetryVerdict(t *testing.T) {
 	if rep.PairsLLM != 1 || rep.PairsUndecided != 0 || rep.LLMCalls != 2 || rep.DroppedDup != 1 {
 		t.Fatalf("reporte inesperado: %+v", rep)
 	}
-	if len(judge.temps) != 2 || judge.temps[1] == nil || *judge.temps[1] != llm.InvalidOutputRetryTemperature {
+	if len(judge.temps) != 2 || judge.temps[1] == nil || *judge.temps[1] != 0.3 {
 		t.Fatalf("se esperaban dos llamadas, la segunda con temperatura de reintento: %v", judge.temps)
 	}
 }

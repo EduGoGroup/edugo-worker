@@ -7,7 +7,6 @@ import (
 
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-shared/messaging/events"
-	rabbit "github.com/EduGoGroup/edugo-shared/messaging/rabbit"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 )
 
@@ -29,33 +28,27 @@ type MessageProcessor interface {
 	Process(ctx context.Context, payload []byte) error
 }
 
-// FailureReportingProcessor envuelve el registry y avisa a learning cuando el mensaje va
-// a morir (decisión 4 de la HU-IA.6): un error permanente es de dato; uno transitorio en
-// el último reintento, de servicio; otro fallo no avisa. El aviso es de mejor esfuerzo y
-// nunca cambia el error devuelto. El material no avisa (P11) y un mensaje irrutable o sin
-// id tampoco: queda en la cola muerta.
+// FailureReportingProcessor wraps the registry and tells learning when a review or a
+// preparation message dies (decision 4 of HU-IA.6). The queue is only transport: every
+// handler error dead-letters at once, so every error is the message's death and there is
+// no delivery counter to read. A malformed event is a data failure; any other error, a
+// service one. The flows report their own outcomes and only return an error for a
+// malformed event, so in practice this is the report of a malformed event that still
+// carries its target id. One edge is left open: an error that arrives with the context
+// cancelled (a shutdown) goes back to its queue instead of dying, and it is still reported.
+// The report is best-effort and never changes the returned error.
+// The material does not report (P11), nor does an unroutable message or one without an
+// id: it stays in the dead-letter queue.
 type FailureReportingProcessor struct {
-	next          MessageProcessor
-	reporter      FailureReporter
-	logger        logger.Logger
-	isLastAttempt func(context.Context) bool
+	next     MessageProcessor
+	reporter FailureReporter
+	logger   logger.Logger
 }
 
-// NewFailureReportingProcessor construye el decorador. Sin reporter solo devuelve el error.
+// NewFailureReportingProcessor builds the decorator. Without a reporter it only returns
+// the error.
 func NewFailureReportingProcessor(next MessageProcessor, reporter FailureReporter, log logger.Logger) *FailureReportingProcessor {
-	return &FailureReportingProcessor{next: next, reporter: reporter, logger: log, isLastAttempt: lastAttemptFromDelivery}
-}
-
-// WithLastAttempt cambia cómo se sabe si la ejecución es la última (para los tests: el
-// consumer es el único que deja la entrega en el contexto).
-func (p *FailureReportingProcessor) WithLastAttempt(fn func(context.Context) bool) *FailureReportingProcessor {
-	p.isLastAttempt = fn
-	return p
-}
-
-func lastAttemptFromDelivery(ctx context.Context) bool {
-	info, ok := rabbit.DeliveryFromContext(ctx)
-	return ok && info.IsLastAttempt()
+	return &FailureReportingProcessor{next: next, reporter: reporter, logger: log}
 }
 
 // Process satisface MessageProcessor.
@@ -64,14 +57,9 @@ func (p *FailureReportingProcessor) Process(ctx context.Context, payload []byte)
 	if err == nil || p.reporter == nil || errors.Is(err, ErrUnroutableMessage) {
 		return err
 	}
-	cause := ""
-	switch {
-	case IsPermanent(err):
+	cause := m2m.RescueCauseService
+	if errors.Is(err, ErrMalformedEvent) {
 		cause = m2m.RescueCauseData
-	case p.isLastAttempt(ctx):
-		cause = m2m.RescueCauseService
-	default:
-		return err
 	}
 	targetType, targetID := failureTarget(payload)
 	if targetID == "" {

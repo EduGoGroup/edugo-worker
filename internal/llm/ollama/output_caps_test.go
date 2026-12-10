@@ -197,7 +197,7 @@ func TestGenerate_EachCallSendsItsCap(t *testing.T) {
 	caps := defaultOutputCaps(t)
 	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 	ctx := context.Background()
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 
 	cases := []struct {
 		name    string
@@ -407,7 +407,7 @@ func TestGenerate_ReviewBodiesOnlyGainNumPredict(t *testing.T) {
 	defer srv.Close()
 	p := New(Config{BaseURL: srv.URL, Model: "m", OutputCaps: caps})
 	ctx := context.Background()
-	retry := llm.InvalidOutputRetryTemperature
+	retry := 0.3
 
 	pairReq := llm.PairEquivalenceRequest{QuestionText: "q", Expected: "e", Candidate: "c", Language: "es"}
 	rec.setName("judge_pair_base")
@@ -494,7 +494,7 @@ func twoAttempts(ctx context.Context, call func(context.Context, *float64) (llm.
 		if err == nil || !errors.Is(err, llm.ErrLLMQuality) || try == 2 {
 			return res, err
 		}
-		retry := llm.InvalidOutputRetryTemperature
+		retry := 0.3
 		temp = &retry
 	}
 }
@@ -549,7 +549,7 @@ func TestReviewCall_LengthCutIsQuality(t *testing.T) {
 		if opts1["temperature"] != float64(0) || opts1["num_predict"] != float64(reviewCap) || opts1["seed"] != nil {
 			t.Errorf("llamada 1 inesperada: %v", opts1)
 		}
-		if opts2["temperature"] != llm.InvalidOutputRetryTemperature || opts2["num_predict"] != float64(reviewCap) || opts2["seed"] != nil {
+		if opts2["temperature"] != 0.3 || opts2["num_predict"] != float64(reviewCap) || opts2["seed"] != nil {
 			t.Errorf("llamada 2 inesperada: %v", opts2)
 		}
 	})

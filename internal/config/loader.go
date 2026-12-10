@@ -30,7 +30,6 @@ func Load() (*Config, error) {
 		}),
 		sharedconfig.WithExplicitBindings(map[string]string{
 			"messaging.rabbitmq.url": "RABBITMQ_URL",
-			"nlp.api_key":            "OPENAI_API_KEY",
 			// M2M (plan 039 F4): service JWT + base URLs de dominio.
 			"service_jwt.secret":    "SERVICE_JWT_SECRET",
 			"api_academic.base_url": "API_ACADEMIC_BASE_URL",

@@ -4,7 +4,6 @@ go 1.27.4
 
 require (
 	github.com/EduGoGroup/edugo-shared/auth v0.900.4
-	github.com/EduGoGroup/edugo-shared/common v0.900.6
 	github.com/EduGoGroup/edugo-shared/config v0.900.0
 	github.com/EduGoGroup/edugo-shared/health v0.900.0
 	github.com/EduGoGroup/edugo-shared/lifecycle v0.900.0
@@ -13,9 +12,7 @@ require (
 	github.com/EduGoGroup/edugo-shared/messaging/events v0.900.4
 	github.com/EduGoGroup/edugo-shared/messaging/rabbit v0.900.2
 	github.com/EduGoGroup/edugo-shared/metrics v0.900.0
-	github.com/EduGoGroup/edugo-shared/resilience/circuitbreaker v0.900.0
 	github.com/EduGoGroup/edugo-shared/resilience/ratelimiter v0.900.0
-	github.com/EduGoGroup/edugo-shared/resilience/retry v0.900.0
 	github.com/EduGoGroup/edugo-shared/testing v0.900.0
 	github.com/EduGoGroup/edugo-shared/textmatch v0.900.1
 	github.com/google/uuid v1.6.0
@@ -30,6 +27,7 @@ require (
 require (
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
+	github.com/EduGoGroup/edugo-shared/common v0.900.6 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect

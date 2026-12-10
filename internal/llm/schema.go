@@ -23,13 +23,6 @@ import (
 // ErrLLMQuality: es un fallo de calidad, no de transporte.
 var ErrInvalidOutput = fmt.Errorf("%w: salida fuera de esquema", ErrLLMQuality)
 
-// InvalidOutputRetryTemperature is the temperature of the single retry of an invalid
-// output. At temperature 0, repeating the same call returns the same thing; the material
-// pipeline uses the same value in its quality retry. The first call keeps the provider's
-// temperature (0 in production, R-048). In the review, the retry is done by the engine
-// with the policy row (flows.review), which carries the same value.
-const InvalidOutputRetryTemperature = 0.3
-
 // schemaProp y schemaProps conservan el orden de declaración de las propiedades al
 // serializar el JSON Schema (encoding/json ordena los mapas alfabéticamente).
 type schemaProp struct {

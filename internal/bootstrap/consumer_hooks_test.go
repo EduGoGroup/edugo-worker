@@ -59,69 +59,63 @@ func assertFields(t *testing.T, line logLine, want map[string]any) {
 	}
 }
 
-func TestConsumerHooks_LogRetryAndDeadLetter(t *testing.T) {
+// TestConsumerHooks_DeadLetterLineWithoutRetryFields: the queue is only transport. The
+// dead-letter line goes out once, without the retry fields, and there is no retry hook.
+func TestConsumerHooks_DeadLetterLineWithoutRetryFields(t *testing.T) {
 	t.Parallel()
 	log := &recordingLogger{}
-	base := rabbit.ConsumerConfig{Name: "edugo-worker", PrefetchCount: 5, DLQ: rabbit.DLQConfig{Enabled: true, MaxRetries: 3}}
+	base := rabbit.ConsumerConfig{
+		Name: "edugo-worker", PrefetchCount: 5, DLQ: rabbit.DLQConfig{Enabled: true},
+		OnRetry: func(rabbit.FailureEvent) {},
+	}
 
-	cfg := WithFailureHooks(base, log)
+	cfg := WithTransportHooks(base, log)
 
 	if cfg.Name != base.Name || cfg.PrefetchCount != base.PrefetchCount || cfg.DLQ != base.DLQ {
 		t.Fatalf("the rest of the config must survive: %+v", cfg)
 	}
-	if base.IsPermanent != nil || base.OnRetry != nil || base.OnDeadLetter != nil {
+	if base.IsPermanent != nil || base.OnRetry == nil || base.OnDeadLetter != nil {
 		t.Fatal("the config received must not be mutated")
 	}
-
-	// El clasificador cableado es el del worker.
-	if cfg.IsPermanent == nil {
-		t.Fatal("IsPermanent must be wired")
+	if cfg.OnRetry != nil {
+		t.Fatal("OnRetry must be nil: the transport never retries")
 	}
-	if !cfg.IsPermanent(fmt.Errorf("%w: broken", processor.ErrUnroutableMessage)) {
-		t.Error("an unroutable message must be permanent")
-	}
-	if cfg.IsPermanent(errors.New("model is down")) {
-		t.Error("an unknown error must not be permanent")
+	if cfg.OnDeadLetter == nil {
+		t.Fatal("OnDeadLetter must be wired")
 	}
 
-	cfg.OnRetry(rabbit.FailureEvent{
-		Err: errors.New("model is down"), Queue: "review.queue", Retry: 1, MaxRetries: 3,
-		Backoff: 10 * time.Second, BodySize: 42, BodyHash: "abc123def456",
-	})
 	cfg.OnDeadLetter(rabbit.FailureEvent{
-		Err: fmt.Errorf("%w: broken", processor.ErrUnroutableMessage), Queue: "review.queue", Retry: 0,
-		MaxRetries: 3, Reason: rabbit.DeadReasonPermanent, BodySize: 7, BodyHash: "0123456789ab",
+		Err: fmt.Errorf("%w: broken", processor.ErrUnroutableMessage), Queue: "review.queue", Retry: 2,
+		MaxRetries: 3, Backoff: 10 * time.Second, Reason: rabbit.DeadReasonPermanent, BodySize: 7, BodyHash: "0123456789ab",
 	})
 
-	if len(log.lines) != 2 {
-		t.Fatalf("expected 2 log lines, got %d", len(log.lines))
+	if len(log.lines) != 1 {
+		t.Fatalf("expected 1 log line, got %d", len(log.lines))
 	}
-
-	retry := log.lines[0]
-	if retry.level != "warn" || retry.msg != RetryLogMessage {
-		t.Errorf("unexpected retry line: %s %q", retry.level, retry.msg)
-	}
-	assertFields(t, retry, map[string]any{
-		"queue": "review.queue", "retry": 1, "max_retries": 3, "backoff": "10s",
-		"reason": "transient", "error": "model is down", "body_size": 42, "body_hash": "abc123def456",
-	})
-
-	dead := log.lines[1]
+	dead := log.lines[0]
 	if dead.level != "error" || dead.msg != DeadLetterLogMessage {
 		t.Errorf("unexpected dead letter line: %s %q", dead.level, dead.msg)
 	}
 	assertFields(t, dead, map[string]any{
-		"queue": "review.queue", "retry": 0, "max_retries": 3, "reason": rabbit.DeadReasonPermanent,
+		"queue": "review.queue", "reason": rabbit.DeadReasonPermanent,
 		"error": "mensaje no enrutable: broken", "body_size": 7, "body_hash": "0123456789ab",
 	})
+	for _, gone := range []string{"retry", "max_retries", "backoff"} {
+		if _, ok := dead.fields[gone]; ok {
+			t.Errorf("the dead letter line must not carry %q: %+v", gone, dead.fields)
+		}
+	}
+	if len(dead.fields) != 5 {
+		t.Errorf("the dead letter line carries %d fields, want 5: %+v", len(dead.fields), dead.fields)
+	}
 }
 
 func TestConsumerHooks_NilErrorDoesNotPanic(t *testing.T) {
 	t.Parallel()
 	log := &recordingLogger{}
-	cfg := WithFailureHooks(rabbit.ConsumerConfig{}, log)
+	cfg := WithTransportHooks(rabbit.ConsumerConfig{}, log)
 
-	cfg.OnDeadLetter(rabbit.FailureEvent{Queue: "q", Reason: rabbit.DeadReasonMaxRetries})
+	cfg.OnDeadLetter(rabbit.FailureEvent{Queue: "q", Reason: rabbit.DeadReasonPermanent})
 
 	if len(log.lines) != 1 || log.lines[0].fields["error"] != "" {
 		t.Fatalf("unexpected lines: %+v", log.lines)
@@ -130,17 +124,8 @@ func TestConsumerHooks_NilErrorDoesNotPanic(t *testing.T) {
 
 func TestTransportHooks_EveryErrorIsFinal(t *testing.T) {
 	t.Parallel()
-	log := &recordingLogger{}
-	base := rabbit.ConsumerConfig{Name: "edugo-worker", PrefetchCount: 1, DLQ: rabbit.DLQConfig{Enabled: true, MaxRetries: 3}}
+	cfg := WithTransportHooks(rabbit.ConsumerConfig{DLQ: rabbit.DLQConfig{Enabled: true}}, &recordingLogger{})
 
-	cfg := WithTransportHooks(base, log)
-
-	if cfg.Name != base.Name || cfg.PrefetchCount != base.PrefetchCount || cfg.DLQ != base.DLQ {
-		t.Fatalf("the rest of the config must survive: %+v", cfg)
-	}
-	if base.IsPermanent != nil || base.OnRetry != nil || base.OnDeadLetter != nil {
-		t.Fatal("the config received must not be mutated")
-	}
 	if cfg.IsPermanent == nil {
 		t.Fatal("IsPermanent must be wired")
 	}
@@ -163,31 +148,4 @@ func TestTransportHooks_EveryErrorIsFinal(t *testing.T) {
 			t.Errorf("%s: expected IsPermanent(%v) == true", tc.name, tc.err)
 		}
 	}
-
-	cfg.OnDeadLetter(rabbit.FailureEvent{
-		Err:        io.EOF,
-		Queue:      "material.queue",
-		Retry:      0,
-		MaxRetries: 3,
-		Reason:     rabbit.DeadReasonPermanent,
-		BodySize:   12,
-		BodyHash:   "fedcba987654",
-	})
-
-	if len(log.lines) != 1 {
-		t.Fatalf("expected 1 log line, got %d", len(log.lines))
-	}
-	dead := log.lines[0]
-	if dead.level != "error" || dead.msg != DeadLetterLogMessage {
-		t.Errorf("unexpected dead letter line: %s %q", dead.level, dead.msg)
-	}
-	assertFields(t, dead, map[string]any{
-		"queue":       "material.queue",
-		"retry":       0,
-		"max_retries": 3,
-		"reason":      rabbit.DeadReasonPermanent,
-		"error":       io.EOF.Error(),
-		"body_size":   12,
-		"body_hash":   "fedcba987654",
-	})
 }

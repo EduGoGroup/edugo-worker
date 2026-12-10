@@ -63,8 +63,9 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/material/run.py --no-model --out
     entrega `done`.
   - `M2`: reanudación tras `SIGKILL` en fase 1 contra el doble con demora (`0.5s`); si no se acierta la
     ventana de fase 1 el caso se marca `not_tested` y falla con salida distinta de 0 (nunca falso verde). La
-    cuenta de `Mensaje fallido: se reintenta` lee el log del arranque anterior hasta el `SIGKILL` y el del
-    arranque nuevo entero.
+    cuenta de `Mensaje enviado a la cola muerta` (la cola no reintenta: del transporte solo queda esa línea; el handler
+    escribe además `Error procesando evento`; M6, M8, M7, M2 y M3 afirman que no hay ninguna) lee el log del arranque
+    anterior hasta el `SIGKILL` y el del arranque nuevo entero.
   - `M3`: escuela con pipeline apagado (`failed` en fase 0 sin pasar por `processing`, y segundo disparo `202`).
   - El doble clasifica aparte la preparación (`prepare_question`) y la revisión (`review_answer`): la
     preparación de las `short_answer` y `open_ended` que learning encola al recibir el borrador llega al
@@ -84,9 +85,11 @@ entrega los tres intentos y pide la generación de dos `ciclo_del_agua.pdf`; des
 recibe los cinco mensajes de golpe. Reusa los ayudantes de `revision/` y de `material/` sin cambiarlos
 (importa `material/run.py` con otro nombre de módulo; su `main` está tras `if __name__`).
 
-- **Afirma solo relojes y colas**: ninguna línea `Client.Timeout exceeded` y ningún `Mensaje fallido: se
-  reintenta` en el log del worker durante la ventana, y las tres colas muertas igual que antes.
-- **Anota sin afirmar** (`measured`): el estado final de cada respuesta, intento y job, la espera de cada
+- **Afirma solo relojes y colas**: ninguna línea `Client.Timeout exceeded` y ninguna `Mensaje enviado a la
+  cola muerta` en el log del worker durante la ventana, y las tres colas muertas igual que antes. La cola es
+  solo transporte (AR-WORKER.4): ya no existe la línea de reintento.
+- **Anota sin afirmar** (`measured`): cuántas líneas `paso agotado` y `flujo aparcado` dejó el motor
+  (`engine_lines`), el estado final de cada respuesta, intento y job, la espera de cada
   turno (`turn_waits`, de las líneas `turno de inferencia …`) y el reloj de pared, junto a los 1.023 s
   medidos sin tope con menos carga.
 - `--timeout-min` cambia el tope de la ventana (40 minutos por defecto). `--list` no necesita entorno.
@@ -107,7 +110,7 @@ EDUGO_BASE_PASSWORD=<clave> python3 scripts/e2e/pause/run.py --cases PZ1,PZ2 --o
   - `PZ1` (`sin modelo` en sus afirmaciones): siembra dos intentos en escuela `local` con preparación fijada
     (`prep_mode="offline"`) y sube `ciclo_del_agua.pdf`, cierra el proxy antes de arrancar el worker, espera
     `inferencia local pausada: Ollama no responde`, entrega los dos intentos y pide el PDF, espera 90 s y
-    afirma cero líneas `Mensaje fallido: se reintenta`, cero `Mensaje enviado a la cola muerta` y las tres
+    afirma cero líneas `paso agotado` (con la puerta cerrada ningún paso corre), cero `Mensaje enviado a la cola muerta` y las tres
     colas muertas iguales que antes (anotando `unacked`).
   - `PZ2` (`modelo`, se pregunta antes de correr): abre el proxy, espera `inferencia local reanudada: Ollama responde`
     y que terminen los dos intentos y el job del PDF (`--timeout-min`, 20 min por defecto), afirma las tres
@@ -200,6 +203,8 @@ Falla cerrado: lo que no se pudo leer cuenta como problema.
 
 Cada caso lleva `needs_model` (en `--list` y en su JSON). Sin modelo: P3n, R5, R7n, R8, R11, R13, R14n, M3, M6, M7, M8 (más M2 cuando corre en `engine_cases.py` sobre `OllamaDouble`), PZ1 y PZ3 (PZ1 solo corre emparejado con PZ2; `--no-model` en `pause/run.py` corre PZ3).
 Solo esos pueden ser un gate (ADR 0048 del ecosistema: la salida de un modelo se mide, no se prueba).
+`R14n` tarda algo más de 10 minutos: espera la edad mínima del barrido (610 s, justo por encima del candado de la
+revisión) con el worker parado, y es lo que más pesa de la pasada sin modelo.
 
 | `rc` | Qué significa |
 |---|---|
@@ -220,13 +225,13 @@ Hoy afirman la conducta corregida.
 |---|---|---|---|
 | P3n (y P3) | `case_p3n`, `case_p3` | El mensaje de una pregunta ya `ready` deja la línea `preparación ya lista, no se repite`, no llama al modelo y no cambia la fila; el 409 por hash viejo sigue | HU-IA.4 |
 | R7n (y R7) | `direct_flow_review` | El candado queda liberado tras finalizar | HU-IA.1 |
-| R13 | `case_r13` | Cada mensaje falla una sola vez y muere al momento: `x-retry-count=0`, `x-dead-reason=permanent`, `x-error` no vacío y persistente; con la IA apagada, la sonda queda `none` | HU-IA.3 y HU-IA.4 |
+| R13 | `case_r13` | A la cola muerta solo va lo ilegible. Los dos mensajes ilegibles (tipo desconocido y JSON roto) fallan una sola vez y mueren al momento: `x-retry-count=0`, `x-dead-reason=permanent`, `x-error` no vacío, persistentes y con una línea de cola muerta cada uno, sin campos de reintento. El tercero, una revisión legible de un intento que no existe, lo atiende el flujo y **no** llega a la cola muerta. Con la IA apagada, la sonda queda `none` | HU-IA.3, HU-IA.4 y AR-WORKER.4 |
 
-R12 y R12n se borraron con la HU-WORKER.2: la revisión corre sobre el motor, el transporte no reintenta
-(`MaxRetries=0`) y un fallo del modelo ya no llega a la cola muerta. R12b, con modelo, se reescribió: para
-Ollama a mitad de un intento de varias abiertas y afirma que el flujo aparca y avisa `service`, que no hay
-ninguna línea de reintento ni nada en la cola muerta, y que el barrido republica y termina el intento sin
-reinyectar. Si lo que escucha en `:11434` es el Ollama de escritorio, lo mata: se corre con permiso. Un caso
+Los dos casos que afirmaban los reintentos de la cola se borraron con la HU-WORKER.2: la revisión corre
+sobre el motor, el transporte no reintenta (`MaxRetries=0`, fijo desde la AR-WORKER.4) y un fallo del modelo
+ya no llega a la cola muerta. R12b, con modelo, se reescribió: para Ollama a mitad de un intento de varias
+abiertas y afirma que el flujo aparca y avisa `service`, que no hay ninguna línea de cola muerta ni nada en
+la cola muerta, y que el barrido republica y termina el intento sin reinyectar. Si lo que escucha en `:11434` es el Ollama de escritorio, lo mata: se corre con permiso. Un caso
 sin modelo no arranca Ollama al restaurar el entorno.
 
 ## Qué deja sembrado

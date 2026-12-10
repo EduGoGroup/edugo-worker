@@ -184,7 +184,7 @@ CASES = {
              "actors": "science_5b", "prep_mode": "offline",
              "questions": [open_q(f"abierta_{i}", f"{WATER_TEXT} (R12b {i}).", WATER_GOOD,
                                   WATER_EXPECTED, WATER_RUBRIC) for i in range(1, 5)]},
-    "R13": {"title": "Revisión: tipo de evento desconocido y JSON roto",
+    "R13": {"title": "Revisión: a la cola muerta solo va lo ilegible (tipo desconocido, JSON roto y un intento que no existe)",
             "actors": "english_a2",
             "probe_question": open_q("sonda", "Write one sentence about your school. (R13)", None,
                                      rubric="One correct sentence.")},
