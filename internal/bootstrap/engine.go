@@ -6,14 +6,15 @@ import (
 	"github.com/EduGoGroup/edugo-shared/logger"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/prep"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/review"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 )
 
 // FlowSpecs is the single list of the engine's flow specs: the worker, the harness and
-// the integration tests build the engine with it. HU-WORKER.3 adds prep.Spec().
+// the integration tests build the engine with it.
 func FlowSpecs() []flow.Spec {
-	return []flow.Spec{material.Spec(), review.Spec()}
+	return []flow.Spec{material.Spec(), review.Spec(), prep.Spec()}
 }
 
 // NewFlowEngine builds an immutable flow.Engine validated against pol and specs,

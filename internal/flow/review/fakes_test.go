@@ -15,6 +15,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/prep"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/inferencecap"
 	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
@@ -410,7 +411,7 @@ func withReviewFlow(reviewFlow string) rigOption {
 // specs (bootstrap's list cannot be imported here: it imports this package).
 func newTestEngine(t *testing.T, clock *fakeClock) *flow.Engine {
 	t.Helper()
-	eng, err := flow.New(policy.Default(), []flow.Spec{material.Spec(), Spec()}, flow.WithClock(clock.Now))
+	eng, err := flow.New(policy.Default(), []flow.Spec{material.Spec(), Spec(), prep.Spec()}, flow.WithClock(clock.Now))
 	if err != nil {
 		t.Fatalf("flow.New: %v", err)
 	}

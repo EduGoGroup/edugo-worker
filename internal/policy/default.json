@@ -175,6 +175,14 @@
     "prep": {
       "executors": {
         "generate": "gen_main"
+      },
+      "steps": {
+        "get_source": { "attempts": 1, "on_exhausted": { "flow": "failed", "reason": "get_source_rejected" } },
+        "settings": { "attempts": 1, "on_exhausted": { "flow": "failed", "reason": "settings_rejected" } },
+        "prepare_question": { "attempts": 2, "retry": { "temperature": 0.3 }, "on_exhausted": { "flow": "failed", "reason": "prepare_question" } },
+        "save_prep": { "attempts": 1, "on_exhausted": { "flow": "failed", "reason": "save_prep_rejected" } },
+        "report_failure": { "attempts": 1, "on_exhausted": { "flow": "failed", "reason": "report_failure_rejected" } },
+        "mark_failed": { "attempts": 1, "on_exhausted": { "flow": "failed", "reason": "mark_failed_rejected" } }
       }
     }
   }

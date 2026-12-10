@@ -79,7 +79,7 @@ func TestFailureReport_Decision(t *testing.T) {
 		{name: "revisión permanente avisa data", body: reviewBody("att-1"), err: fmt.Errorf("%w: x", ErrMalformedEvent),
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetAttempt, TargetID: "att-1",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseData}},
-		{name: "preparación inválida avisa data", body: prepBody("q-1"), err: fmt.Errorf("q-1: %w", ErrInvalidPrep),
+		{name: "preparación ilegible avisa data", body: prepBody("q-1"), err: fmt.Errorf("%w: evento question.prep_requested", ErrMalformedEvent),
 			want: &m2m.FailureReportRequest{TargetType: m2m.RescueTargetQuestion, TargetID: "q-1",
 				Kind: m2m.RescueKindFailure, CauseClass: m2m.RescueCauseData}},
 		{name: "revisión en el último reintento avisa service", body: reviewBody("att-2"), err: transient, last: true,

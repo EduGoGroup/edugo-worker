@@ -525,28 +525,13 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		return b
 	}
 
-	prepLane, err := b.Lane("prep")
-	if err != nil || prepLane.Generate == nil {
-		b.err = fmt.Errorf("prep lane executors required before processors (call WithExecutors first)")
-		return b
-	}
 	materialLane, err := b.Lane("material")
 	if err != nil || materialLane.Generate == nil || materialLane.Embed == nil {
 		b.err = fmt.Errorf("material lane executors required before processors (call WithExecutors first)")
 		return b
 	}
 
-	prepProviders := map[string]llm.LLMProvider{"local": prepLane.Generate}
-	if b.apiProvider != nil {
-		prepProviders["api"] = b.apiProvider
-	}
-
 	b.processorRegistry = processor.NewRegistry(b.logger)
-	// Carril de preparación (plan 042 F2): comparte registry (enruta por event_type),
-	// pero consume su propia cola (canal por riel, main.go arranca su consumer).
-	b.processorRegistry.Register(processor.NewQuestionPrepProcessor(
-		b.settingsClient, b.learningPrepClient, prepProviders, b.logger).
-		WithFailureReporter(b.learningRescueClient))
 
 	// Material-to-assessment lane governed by the flow engine (material_flow.go).
 	if err := b.buildFlowEngine(); err != nil {
@@ -558,6 +543,10 @@ func (b *ResourceBuilder) WithProcessors() *ResourceBuilder {
 		return b
 	}
 	if err := b.registerReviewFlow(); err != nil {
+		b.err = err
+		return b
+	}
+	if err := b.registerPrepFlow(); err != nil {
 		b.err = err
 		return b
 	}

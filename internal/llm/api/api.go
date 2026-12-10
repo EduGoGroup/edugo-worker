@@ -120,7 +120,12 @@ func (p *Provider) PrepareQuestion(ctx context.Context, req llm.PrepRequest) (js
 	if err != nil {
 		return nil, err
 	}
-	return llm.ExtractJSON(out)
+	raw, err := llm.ExtractJSON(out)
+	if err != nil {
+		// An output without a JSON object is the model's fault: quality (debt 184).
+		return nil, fmt.Errorf("%w: %v", llm.ErrLLMQuality, err)
+	}
+	return raw, nil
 }
 
 // JudgePairEquivalence pide la equivalencia binaria de un par (plan 042 F3c). Mismo

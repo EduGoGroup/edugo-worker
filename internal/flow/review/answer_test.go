@@ -13,6 +13,7 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/flow"
 	"github.com/EduGoGroup/edugo-worker/internal/flow/material"
+	"github.com/EduGoGroup/edugo-worker/internal/flow/prep"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
 	"github.com/EduGoGroup/edugo-worker/internal/policy"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
@@ -303,7 +304,7 @@ func rigWithChildExhausted(t *testing.T, learning *fakeLearning, model *fakeMode
 	if err != nil {
 		t.Fatalf("la política con child: %s es válida: %v", state, err)
 	}
-	r.eng, err = flow.New(pol, []flow.Spec{material.Spec(), Spec()}, flow.WithClock(r.clock.Now))
+	r.eng, err = flow.New(pol, []flow.Spec{material.Spec(), Spec(), prep.Spec()}, flow.WithClock(r.clock.Now))
 	if err != nil {
 		t.Fatal(err)
 	}

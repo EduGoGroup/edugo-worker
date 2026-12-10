@@ -172,6 +172,21 @@ func TestPrepFlowK_ReviewOff(t *testing.T) {
 	}
 }
 
+// The AI off acks even if the «no aplica» report is lost: none is already written.
+func TestFlow_ReviewOff_ReportLostStillAcks(t *testing.T) {
+	l := newFakeLearning(pendingSource(llm.QuestionTypeOpenEnded))
+	l.reportErr = errLearning503
+	r := newRig(t, l, newFakeModel(), withSettings(fakeSettings{mode: schoolsettings.ReviewModeOff}))
+	process(t, r)
+	expect(t, r, nil, m2m.PrepStatusNone, rowNone)
+	if _, _, _, events := l.snapshot(); indexOf(events, "outcome:none") > indexOf(events, "report:not_applicable:") {
+		t.Errorf("antes del aviso se escribe none: %v", events)
+	}
+	if len(r.log.byMsg(processor.NotApplicableReportFailedLogMessage)) != 1 {
+		t.Error("el «no aplica» perdido deja su línea")
+	}
+}
+
 // Without a mode the platform default is off: same ending as K.
 func TestFlow_DefaultModeIsOff(t *testing.T) {
 	r := newRig(t, newFakeLearning(pendingSource(llm.QuestionTypeOpenEnded)), newFakeModel(), withSettings(fakeSettings{}))
