@@ -11,11 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/EduGoGroup/edugo-shared/logger"
-	"github.com/EduGoGroup/edugo-shared/messaging/events"
-	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
 	"github.com/EduGoGroup/edugo-worker/internal/client/m2m"
 	"github.com/EduGoGroup/edugo-worker/internal/llm"
+	"github.com/EduGoGroup/edugo-worker/internal/llm/ollama"
 	"github.com/EduGoGroup/edugo-worker/internal/materialpipeline"
 	"github.com/EduGoGroup/edugo-worker/internal/schoolsettings"
 )
@@ -207,60 +205,20 @@ func TestPrepRequests_MatchCapture(t *testing.T) {
 	}
 }
 
-// captureLearning serves one source and accepts every write.
-type captureLearning struct {
-	source m2m.PrepSourceResponse
-}
-
-func (l captureLearning) GetPrepSource(context.Context, string) (m2m.PrepSourceResponse, error) {
-	return l.source, nil
-}
-
-func (l captureLearning) SavePrep(context.Context, string, m2m.SavePrepRequest) error { return nil }
-
-func (l captureLearning) SetPrepOutcome(_ context.Context, id string, req m2m.SetPrepStatusRequest) (m2m.SetPrepStatusResponse, error) {
-	return m2m.SetPrepStatusResponse{QuestionID: id, Status: req.Status, Applied: true}, nil
-}
-
-// captureSettings answers the school's review mode.
-type captureSettings struct {
-	mode string
-}
-
-func (s captureSettings) GetSettings(context.Context, string) (m2m.SchoolSettings, error) {
-	return m2m.SchoolSettings{SchoolID: "school-1", Settings: []m2m.ResolvedSetting{
-		{Key: schoolsettings.KeyReviewMode, Value: s.mode, Source: "school"},
-	}}, nil
-}
-
-func captureEvent(t *testing.T, questionID string) []byte {
-	t.Helper()
-	evt := events.QuestionPrepRequestedEvent{EventType: events.EventTypeQuestionPrepRequested}
-	evt.Payload.QuestionID = questionID
-	evt.Payload.AssessmentID = "assessment-1"
-	evt.Payload.Reason = "created"
-	b, err := json.Marshal(evt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// driveCapture runs one scenario through the preparation processor of dev: the capture is
-// recorded with it, before the flow exists.
+// driveCapture runs one scenario through the preparation flow, with the steps of the
+// engine and the policy's rows (it was the processor of dev when the capture was taken).
 func driveCapture(t *testing.T, p *capturingProvider, sc captureScenario) {
 	t.Helper()
-	proc := processor.NewQuestionPrepProcessor(captureSettings{mode: sc.mode}, captureLearning{source: sc.source},
-		map[string]llm.LLMProvider{schoolsettings.ReviewModeLocal: p}, captureLogger{})
-	_ = proc.Process(context.Background(), captureEvent(t, sc.source.QuestionID))
+	l := newFakeLearning(sc.source)
+	f, err := New(Config{
+		Engine: newTestEngine(t), Settings: fakeSettings{mode: sc.mode}, Learning: l, Reporter: l,
+		Executors: map[string]Executor{
+			schoolsettings.ReviewModeLocal: {Provider: p, Cause: ollama.NewTranslator(nil, nil)},
+		},
+		Logger: newRecLog(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_ = f.Process(context.Background(), prepEvent(t, sc.source.QuestionID))
 }
-
-type captureLogger struct{}
-
-func (captureLogger) Debug(string, ...any)      {}
-func (captureLogger) Info(string, ...any)       {}
-func (captureLogger) Warn(string, ...any)       {}
-func (captureLogger) Error(string, ...any)      {}
-func (captureLogger) Fatal(string, ...any)      {}
-func (captureLogger) Sync() error               { return nil }
-func (captureLogger) With(...any) logger.Logger { return captureLogger{} }
