@@ -157,8 +157,8 @@ def _worker_with_double(res, double):
         mat_run.start_worker()
 
 
-# The queue is only transport (AR-WORKER.4): the consumer never retries, so the one line
-# it can write about a failed message is the dead-letter one.
+# The queue is only transport (AR-WORKER.4): the consumer never retries, so the only line
+# the transport writes about a failed message is the dead-letter one.
 DEAD_LETTER_MSG = "Mensaje enviado a la cola muerta"
 
 
