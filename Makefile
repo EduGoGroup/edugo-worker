@@ -10,7 +10,7 @@ COVERAGE_DIR=coverage
 MAIN_PATH=./cmd
 
 # Versions (keep in sync with .github/workflows/ci.yml)
-GO_VERSION  := 1.27.4
+GO_VERSION  := 1.27.5
 LINT_VERSION := v2.14.0
 GOVULNCHECK_VERSION := v1.9.0
 
