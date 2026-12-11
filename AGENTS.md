@@ -51,7 +51,7 @@ internal/
                              la lógica de dominio que usan los flujos
   infrastructure/
     messaging/lane/          el supervisor de un carril: conexión y consumidor propios, re-suscripción
-    pdf/                     extracción de texto
+    pdf/                     extracción de texto y, con el interruptor, las imágenes de cada página
     http/ health/ metrics/ ratelimiter/ shutdown/
 test/integration/            pruebas con RabbitMQ de testcontainers (etiqueta `integration`)
 scripts/e2e/                 guiones de punta a punta contra el entorno local
@@ -96,6 +96,10 @@ planificador del rescate salta el tic. Los mensajes esperan en su cola; no muere
 - `make lint` **falla de verdad**: sale con error si `golangci-lint` no está instalado (`make tools`) o
   si hay hallazgos. El `.golangci.yml` lleva `build-tags: [integration]`, así que también lintea
   `test/integration/`.
+- **Dependencia de sistema: Poppler** (`pdftoppm` y `pdfimages`), solo con
+  `material_pipeline.images_enabled` encendido (AR-PDF.4; apagado por defecto). Encendido sin Poppler, el worker
+  no arranca y el error nombra el programa. En la Mac, `brew install poppler`; en Debian/Ubuntu,
+  `apt install poppler-utils`. El `Dockerfile` no lo instala.
 - Configuración por variables: `RABBITMQ_URL`, `SERVICE_JWT_SECRET`, `API_LEARNING_BASE_URL`,
   `API_ACADEMIC_BASE_URL`, `LLM_*`, `AI_RESCUE_*`, `MATERIAL_PIPELINE_*` (los nombres exactos, en
   `internal/config/loader.go`); el resto de la configuración, con el prefijo `EDUGO_WORKER_`
@@ -112,8 +116,11 @@ planificador del rescate salta el tic. Los mensajes esperan en su cola; no muere
    RUN_INTEGRATION_TESTS=true GOWORK=off make test-integration
    ```
 
-   Requiere Docker (testcontainers levanta RabbitMQ). El target ya fuerza `GOWORK=off` y
-   `RUN_INTEGRATION_TESTS=true`, y falla si Docker no responde. Si falla por un timeout con la máquina
+   Requiere Docker (testcontainers levanta RabbitMQ) y **Poppler**: los tests de las imágenes de cada página
+   (`internal/infrastructure/pdf/images_integration_test.go`) corren `pdftoppm` y `pdfimages` de verdad y fallan
+   sin ellos. Solo esa parte, sin Docker:
+   `GOWORK=off go test -count=1 -race -tags=integration ./internal/infrastructure/pdf/...`.
+   El target ya fuerza `GOWORK=off` y `RUN_INTEGRATION_TESTS=true`, y falla si Docker no responde. Si falla por un timeout con la máquina
    cargada, se reintenta; si el fallo es real, se arregla antes del PR.
 4. Los guiones, sin red: `python3 -m unittest discover -s scripts/e2e/tests -v` (`make ci-local` no los
    mira).
