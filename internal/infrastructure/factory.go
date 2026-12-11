@@ -23,8 +23,16 @@ func NewFactory(cfg config.Config, logger logger.Logger) *Factory {
 
 // CreatePDFExtractor crea un extractor de PDF según configuración: su tope de tamaño
 // es el de la descarga (material_pipeline.download_max_bytes), el único que hay.
+//
+// The page images (material_pipeline.images_*, AR-PDF.4) are passed as an option. On
+// without pdftoppm or pdfimages, the error names the program and the key, and the
+// worker does not start (WithInfrastructure turns it into the builder's error).
 func (f *Factory) CreatePDFExtractor() (pdf.Extractor, error) {
 	f.logger.Info("creando extractor PDF")
-	maxBytes := f.config.GetMaterialPipelineConfigWithDefaults().DownloadMaxBytes
-	return pdf.NewExtractor(f.logger, maxBytes)
+	mp := f.config.GetMaterialPipelineConfigWithDefaults()
+	return pdf.NewExtractor(f.logger, mp.DownloadMaxBytes, pdf.WithImages(pdf.ImageSettings{
+		Enabled:     mp.ImagesEnabled,
+		RenderDPI:   mp.ImagesRenderDPI,
+		PageTimeout: mp.ImagesPageTimeout,
+	}))
 }

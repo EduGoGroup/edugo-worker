@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
@@ -46,21 +48,57 @@ type PDFExtractor struct {
 	logger   logger.Logger
 	cleaner  Cleaner
 	maxBytes int64
+	// images fetches the images of each page; nil when the page images are off.
+	images PageImageSource
+}
+
+// Option configures the extractor beyond its size cap.
+type Option func(*PDFExtractor) error
+
+// WithImages turns on the images of each page with the given settings
+// (material_pipeline.images_*). Off, it does nothing: no program is looked up or run.
+// On, pdftoppm and pdfimages must be installed or NewExtractor fails with
+// ErrImageToolMissing, naming the program and the key.
+func WithImages(s ImageSettings) Option {
+	return withImages(s, runCommand, exec.LookPath, "")
+}
+
+// withImages is WithImages with its seams: the program runner, the PATH lookup and
+// the root of the temporary directories.
+func withImages(s ImageSettings, run commandRunner, lookPath lookPathFunc, tempRoot string) Option {
+	return func(e *PDFExtractor) error {
+		if !s.Enabled {
+			return nil
+		}
+		src, err := newPopplerImageSource(s, run, lookPath, tempRoot)
+		if err != nil {
+			return err
+		}
+		e.images = src
+		return nil
+	}
 }
 
 // NewExtractor builds the PDF extractor. maxBytes is mandatory: it is the same cap
 // as the download (material_pipeline.download_max_bytes), which the worker and the
 // harness pass from the configuration, its single source. A value <= 0 is rejected
-// with ErrInvalidMaxBytes.
-func NewExtractor(log logger.Logger, maxBytes int64) (Extractor, error) {
+// with ErrInvalidMaxBytes. The options are optional: without them the extractor reads
+// only text, as always.
+func NewExtractor(log logger.Logger, maxBytes int64, opts ...Option) (Extractor, error) {
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("%w: %d", ErrInvalidMaxBytes, maxBytes)
 	}
-	return &PDFExtractor{
+	e := &PDFExtractor{
 		logger:   log,
 		cleaner:  NewCleaner(),
 		maxBytes: maxBytes,
-	}, nil
+	}
+	for _, opt := range opts {
+		if err := opt(e); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
 }
 
 func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader, pageRange PageRange) (*ExtractionResult, error) {
@@ -92,7 +130,7 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 	e.logger.Debug("PDF leído", "size_bytes", len(data))
 
 	// Extraer texto y metadatos con ledongthuc/pdf (soporta Type0/CID Identity-H).
-	extracted, err := e.extract(ctx, bytes.NewReader(data), int64(len(data)), pageRange)
+	extracted, err := e.extract(ctx, data, pageRange)
 	if err != nil {
 		return nil, err
 	}
@@ -156,9 +194,9 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		PageCount: extracted.pageCount,
 		WordCount: totalWords,
 		Metadata:  extracted.metadata,
-		// HasImages: ledongthuc/pdf no expone la presencia de XObjects imagen sin
-		// recorrer los recursos de cada página; se conserva el valor neutro previo.
-		HasImages: false,
+		// HasImages is true when a page of the range has an embedded image; with the
+		// page images off it stays false.
+		HasImages: hasEmbeddedImages(extracted.pages),
 		IsScanned: false,
 		Pages:     extracted.pages,
 	}, nil
@@ -180,7 +218,11 @@ type extraction struct {
 // de páginas y los metadatos. El linaje rsc.io/pdf entra en panic ante xrefs o
 // estructuras rotas, por eso todo el recorrido va envuelto en un recover()
 // defensivo que se traduce a ErrPDFCorrupt.
-func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, pageRange PageRange) (result extraction, err error) {
+//
+// With the page images on, the PDF is opened for them once the range is known and
+// each page of the range asks for its images; the temporary files are removed when
+// extract returns, also on the recover() path and on a cancelled context.
+func (e *PDFExtractor) extract(ctx context.Context, data []byte, pageRange PageRange) (result extraction, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			e.logger.Error("panic extrayendo PDF (estructura/xref corrupta)", "panic", r)
@@ -189,7 +231,7 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		}
 	}()
 
-	r, rerr := pdf.NewReader(rs, size)
+	r, rerr := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if rerr != nil {
 		e.logger.Error("error abriendo PDF", "error", rerr)
 		return extraction{}, fmt.Errorf("%w: %v", ErrPDFCorrupt, rerr)
@@ -218,6 +260,15 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 
 	e.logger.Debug("extrayendo texto de páginas", "total_pages", pageCount, "page_from", first, "page_to", last)
 
+	doc := e.openImages(ctx, data)
+	if doc != nil {
+		defer func() {
+			if cerr := doc.Close(); cerr != nil {
+				e.logger.Warn("no se pudieron borrar los temporales de las imágenes", "error", cerr.Error())
+			}
+		}()
+	}
+
 	var textBuilder strings.Builder
 	pagesWithText := 0
 	fonts := make(map[string]*pdf.Font)
@@ -229,6 +280,11 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		case <-ctx.Done():
 			return extraction{}, ctx.Err()
 		default:
+		}
+
+		images, ierr := e.pageImages(ctx, doc, i)
+		if ierr != nil {
+			return extraction{}, ierr
 		}
 
 		p := r.Page(i)
@@ -243,7 +299,7 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		pageText, perr := p.GetPlainText(fonts)
 		if perr != nil {
 			e.logger.Warn("error extrayendo texto de página", "page", i, "error", perr.Error())
-			pages = append(pages, Page{Number: i})
+			pages = append(pages, Page{Number: i, Images: images})
 			continue
 		}
 
@@ -256,7 +312,11 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		// The cleaner works line by line and the pages are joined with "\n", so the
 		// words of each page cleaned alone are, in order, the words of the whole
 		// cleaned text. Text keeps being cleaned once over the joined pages.
-		pages = append(pages, Page{Number: i, Text: e.cleaner.Clean(pageText)})
+		pages = append(pages, Page{Number: i, Text: e.cleaner.Clean(pageText), Images: images})
+	}
+
+	if e.images != nil {
+		e.logImages(pages)
 	}
 
 	return extraction{
@@ -269,6 +329,93 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		pages:         pages,
 		metadata:      extractMetadata(r),
 	}, nil
+}
+
+// openImages opens the PDF for the page images. Off, it returns nil without touching
+// the disk; if it cannot be opened, the document goes on without images.
+func (e *PDFExtractor) openImages(ctx context.Context, data []byte) PageImageDocument {
+	if e.images == nil {
+		return nil
+	}
+	doc, err := e.images.Open(ctx, data)
+	if err != nil {
+		e.logger.Warn("no se pudo preparar el PDF para sacar sus imágenes; el documento queda sin imágenes",
+			"error", err.Error())
+		return nil
+	}
+	return doc
+}
+
+// pageImages asks for the images of one page. A tool that fails or exceeds the
+// timeout leaves the page without images and the extraction goes on (proposal 4 of
+// AR-PDF.4); only a cancelled context stops it.
+func (e *PDFExtractor) pageImages(ctx context.Context, doc PageImageDocument, page int) ([]Image, error) {
+	if doc == nil {
+		return nil, nil
+	}
+	images, err := doc.PageImages(ctx, page)
+	if err == nil {
+		return images, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if errors.Is(err, ErrPageImagesTimeout) {
+		e.logger.Warn("las imágenes de la página se pasaron del tope de tiempo; la página queda sin imágenes",
+			"page", page, "error", err.Error())
+	} else {
+		e.logger.Warn("no se pudieron sacar las imágenes de la página; la página queda sin imágenes",
+			"page", page, "error", err.Error())
+	}
+	return nil, nil
+}
+
+// logImages writes the document's line with how many images each page had, as
+// "page:rendered+embedded" pairs.
+func (e *PDFExtractor) logImages(pages []Page) {
+	var perPage strings.Builder
+	rendered, embedded, without := 0, 0, 0
+	for i, p := range pages {
+		r, em := countImages(p.Images)
+		rendered += r
+		embedded += em
+		if len(p.Images) == 0 {
+			without++
+		}
+		if i > 0 {
+			perPage.WriteByte(' ')
+		}
+		perPage.WriteString(strconv.Itoa(p.Number) + ":" + strconv.Itoa(r) + "+" + strconv.Itoa(em))
+	}
+	e.logger.Info("imágenes por página (página:renderizadas+incrustadas)",
+		"per_page", perPage.String(),
+		"rendered", rendered,
+		"embedded", embedded,
+		"pages_without_images", without,
+	)
+}
+
+// countImages counts the rendered and the embedded images of a page.
+func countImages(images []Image) (rendered, embedded int) {
+	for _, img := range images {
+		switch img.Kind {
+		case ImageKindRenderedPage:
+			rendered++
+		case ImageKindEmbedded:
+			embedded++
+		}
+	}
+	return rendered, embedded
+}
+
+// hasEmbeddedImages reports whether a page has an embedded image.
+func hasEmbeddedImages(pages []Page) bool {
+	for _, p := range pages {
+		if _, em := countImages(p.Images); em > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // extractMetadata copia el diccionario Info del PDF (si existe) al mapa de

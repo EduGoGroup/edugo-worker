@@ -48,6 +48,11 @@ var materialPipelineBindings = map[string]string{
 	// Selección final (plan 044 D-044.5): cupo de preguntas cuando el job no expone
 	// target_questions por M2M.
 	"material_pipeline.target_questions_default": "MATERIAL_PIPELINE_TARGET_QUESTIONS_DEFAULT",
+	// Page images (AR-PDF.4): the switch, the render resolution and the per-page
+	// timeout. Off by default.
+	"material_pipeline.images_enabled":      "MATERIAL_PIPELINE_IMAGES_ENABLED",
+	"material_pipeline.images_render_dpi":   "MATERIAL_PIPELINE_IMAGES_RENDER_DPI",
+	"material_pipeline.images_page_timeout": "MATERIAL_PIPELINE_IMAGES_PAGE_TIMEOUT",
 }
 
 // LoadMaterialPipeline lee solo la sección material_pipeline como la lee el worker
