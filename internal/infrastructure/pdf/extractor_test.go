@@ -53,6 +53,19 @@ func newTestLogger() logger.Logger {
 	return &MockLogger{}
 }
 
+// testMaxBytes is a generous size cap for tests that are not about the cap.
+const testMaxBytes int64 = 100 * 1024 * 1024
+
+// newTestExtractor builds the real extractor with the given size cap.
+func newTestExtractor(t *testing.T, maxBytes int64) *PDFExtractor {
+	t.Helper()
+	ex, err := NewExtractor(newTestLogger(), maxBytes)
+	if err != nil {
+		t.Fatalf("NewExtractor: %v", err)
+	}
+	return ex.(*PDFExtractor)
+}
+
 // generateMinimalPDF genera un PDF mínimo válido para tests
 // Este es un PDF básico que contiene la estructura mínima requerida
 // Actualizado para contener suficiente texto para pasar las validaciones (>50 palabras)
@@ -344,13 +357,11 @@ func TestTextCleaner_RemoveHeaders(t *testing.T) {
 
 func TestNewExtractor(t *testing.T) {
 	t.Run("crear extractor con logger válido", func(t *testing.T) {
-		// Arrange
-		logger := newTestLogger()
-
 		// Act
-		extractor := NewExtractor(logger)
+		extractor, err := NewExtractor(newTestLogger(), testMaxBytes)
 
 		// Assert
+		assert.NoError(t, err)
 		assert.NotNil(t, extractor, "el extractor no debería ser nil")
 
 		// Verificar que implementa la interfaz
@@ -358,9 +369,18 @@ func TestNewExtractor(t *testing.T) {
 	})
 
 	t.Run("el tope de tamaño llega por el constructor", func(t *testing.T) {
-		extractor := NewExtractor(newTestLogger(), WithMaxBytes(2048)).(*PDFExtractor)
+		extractor := newTestExtractor(t, 2048)
 
 		assert.Equal(t, int64(2048), extractor.maxBytes)
+	})
+
+	t.Run("el tope de tamaño es obligatorio", func(t *testing.T) {
+		for _, maxBytes := range []int64{0, -1} {
+			extractor, err := NewExtractor(newTestLogger(), maxBytes)
+
+			assert.ErrorIs(t, err, ErrInvalidMaxBytes)
+			assert.Nil(t, extractor)
+		}
 	})
 }
 
@@ -381,28 +401,26 @@ func TestNewCleaner(t *testing.T) {
 
 func TestPDFExtractor_ValidateSize(t *testing.T) {
 	t.Run("rechaza PDF vacío", func(t *testing.T) {
-		logger := newTestLogger()
-		extractor := NewExtractor(logger)
+		extractor := newTestExtractor(t, testMaxBytes)
 
 		reader := bytes.NewReader([]byte{})
 		ctx := context.Background()
 
-		_, err := extractor.ExtractWithMetadata(ctx, reader)
+		_, err := extractor.ExtractWithMetadata(ctx, reader, PageRange{})
 
 		assert.Error(t, err)
 		assert.ErrorIs(t, err, ErrPDFEmpty)
 	})
 
 	t.Run("rechaza PDF demasiado grande", func(t *testing.T) {
-		logger := newTestLogger()
-		extractor := NewExtractor(logger, WithMaxBytes(1024))
+		extractor := newTestExtractor(t, 1024)
 
 		// Crear datos que excedan el tope recibido por el constructor
 		largeData := make([]byte, 1025)
 		reader := bytes.NewReader(largeData)
 		ctx := context.Background()
 
-		_, err := extractor.ExtractWithMetadata(ctx, reader)
+		_, err := extractor.ExtractWithMetadata(ctx, reader, PageRange{})
 
 		assert.Error(t, err)
 		assert.ErrorIs(t, err, ErrPDFTooLarge)
@@ -410,28 +428,27 @@ func TestPDFExtractor_ValidateSize(t *testing.T) {
 
 	t.Run("acepta un PDF justo en el tope", func(t *testing.T) {
 		pdfData := generateMinimalPDF()
-		extractor := NewExtractor(newTestLogger(), WithMaxBytes(int64(len(pdfData))))
+		extractor := newTestExtractor(t, int64(len(pdfData)))
 
-		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(pdfData))
+		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(pdfData), PageRange{})
 
 		assert.NotErrorIs(t, err, ErrPDFTooLarge)
 	})
 
-	t.Run("sin tope no rechaza por tamaño", func(t *testing.T) {
-		extractor := NewExtractor(newTestLogger())
+	t.Run("bajo el tope no rechaza por tamaño", func(t *testing.T) {
+		extractor := newTestExtractor(t, testMaxBytes)
 
-		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(make([]byte, 4096)))
+		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(make([]byte, 4096)), PageRange{})
 
 		assert.Error(t, err)
 		assert.NotErrorIs(t, err, ErrPDFTooLarge)
 	})
 
 	t.Run("rechaza reader nil", func(t *testing.T) {
-		logger := newTestLogger()
-		extractor := NewExtractor(logger)
+		extractor := newTestExtractor(t, testMaxBytes)
 		ctx := context.Background()
 
-		_, err := extractor.ExtractWithMetadata(ctx, nil)
+		_, err := extractor.ExtractWithMetadata(ctx, nil, PageRange{})
 
 		assert.Error(t, err)
 		assert.ErrorIs(t, err, ErrPDFEmpty)
@@ -439,8 +456,7 @@ func TestPDFExtractor_ValidateSize(t *testing.T) {
 }
 
 func TestPDFExtractor_DetectScannedPDF(t *testing.T) {
-	logger := newTestLogger()
-	extractor := NewExtractor(logger).(*PDFExtractor)
+	extractor := newTestExtractor(t, testMaxBytes)
 
 	tests := []struct {
 		name            string
@@ -502,8 +518,7 @@ func TestPDFExtractor_DetectScannedPDF(t *testing.T) {
 
 func TestPDFExtractor_ContextCancellation(t *testing.T) {
 	t.Run("respeta cancelación de contexto", func(t *testing.T) {
-		logger := newTestLogger()
-		extractor := NewExtractor(logger)
+		extractor := newTestExtractor(t, testMaxBytes)
 
 		// Crear un contexto ya cancelado
 		ctx, cancel := context.WithCancel(context.Background())
@@ -513,7 +528,7 @@ func TestPDFExtractor_ContextCancellation(t *testing.T) {
 		pdfBytes := generateMinimalPDF()
 		reader := bytes.NewReader(pdfBytes)
 
-		_, err := extractor.ExtractWithMetadata(ctx, reader)
+		_, err := extractor.ExtractWithMetadata(ctx, reader, PageRange{})
 
 		// Puede ser error de contexto o error de PDF dependiendo del timing
 		assert.Error(t, err)

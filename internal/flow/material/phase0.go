@@ -11,8 +11,44 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/pdf"
 )
 
-// runPhase0 executes the deterministic phase 0 (fetch_pdf -> extract_chunks -> save_chunks).
-func (f *Flow) runPhase0(ctx context.Context, hb *heartbeat, jobID string) bool {
+// pageRangeOf turns the job's requested range (nil = open end) into the extractor's.
+func pageRangeOf(job *m2m.PipelineJob) pdf.PageRange {
+	var r pdf.PageRange
+	if job.PageFrom != nil {
+		r.From = *job.PageFrom
+	}
+	if job.PageTo != nil {
+		r.To = *job.PageTo
+	}
+	return r
+}
+
+// pageRangeFailure maps the extractor's page range errors to the flow's own reason
+// and the sentence for the teacher. They close the job directly: they are not an
+// unreadable PDF and retrying cannot fix them.
+func pageRangeFailure(err error) (flow.Reason, string, bool) {
+	switch {
+	case errors.Is(err, pdf.ErrPageRangeOutOfDocument):
+		return ReasonPageRangeOutOfDocument, jobReasonRangeOutOfDoc, true
+	case errors.Is(err, pdf.ErrPageRangeWithoutText):
+		return ReasonPageRangeWithoutText, jobReasonRangeNoText, true
+	default:
+		return "", "", false
+	}
+}
+
+// toChunkPages converts the extractor's pages into the chunker's.
+func toChunkPages(pages []pdf.Page) []chunking.Page {
+	out := make([]chunking.Page, len(pages))
+	for i, p := range pages {
+		out[i] = chunking.Page{Number: p.Number, Text: p.Text}
+	}
+	return out
+}
+
+// runPhase0 executes the deterministic phase 0 (fetch_pdf -> extract_chunks -> save_chunks)
+// over the job's page range (the zero range is the whole document).
+func (f *Flow) runPhase0(ctx context.Context, hb *heartbeat, jobID string, pageRange pdf.PageRange) bool {
 	fetchRes := flow.Run(ctx, f.cfg.Engine, Kind, stepFunc[struct{}, []byte]{
 		kind: StepFetchPDF,
 		run: func(stepCtx context.Context, _ struct{}, _ flow.Attempt) flow.Result[[]byte] {
@@ -32,22 +68,33 @@ func (f *Flow) runPhase0(ctx context.Context, hb *heartbeat, jobID string) bool 
 	extractRes := flow.Run(ctx, f.cfg.Engine, Kind, stepFunc[[]byte, []m2m.ChunkInput]{
 		kind: StepExtractChunks,
 		run: func(stepCtx context.Context, data []byte, _ flow.Attempt) flow.Result[[]m2m.ChunkInput] {
-			extracted, err := f.cfg.Extractor.ExtractWithMetadata(stepCtx, bytes.NewReader(data))
+			extracted, err := f.cfg.Extractor.ExtractWithMetadata(stepCtx, bytes.NewReader(data), pageRange)
 			if err != nil {
 				return flow.FromError[[]m2m.ChunkInput](stepCtx, f.cfg.PDFCause, nil, err)
 			}
-			chunks := chunking.Split(extracted.Text, f.cfg.ChunkConfig)
+			chunks, err := chunking.SplitPages(extracted.Text, toChunkPages(extracted.Pages), f.cfg.ChunkConfig)
+			if err != nil {
+				return flow.FromError[[]m2m.ChunkInput](stepCtx, f.cfg.PDFCause, nil, err)
+			}
 			if len(chunks) == 0 {
 				return flow.FromError[[]m2m.ChunkInput](stepCtx, f.cfg.PDFCause, nil, pdf.ErrPDFEmpty)
 			}
 			inputs := make([]m2m.ChunkInput, len(chunks))
 			for i, c := range chunks {
-				inputs[i] = m2m.ChunkInput{Seq: c.Seq, ChunkText: c.Text}
+				inputs[i] = m2m.ChunkInput{Seq: c.Seq, ChunkText: c.Text, PageFrom: c.PageFrom, PageTo: c.PageTo}
 			}
 			return flow.Pass(inputs)
 		},
 	}, fetchRes.Value)
 	if extractRes.Effect != flow.Proceed {
+		if reason, sentence, ok := pageRangeFailure(extractRes.Err); ok {
+			f.log().Warn("el rango de páginas del job no se puede analizar; el job se cierra",
+				"job_id", jobID, "page_from", pageRange.From, "page_to", pageRange.To,
+				"reason_code", string(reason), "error", extractRes.Err.Error())
+			rc := string(reason)
+			f.failJob(ctx, hb, jobID, 0, sentence, &rc)
+			return false
+		}
 		f.settleFailure(ctx, hb, jobID, 0, extractRes.Step, extractRes.Effect, extractRes.Reason, extractRes.Err)
 		return false
 	}

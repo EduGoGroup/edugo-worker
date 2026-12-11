@@ -26,5 +26,5 @@ func NewFactory(cfg config.Config, logger logger.Logger) *Factory {
 func (f *Factory) CreatePDFExtractor() (pdf.Extractor, error) {
 	f.logger.Info("creando extractor PDF")
 	maxBytes := f.config.GetMaterialPipelineConfigWithDefaults().DownloadMaxBytes
-	return pdf.NewExtractor(f.logger, pdf.WithMaxBytes(maxBytes)), nil
+	return pdf.NewExtractor(f.logger, maxBytes)
 }

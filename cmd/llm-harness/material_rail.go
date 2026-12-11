@@ -263,6 +263,15 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 	}
 	genCause, embCause, m2mCause := causes.gen, causes.embed, causes.m2m
 
+	extractor, err := pdf.NewExtractor(deps.log, deps.cfg.DownloadMaxBytes)
+	if err != nil {
+		res.StartedAt = time.Now()
+		res.EndedAt = res.StartedAt
+		res.Outcome = outcomeNoDraft
+		res.Attempts = []processAttempt{{Error: err.Error(), ErrorKind: errKindProvider, Permanent: true}}
+		return res
+	}
+
 	res.dedupe.inner = reduce.NewDedupePass(store, embedder, model, reduce.EngineConfig{
 		Engine: eng, Flow: material.Kind, EmbedCause: embCause, JudgeCause: genCause,
 	}, reduce.Config{DupHigh: deps.cfg.DedupeHigh, DupLow: deps.cfg.DedupeLow}, deps.log)
@@ -281,7 +290,7 @@ func runRail(ctx context.Context, deps railDeps, jobID, pdfPath string) *railRes
 		Engine:           eng,
 		Settings:         pipelineOnSettings{},
 		Store:            store,
-		Extractor:        pdf.NewExtractor(deps.log, pdf.WithMaxBytes(deps.cfg.DownloadMaxBytes)),
+		Extractor:        extractor,
 		Download:         localFileDownload,
 		Provider:         model,
 		ChunkConfig:      chunkConfigFrom(deps.cfg),

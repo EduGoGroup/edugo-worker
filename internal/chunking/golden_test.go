@@ -133,7 +133,8 @@ func TestGoldenChunks(t *testing.T) {
 }
 
 // chunkMaterialPDFs extrae con el extractor real y trocea cada PDF del arnés, en
-// orden alfabético.
+// orden alfabético, por el mismo camino que la fase 0 (SplitPages, que da los
+// mismos trozos que Split y además sus páginas).
 func chunkMaterialPDFs(t *testing.T, cfg chunking.Config) []goldenDoc {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(materialDir, "*.pdf"))
@@ -145,30 +146,79 @@ func chunkMaterialPDFs(t *testing.T, cfg chunking.Config) []goldenDoc {
 	}
 	sort.Strings(paths)
 
-	log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	extractor := pdf.NewExtractor(log)
+	extractor := newGoldenExtractor(t)
 
 	docs := make([]goldenDoc, 0, len(paths))
 	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatalf("leyendo %s: %v", p, err)
-		}
-		res, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(raw))
-		if err != nil {
-			t.Fatalf("extrayendo %s: %v", p, err)
-		}
-		chunks := chunking.Split(res.Text, cfg)
-		doc := goldenDoc{PDF: filepath.Base(p), Chunks: make([]goldenChunk, 0, len(chunks))}
-		for _, c := range chunks {
-			sum := sha256.Sum256([]byte(c.Text))
-			doc.Chunks = append(doc.Chunks, goldenChunk{
-				Index:  c.Seq,
-				Words:  len(strings.Fields(c.Text)),
-				SHA256: hex.EncodeToString(sum[:]),
-			})
-		}
-		docs = append(docs, doc)
+		docs = append(docs, chunkPDF(t, extractor, p, pdf.PageRange{}, cfg))
 	}
 	return docs
+}
+
+// goldenMaxBytes is a generous size cap: the golden test is not about the cap.
+const goldenMaxBytes int64 = 100 * 1024 * 1024
+
+// newGoldenExtractor builds the real extractor with a silent logger.
+func newGoldenExtractor(t *testing.T) pdf.Extractor {
+	t.Helper()
+	log := logger.NewSlogAdapter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	extractor, err := pdf.NewExtractor(log, goldenMaxBytes)
+	if err != nil {
+		t.Fatalf("construyendo el extractor: %v", err)
+	}
+	return extractor
+}
+
+// chunkPDF extracts the given range of one PDF and chunks it the way phase 0 does
+// (SplitPages over the extracted text and pages).
+func chunkPDF(t *testing.T, extractor pdf.Extractor, path string, pageRange pdf.PageRange, cfg chunking.Config) goldenDoc {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("leyendo %s: %v", path, err)
+	}
+	res, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(raw), pageRange)
+	if err != nil {
+		t.Fatalf("extrayendo %s: %v", path, err)
+	}
+	chunks, err := chunking.SplitPages(res.Text, toChunkPages(res.Pages), cfg)
+	if err != nil {
+		t.Fatalf("troceando %s por páginas: %v", path, err)
+	}
+	doc := goldenDoc{PDF: filepath.Base(path), Chunks: make([]goldenChunk, 0, len(chunks))}
+	for _, c := range chunks {
+		sum := sha256.Sum256([]byte(c.Text))
+		doc.Chunks = append(doc.Chunks, goldenChunk{
+			Index:  c.Seq,
+			Words:  len(strings.Fields(c.Text)),
+			SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	return doc
+}
+
+// TestGoldenChunks_FullRangeIsNoRange: on the six-page PDF, asking for pages 1 to 6,
+// or 1 to 99, gives the same chunks (count, words and sha256) as asking for nothing.
+func TestGoldenChunks_FullRangeIsNoRange(t *testing.T) {
+	cfg := productionChunkConfig(t)
+	extractor := newGoldenExtractor(t)
+	path := filepath.Join(materialDir, "independencia_hispanoamerica.pdf")
+
+	want := chunkPDF(t, extractor, path, pdf.PageRange{}, cfg)
+	if len(want.Chunks) == 0 {
+		t.Fatal("sin rango no salió ningún trozo")
+	}
+	t.Logf("sin rango: %d trozos", len(want.Chunks))
+	for _, r := range []pdf.PageRange{{From: 1, To: 6}, {From: 1, To: 99}} {
+		got := chunkPDF(t, extractor, path, r, cfg)
+		if len(got.Chunks) != len(want.Chunks) {
+			t.Fatalf("rango %d..%d: %d trozos, sin rango %d", r.From, r.To, len(got.Chunks), len(want.Chunks))
+		}
+		for i := range want.Chunks {
+			if got.Chunks[i] != want.Chunks[i] {
+				t.Fatalf("rango %d..%d, trozo %d: %+v, sin rango %+v", r.From, r.To, i, got.Chunks[i], want.Chunks[i])
+			}
+		}
+		t.Logf("rango %d..%d: %d trozos, idénticos a sin rango (palabras y sha256)", r.From, r.To, len(got.Chunks))
+	}
 }

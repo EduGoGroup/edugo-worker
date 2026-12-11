@@ -17,6 +17,8 @@ const (
 	jobReasonNoSelected    = "Ninguna pregunta generada pasó los filtros: no hay borrador."
 	jobReasonDraftRejected = "El borrador no se pudo guardar."
 	jobReasonPermanent     = "No se pudo generar la evaluación."
+	jobReasonRangeOutOfDoc = "El rango de páginas pedido empieza después del final del documento."
+	jobReasonRangeNoText   = "Las páginas pedidas no tienen texto que se pueda leer."
 	jobReasonSeparator     = " · "
 	maxJobLastErrorBytes   = 1024
 	defaultParkTimeout     = 10 * time.Second
