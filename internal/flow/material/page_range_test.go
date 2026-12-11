@@ -92,3 +92,28 @@ func TestSpec_DeclaresPageRangeReasons(t *testing.T) {
 		t.Fatalf("los códigos son contrato con learning: %q, %q", ReasonPageRangeOutOfDocument, ReasonPageRangeWithoutText)
 	}
 }
+
+// TestFlow_Phase0PagesMismatchSavesChunksWithoutPages: pages that do not match the
+// text never fail the job; the chunks are the ones of Split, saved without pages.
+func TestFlow_Phase0PagesMismatchSavesChunksWithoutPages(t *testing.T) {
+	h := newTestHarness(t)
+	text := "La independencia de Hispanoamérica fue un proceso largo y diverso."
+	h.extract.result = &pdf.ExtractionResult{
+		Text:  text,
+		Pages: []pdf.Page{{Number: 1, Text: "otras palabras que no son las del texto"}},
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(h.store.failCalls) != 0 || len(h.store.parkCalls) != 0 {
+		t.Fatalf("no debía cerrar ni aparcar el job: fail=%+v park=%+v", h.store.failCalls, h.store.parkCalls)
+	}
+	if len(h.store.savedChunks) != 1 {
+		t.Fatalf("trozos guardados = %d, quiero 1", len(h.store.savedChunks))
+	}
+	got := h.store.savedChunks[0]
+	if got.ChunkText != text || got.PageFrom != 0 || got.PageTo != 0 {
+		t.Fatalf("el trozo debía guardarse entero y sin páginas: %+v", got)
+	}
+}

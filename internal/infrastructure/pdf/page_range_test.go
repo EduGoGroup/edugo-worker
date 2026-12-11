@@ -200,6 +200,23 @@ func TestPageRange_WithoutText(t *testing.T) {
 		assert.NotErrorIs(t, err, ErrPageRangeWithoutText)
 	})
 
+	t.Run("un rango que cubre todo el documento falla como sin rango", func(t *testing.T) {
+		empty := buildTestPDF(t, []string{"", ""})
+		for _, r := range []PageRange{{From: 1, To: 2}, {From: 1, To: 99}, {From: 1}, {To: 2}} {
+			_, err := extractRange(t, empty, r)
+			assert.ErrorIs(t, err, ErrPDFScanned, "rango %+v", r)
+			assert.NotErrorIs(t, err, ErrPageRangeWithoutText, "rango %+v", r)
+		}
+	})
+
+	t.Run("page_from mayor que page_to no contiene ninguna página", func(t *testing.T) {
+		// Learning rejects this shape with a 400; if it ever reaches the worker it is
+		// a range without text, never a panic and never the whole document.
+		res, err := extractRange(t, data, PageRange{From: 3, To: 2})
+		assert.ErrorIs(t, err, ErrPageRangeWithoutText)
+		assert.Nil(t, res)
+	})
+
 	t.Run("los umbrales miran solo las páginas del rango", func(t *testing.T) {
 		// Without a range, two empty pages out of three lower the average words per
 		// page (60/3 = 20 still passes); with the range 3..3 the average is 60.

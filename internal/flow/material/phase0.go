@@ -73,6 +73,14 @@ func (f *Flow) runPhase0(ctx context.Context, hb *heartbeat, jobID string, pageR
 				return flow.FromError[[]m2m.ChunkInput](stepCtx, f.cfg.PDFCause, nil, err)
 			}
 			chunks, err := chunking.SplitPages(extracted.Text, toChunkPages(extracted.Pages), f.cfg.ChunkConfig)
+			if errors.Is(err, chunking.ErrPagesMismatch) {
+				// The pages are an extra over the chunks: a document that was analyzed
+				// before must not fail now because its pages cannot be told apart. The
+				// chunks are the same ones, saved without pages.
+				f.log().Warn("las páginas no casan con el texto; los trozos se guardan sin páginas",
+					"job_id", jobID, "error", err.Error())
+				chunks, err = chunking.Split(extracted.Text, f.cfg.ChunkConfig), nil
+			}
 			if err != nil {
 				return flow.FromError[[]m2m.ChunkInput](stepCtx, f.cfg.PDFCause, nil, err)
 			}

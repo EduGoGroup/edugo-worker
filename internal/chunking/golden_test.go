@@ -132,8 +132,8 @@ func TestGoldenChunks(t *testing.T) {
 	}
 }
 
-// chunkMaterialPDFs extrae con el extractor real y trocea cada PDF del arnés, en
-// orden alfabético. It goes the same way as phase 0: SplitPages, which gives the
+// chunkMaterialPDFs extracts each harness PDF with the real extractor and chunks
+// it, in alphabetical order. It goes the same way as phase 0: SplitPages, which gives the
 // same chunks as Split plus their pages.
 func chunkMaterialPDFs(t *testing.T, cfg chunking.Config) []goldenDoc {
 	t.Helper()

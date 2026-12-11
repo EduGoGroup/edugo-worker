@@ -108,8 +108,10 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 
 	// Without a range the thresholds are measured over the whole document, as always;
 	// with a range, only over its pages, and their failure is ErrPageRangeWithoutText.
+	// A range that ends up covering every page is the whole document: it fails as
+	// the document does without a range.
 	scannedErr := ErrPDFScanned
-	if pageRange.IsSet() {
+	if pageRange.IsSet() && extracted.rangePages < extracted.pageCount {
 		scannedErr = ErrPageRangeWithoutText
 		if extracted.rangePages == 0 {
 			e.logger.Warn("el rango de páginas no contiene ninguna página",
