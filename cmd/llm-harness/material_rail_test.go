@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -89,7 +90,7 @@ func prepareTestCase(t *testing.T) preparedCase { return prepareTestPDF(t, testR
 func prepareTestPDF(t *testing.T, pdfPath string) preparedCase {
 	t.Helper()
 	cfg := (&config.Config{}).GetMaterialPipelineConfigWithDefaults()
-	cases, err := prepareMaterialCases([]materialCase{{ID: "caso", PDF: pdfPath}}, chunkConfigFrom(cfg), quietLog())
+	cases, err := prepareMaterialCases([]materialCase{{ID: "caso", PDF: pdfPath}}, cfg, quietLog())
 	if err != nil {
 		t.Fatalf("preparando el caso: %v", err)
 	}
@@ -498,5 +499,29 @@ func TestRail_CapturesRealReduceReports(t *testing.T) {
 	}
 	if sel.IdeasCubiertas != 2 || len(sel.IdeasSinCubrir) != 1 || sel.IdeasSinCubrir[0] != "idea sin cubrir" {
 		t.Fatalf("selection coverage mismatch: cubiertas=%d sin_cubrir=%q", sel.IdeasCubiertas, sel.IdeasSinCubrir)
+	}
+}
+
+// El arnés mide con la configuración del worker: la misma carga, desde config.yaml.
+func TestLoadMaterialPipeline_SameLoadAsWorker(t *testing.T) {
+	t.Setenv("APP_ENV", "local")
+	got, err := loadMaterialPipeline("../../config")
+	if err != nil {
+		t.Fatalf("loadMaterialPipeline: %v", err)
+	}
+	if want := (&config.Config{}).GetMaterialPipelineConfigWithDefaults(); got != want {
+		t.Fatalf("el arnés cargó %+v; el worker usa %+v", got, want)
+	}
+	p := newMaterialParams(got, 0, 0)
+	if p.ChunkMaxPercent != config.DefaultChunkMaxPercent || p.ChunkMinPercent != config.DefaultChunkMinPercent ||
+		p.ChunkMergePercent != config.DefaultChunkMergePercent || p.ChunkMaxWords != 400 {
+		t.Fatalf("la corrida no guarda los porcentajes: %+v", p)
+	}
+}
+
+func TestLoadMaterialPipeline_FailsWithoutConfigFile(t *testing.T) {
+	_, err := loadMaterialPipeline(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "config.yaml") {
+		t.Fatalf("sin config.yaml el arnés debía fallar diciéndolo, llegó %v", err)
 	}
 }

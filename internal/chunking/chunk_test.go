@@ -90,10 +90,17 @@ func assertSizes(t *testing.T, chunks []Chunk, cfg Config) {
 	}
 }
 
+// testConfig es la configuración con la que se escribieron estos tests (650 de
+// objetivo, 800 de máximo, 500 de mínimo y 150 de fusión). Va escrita aquí para
+// que sus afirmaciones no dependan de los valores por defecto del worker.
+func testConfig() Config {
+	return Config{TargetWords: 650, MaxWords: 800, MinWords: 500, MergeThresholdWords: 150}
+}
+
 // --- Tests -----------------------------------------------------------------
 
 func TestSplit_Determinism(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	var sections []string
 	for i := 1; i <= 6; i++ {
 		sections = append(sections, fmt.Sprintf("%d. Sección número %d", i, i))
@@ -110,14 +117,14 @@ func TestSplit_Determinism(t *testing.T) {
 
 func TestSplit_Empty(t *testing.T) {
 	for _, in := range []string{"", "   ", "\n\n\n", "  \r\n  \t \n "} {
-		if got := Split(in, DefaultConfig()); len(got) != 0 {
+		if got := Split(in, testConfig()); len(got) != 0 {
 			t.Errorf("Split(%q) devolvió %d trozos, quería 0", in, len(got))
 		}
 	}
 }
 
 func TestSplit_ShortTextSingleChunk(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	text := paragraph(120) // muy por debajo de MinWords (500)
 	chunks := Split(text, cfg)
 	if len(chunks) != 1 {
@@ -128,7 +135,7 @@ func TestSplit_ShortTextSingleChunk(t *testing.T) {
 }
 
 func TestSplit_ShortTextMultiParagraphSingleChunk(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// Tres párrafos chicos que suman < MinWords: deben quedar en un solo trozo.
 	text := strings.Join([]string{paragraph(60), paragraph(60), paragraph(60)}, "\n\n")
 	chunks := Split(text, cfg)
@@ -139,7 +146,7 @@ func TestSplit_ShortTextMultiParagraphSingleChunk(t *testing.T) {
 }
 
 func TestSplit_PlainNoHeaders(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// ~3000 palabras en párrafos de ~150 sin encabezados.
 	var paras []string
 	for i := 0; i < 20; i++ {
@@ -157,7 +164,7 @@ func TestSplit_PlainNoHeaders(t *testing.T) {
 }
 
 func TestSplit_HeadersOpenChunks(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// Documento con encabezados numerados; cada sección tiene ~600 palabras,
 	// suficiente para que el siguiente encabezado abra un trozo nuevo.
 	headers := []string{
@@ -191,7 +198,7 @@ func TestSplit_HeadersOpenChunks(t *testing.T) {
 }
 
 func TestSplit_HeaderKeepsWithContentIfSmall(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// Encabezado seguido de una sección chica (< MinWords): el encabezado NO debe
 	// forzar corte contra un trozo previo aún incompleto.
 	text := strings.Join([]string{
@@ -208,7 +215,7 @@ func TestSplit_HeaderKeepsWithContentIfSmall(t *testing.T) {
 }
 
 func TestSplit_GiantParagraph(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// Un único párrafo gigante (~2000 palabras) sin líneas en blanco.
 	text := paragraph(2000)
 
@@ -222,7 +229,7 @@ func TestSplit_GiantParagraph(t *testing.T) {
 }
 
 func TestSplit_GiantParagraphNeverSplitsWords(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	text := paragraph(2000)
 	original := strings.Fields(text)
 
@@ -238,7 +245,7 @@ func TestSplit_GiantParagraphNeverSplitsWords(t *testing.T) {
 }
 
 func TestSplit_AllCapsHeaders(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	text := strings.Join([]string{
 		"INTRODUCCIÓN",
 		paragraph(600),
@@ -258,7 +265,7 @@ func TestSplit_AllCapsHeaders(t *testing.T) {
 }
 
 func TestSplit_WithLists(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	list := strings.Join([]string{
 		"- primer elemento de la lista de repaso",
 		"- segundo elemento de la lista de repaso",
@@ -278,7 +285,7 @@ func TestSplit_WithLists(t *testing.T) {
 }
 
 func TestSplit_MergesSmallRemainder(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := testConfig()
 	// Dos secciones grandes y una cola diminuta que debe fusionarse con el vecino.
 	text := strings.Join([]string{
 		"1. Primera sección",

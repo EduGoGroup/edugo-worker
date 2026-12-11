@@ -97,10 +97,21 @@ type preparedCase struct {
 	ExpectedChunks int
 }
 
+// loadMaterialPipeline carga la sección material_pipeline con la misma carga que el
+// worker, para que lo medido sea lo desplegado. Sin config/config.yaml no mide.
+func loadMaterialPipeline(dirs ...string) (config.MaterialPipelineConfig, error) {
+	cfg, err := config.LoadMaterialPipeline(dirs...)
+	if err != nil {
+		return config.MaterialPipelineConfig{}, fmt.Errorf("el arnés mide con la configuración del worker y no pudo cargarla: %w", err)
+	}
+	return cfg, nil
+}
+
 // prepareMaterialCases comprueba todos los casos con el extractor y el troceo de
 // producción. Un error aquí es del arnés (no pudo correr), no del modelo.
-func prepareMaterialCases(cases []materialCase, chunkCfg chunking.Config, log logger.Logger) ([]preparedCase, error) {
-	extractor := pdf.NewExtractor(log)
+func prepareMaterialCases(cases []materialCase, mp config.MaterialPipelineConfig, log logger.Logger) ([]preparedCase, error) {
+	extractor := pdf.NewExtractor(log, pdf.WithMaxBytes(mp.DownloadMaxBytes))
+	chunkCfg := chunkConfigFrom(mp)
 	out := make([]preparedCase, 0, len(cases))
 	for _, c := range cases {
 		raw, err := os.ReadFile(c.PDF)
@@ -127,9 +138,13 @@ func prepareMaterialCases(cases []materialCase, chunkCfg chunking.Config, log lo
 }
 
 // materialParams son los parámetros con los que corrió la medida: los de producción,
-// leídos de la configuración sin entorno, más los del arnés.
+// cargados como los carga el worker (fichero, capa del ambiente y entorno), más los
+// del arnés.
 type materialParams struct {
 	ChunkTargetWords         int     `json:"chunk_target_words"`
+	ChunkMaxPercent          float64 `json:"chunk_max_percent"`
+	ChunkMinPercent          float64 `json:"chunk_min_percent"`
+	ChunkMergePercent        float64 `json:"chunk_merge_percent"`
 	ChunkMaxWords            int     `json:"chunk_max_words"`
 	ChunkMinWords            int     `json:"chunk_min_words"`
 	ChunkMergeThresholdWords int     `json:"chunk_merge_threshold_words"`
@@ -147,6 +162,9 @@ type materialParams struct {
 func newMaterialParams(cfg config.MaterialPipelineConfig, callTimeout, embedTimeout time.Duration) materialParams {
 	return materialParams{
 		ChunkTargetWords:         cfg.ChunkTargetWords,
+		ChunkMaxPercent:          cfg.ChunkMaxPercent,
+		ChunkMinPercent:          cfg.ChunkMinPercent,
+		ChunkMergePercent:        cfg.ChunkMergePercent,
 		ChunkMaxWords:            cfg.ChunkMaxWords,
 		ChunkMinWords:            cfg.ChunkMinWords,
 		ChunkMergeThresholdWords: cfg.ChunkMergeThresholdWords,

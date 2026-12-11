@@ -9,7 +9,6 @@ import (
 
 type Config struct {
 	Messaging        MessagingConfig        `mapstructure:"messaging"`
-	PDF              PDFConfig              `mapstructure:"pdf"`
 	Logging          LoggingConfig          `mapstructure:"logging"`
 	APIIdentity      APIIdentityConfig      `mapstructure:"api_identity"`
 	APIAcademic      APIAcademicConfig      `mapstructure:"api_academic"`
@@ -85,12 +84,6 @@ type ExchangeConfig struct {
 	Assessments string `mapstructure:"assessments"`
 }
 
-type PDFConfig struct {
-	MaxSizeMB    int           `mapstructure:"max_size_mb"`
-	AllowedTypes []string      `mapstructure:"allowed_types"`
-	Timeout      time.Duration `mapstructure:"timeout"`
-}
-
 type LoggingConfig struct {
 	Level   string `mapstructure:"level"`
 	Format  string `mapstructure:"format"`
@@ -134,57 +127,6 @@ type APIAcademicConfig struct {
 type APILearningConfig struct {
 	BaseURL string        `mapstructure:"base_url"`
 	Timeout time.Duration `mapstructure:"timeout"`
-}
-
-// MaterialPipelineConfig configura el carril material→evaluación (plan 043 F2):
-// el límite de descarga del PDF y los parámetros del porcionado determinista
-// (D-043.6). El chunking (F2d) los consume para armar trozos por conteo de palabras:
-// apunta a ChunkTargetWords, corta antes de ChunkMaxWords, no baja de ChunkMinWords,
-// y un resto por debajo de ChunkMergeThresholdWords se fusiona con el trozo anterior.
-type MaterialPipelineConfig struct {
-	// DownloadMaxBytes es el techo de bytes de la descarga del PDF (coherente con el
-	// límite del extractor). Un archivo mayor se rechaza como permanente (no reintenta).
-	DownloadMaxBytes int64 `mapstructure:"download_max_bytes"`
-	// ChunkTargetWords es el tamaño objetivo (en palabras) de cada porción.
-	ChunkTargetWords int `mapstructure:"chunk_target_words"`
-	// ChunkMaxWords es el techo duro de palabras por porción (corte forzado).
-	ChunkMaxWords int `mapstructure:"chunk_max_words"`
-	// ChunkMinWords es el piso de palabras por porción antes de intentar cortar.
-	ChunkMinWords int `mapstructure:"chunk_min_words"`
-	// ChunkMergeThresholdWords: un resto final por debajo de este umbral se fusiona
-	// con la porción anterior en lugar de quedar como un trozo diminuto.
-	ChunkMergeThresholdWords int `mapstructure:"chunk_merge_threshold_words"`
-	// DedupeHigh es el umbral de coseno (embeddings) a partir del cual dos candidatas
-	// se declaran duplicadas SIN gastar LLM (pasada 1 de dedupe, D-044.2). Calibrado en
-	// el harness F1b con pares reales en español (default 0.93).
-	DedupeHigh float64 `mapstructure:"dedupe_high"`
-	// DedupeLow es el umbral de coseno por debajo del cual dos candidatas se declaran
-	// DISTINTAS sin gastar LLM. El intervalo [DedupeLow, DedupeHigh) es la "zona gris"
-	// que resuelve el juicio LLM par a par (default 0.50).
-	DedupeLow float64 `mapstructure:"dedupe_low"`
-	// RelevanceMin es el umbral de score (pasada 2 de relevancia, D-044.3) bajo el cual
-	// una candidata se descarta como irrelevante. Escala 0..1 (contrato §4): 0 = no se
-	// responde; ~0.5 = periférica; ~1 = central. Default 0.4.
-	RelevanceMin float64 `mapstructure:"relevance_min"`
-	// RelevanceMode es el modo del paso de relevancia: "local" | "api" (D-044.4). Default
-	// "local" (la fase 2 solo sale por API si el riel lo pide). Una candidata local_only
-	// usa SIEMPRE el provider local aunque el modo sea "api".
-	RelevanceMode string `mapstructure:"relevance_mode"`
-	// VerbatimMaxWords es el umbral del candado local_only (D-044.4, FIRMADO 2026-07-17):
-	// una candidata que cite literalmente MÁS de este número de palabras contiguas del
-	// chunk se marca local_only y sus pasadas LLM nunca salen por API. Default 25.
-	VerbatimMaxWords int `mapstructure:"verbatim_max_words"`
-	// RelevanceMaxIdeas es el tope de ideas del AGREGADO global del job que la pasada 2
-	// muestrea para el prompt de cada candidata (además de sus source_ideas, siempre
-	// presentes). Acota el contexto del juez local: en un job real el agregado llega a
-	// cientos de ideas y, metidas todas, revientan el num_ctx del modelo y el parseo del
-	// juez (bug de escala CONASET). Default 50 (condición medida por el harness).
-	RelevanceMaxIdeas int `mapstructure:"relevance_max_ideas"`
-	// TargetQuestionsDefault es el cupo de preguntas de la selección final (pasada 4,
-	// D-044.5) cuando el job no expone `target_questions`. El GET job de learning NO
-	// entrega los params del job hoy (los guarda server-side pero no los publica en el
-	// read-model M2M), así que el worker cae a este default. Default 20.
-	TargetQuestionsDefault int `mapstructure:"target_questions_default"`
 }
 
 // ServiceJWTConfig configura la firma del service JWT M2M (HS256) que el worker
@@ -231,6 +173,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if _, err := c.Messaging.RabbitMQ.Resubscribe.Settings(); err != nil {
+		return err
+	}
+	if _, err := c.MaterialPipeline.Resolve(); err != nil {
 		return err
 	}
 	_, err := c.AIRescue.Settings()
@@ -280,52 +225,6 @@ func (c *Config) GetAPILearningConfigWithDefaults() APILearningConfig {
 	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
-	}
-	return cfg
-}
-
-// GetMaterialPipelineConfigWithDefaults retorna la config del carril de materiales
-// con defaults (descarga 100MB; porcionado objetivo 300 / max 400 / min 200 palabras,
-// umbral de fusión 80). Los defaults de chunking encarnan D-043.6, recalibrados por la
-// evidencia H2 (2026-07-18): con gemma4:e4b los trozos ~650 degeneran el digest (52% de
-// éxito por trozo) y ~300 sube a 71%; con modelos más grandes se sube por env.
-func (c *Config) GetMaterialPipelineConfigWithDefaults() MaterialPipelineConfig {
-	cfg := c.MaterialPipeline
-	if cfg.DownloadMaxBytes == 0 {
-		cfg.DownloadMaxBytes = 100 * 1024 * 1024
-	}
-	if cfg.ChunkTargetWords == 0 {
-		cfg.ChunkTargetWords = 300
-	}
-	if cfg.ChunkMaxWords == 0 {
-		cfg.ChunkMaxWords = 400
-	}
-	if cfg.ChunkMinWords == 0 {
-		cfg.ChunkMinWords = 200
-	}
-	if cfg.ChunkMergeThresholdWords == 0 {
-		cfg.ChunkMergeThresholdWords = 80
-	}
-	if cfg.DedupeHigh == 0 {
-		cfg.DedupeHigh = 0.93
-	}
-	if cfg.DedupeLow == 0 {
-		cfg.DedupeLow = 0.50
-	}
-	if cfg.RelevanceMin == 0 {
-		cfg.RelevanceMin = 0.4
-	}
-	if cfg.RelevanceMode == "" {
-		cfg.RelevanceMode = "local"
-	}
-	if cfg.VerbatimMaxWords == 0 {
-		cfg.VerbatimMaxWords = 25
-	}
-	if cfg.RelevanceMaxIdeas == 0 {
-		cfg.RelevanceMaxIdeas = 50
-	}
-	if cfg.TargetQuestionsDefault == 0 {
-		cfg.TargetQuestionsDefault = 20
 	}
 	return cfg
 }

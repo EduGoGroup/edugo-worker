@@ -14,9 +14,8 @@ import (
 
 const (
 	// Límites de validación
-	maxPDFSize       = 100 * 1024 * 1024 // 100MB
-	minWordsPerPage  = 10                // Mínimo de palabras por página para considerar que tiene texto
-	scannedThreshold = 50                // Menos de 50 palabras en todo el PDF = probablemente escaneado
+	minWordsPerPage  = 10 // Mínimo de palabras por página para considerar que tiene texto
+	scannedThreshold = 50 // Menos de 50 palabras en todo el PDF = probablemente escaneado
 )
 
 var (
@@ -36,15 +35,33 @@ var (
 var metadataKeys = []string{"Title", "Author", "Subject", "Keywords", "Creator", "Producer"}
 
 type PDFExtractor struct {
-	logger  logger.Logger
-	cleaner Cleaner
+	logger   logger.Logger
+	cleaner  Cleaner
+	maxBytes int64
 }
 
-func NewExtractor(log logger.Logger) Extractor {
-	return &PDFExtractor{
+// Option configura el extractor al construirlo.
+type Option func(*PDFExtractor)
+
+// WithMaxBytes fija el tope de tamaño del PDF que el extractor acepta. Es el mismo
+// tope que el de la descarga (material_pipeline.download_max_bytes): el worker y el
+// arnés lo pasan desde la configuración, que es su única fuente. Sin esta opción, o
+// con un valor <= 0, el extractor no pone tope propio.
+func WithMaxBytes(n int64) Option {
+	return func(e *PDFExtractor) {
+		e.maxBytes = n
+	}
+}
+
+func NewExtractor(log logger.Logger, opts ...Option) Extractor {
+	e := &PDFExtractor{
 		logger:  log,
 		cleaner: NewCleaner(),
 	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
 func (e *PDFExtractor) Extract(ctx context.Context, reader io.Reader) (string, error) {
@@ -63,8 +80,11 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		return nil, ErrPDFEmpty
 	}
 
-	// Leer datos con límite de tamaño
-	data, err := io.ReadAll(io.LimitReader(reader, maxPDFSize+1))
+	// Leer datos con el límite de tamaño, si lo hay
+	if e.maxBytes > 0 {
+		reader = io.LimitReader(reader, e.maxBytes+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, fmt.Errorf("error leyendo PDF: %w", err)
 	}
@@ -74,9 +94,9 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		return nil, ErrPDFEmpty
 	}
 
-	if len(data) > maxPDFSize {
+	if e.maxBytes > 0 && int64(len(data)) > e.maxBytes {
 		sizeMB := float64(len(data)) / (1024 * 1024)
-		e.logger.Warn("PDF excede tamaño máximo", "size_mb", sizeMB, "max_mb", maxPDFSize/(1024*1024))
+		e.logger.Warn("PDF excede tamaño máximo", "size_mb", sizeMB, "max_mb", float64(e.maxBytes)/(1024*1024))
 		return nil, ErrPDFTooLarge
 	}
 

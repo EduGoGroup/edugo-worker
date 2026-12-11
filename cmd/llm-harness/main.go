@@ -265,16 +265,20 @@ type materialSetup struct {
 	pairsSum     string
 }
 
-// prepareMaterialMode lee la configuración de producción sin entorno y comprueba
-// los datos del modo. Cualquier fallo aquí es del arnés: termina con código != 0.
+// prepareMaterialMode carga la sección material_pipeline como el worker (fichero, capa
+// del ambiente y entorno) y comprueba los datos del modo. Cualquier fallo aquí es del
+// arnés: termina con código != 0.
 func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath string, resolved resolvedExecutors, timeout time.Duration) materialSetup {
 	// La fase 1 y el juez de duplicadas van solo con el proveedor local (ADR 0036).
 	if provider != "local" && provider != "ollama" {
 		fatalf("el modo %s solo corre con el proveedor local (ADR 0036)", mode)
 	}
-	empty := &config.Config{}
+	mpCfg, err := loadMaterialPipeline()
+	if err != nil {
+		fatalf("%v", err)
+	}
 	m := materialSetup{
-		cfg:          empty.GetMaterialPipelineConfigWithDefaults(),
+		cfg:          mpCfg,
 		log:          logger.NewSlogAdapter(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 		embedModel:   resolved.EmbedModel,
 		embedTimeout: resolved.EmbedTimeout,
@@ -284,7 +288,6 @@ func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath string,
 	m.params = newMaterialParams(m.cfg, timeout, m.embedTimeout)
 
 	if mode == "material-pairs" {
-		var err error
 		if m.pairs, m.pairsSum, err = loadMaterialPairs(pairsPath); err != nil {
 			fatalf("%v", err)
 		}
@@ -294,12 +297,11 @@ func prepareMaterialMode(mode, provider, casesPath, inputsCSV, pairsPath string,
 	if strings.TrimSpace(inputsCSV) != "" {
 		cases = casesFromInputs(inputsCSV)
 	} else {
-		var err error
 		if cases, m.casesSum, err = loadMaterialCases(casesPath); err != nil {
 			fatalf("%v", err)
 		}
 	}
-	prepared, err := prepareMaterialCases(cases, chunkConfigFrom(m.cfg), m.log)
+	prepared, err := prepareMaterialCases(cases, m.cfg, m.log)
 	if err != nil {
 		fatalf("%v", err)
 	}

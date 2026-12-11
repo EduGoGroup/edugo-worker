@@ -356,6 +356,12 @@ func TestNewExtractor(t *testing.T) {
 		// Verificar que implementa la interfaz
 		_ = Extractor(extractor)
 	})
+
+	t.Run("el tope de tamaño llega por el constructor", func(t *testing.T) {
+		extractor := NewExtractor(newTestLogger(), WithMaxBytes(2048)).(*PDFExtractor)
+
+		assert.Equal(t, int64(2048), extractor.maxBytes)
+	})
 }
 
 func TestNewCleaner(t *testing.T) {
@@ -389,10 +395,10 @@ func TestPDFExtractor_ValidateSize(t *testing.T) {
 
 	t.Run("rechaza PDF demasiado grande", func(t *testing.T) {
 		logger := newTestLogger()
-		extractor := NewExtractor(logger)
+		extractor := NewExtractor(logger, WithMaxBytes(1024))
 
-		// Crear datos que excedan maxPDFSize (100MB)
-		largeData := make([]byte, 101*1024*1024)
+		// Crear datos que excedan el tope recibido por el constructor
+		largeData := make([]byte, 1025)
 		reader := bytes.NewReader(largeData)
 		ctx := context.Background()
 
@@ -400,6 +406,24 @@ func TestPDFExtractor_ValidateSize(t *testing.T) {
 
 		assert.Error(t, err)
 		assert.ErrorIs(t, err, ErrPDFTooLarge)
+	})
+
+	t.Run("acepta un PDF justo en el tope", func(t *testing.T) {
+		pdfData := generateMinimalPDF()
+		extractor := NewExtractor(newTestLogger(), WithMaxBytes(int64(len(pdfData))))
+
+		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(pdfData))
+
+		assert.NotErrorIs(t, err, ErrPDFTooLarge)
+	})
+
+	t.Run("sin tope no rechaza por tamaño", func(t *testing.T) {
+		extractor := NewExtractor(newTestLogger())
+
+		_, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(make([]byte, 4096)))
+
+		assert.Error(t, err)
+		assert.NotErrorIs(t, err, ErrPDFTooLarge)
 	})
 
 	t.Run("rechaza reader nil", func(t *testing.T) {

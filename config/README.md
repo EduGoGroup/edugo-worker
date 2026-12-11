@@ -146,6 +146,42 @@ aplica». Token propio, scope `ai_failures.rescue`.
   `AI_RESCUE_RETRY_BACKOFF=15s,15s,15s,15s,15s`. La edad mínima no se puede acortar por debajo del
   candado.
 
+## Carril material→evaluación (`material_pipeline`, AR-PDF.1)
+
+Los doce valores del carril están escritos en `config.yaml` y son los que usa el worker y con los que mide el
+arnés (`cmd/llm-harness`, modos `material` y `material-pairs`): los dos leen la misma sección con la misma carga
+(fichero, capa del ambiente y entorno). El código guarda los mismos valores como red y un test comprueba que
+coinciden con el fichero; `internal/chunking` no tiene números propios.
+
+| Clave | Variable | En `config.yaml` | Qué fija |
+|---|---|---|---|
+| `material_pipeline.download_max_bytes` | `MATERIAL_PIPELINE_DOWNLOAD_MAX_BYTES` | `104857600` (100 MB) | Único tope de tamaño del PDF: lo usan la descarga y el extractor |
+| `material_pipeline.chunk_target_words` | `MATERIAL_PIPELINE_CHUNK_TARGET_WORDS` | `300` | Palabras que busca cada trozo; el único número del troceo que se toca |
+| `material_pipeline.chunk_max_percent` | `MATERIAL_PIPELINE_CHUNK_MAX_PERCENT` | `133.33` | Tope duro del trozo, en % del objetivo (300 → 400) |
+| `material_pipeline.chunk_min_percent` | `MATERIAL_PIPELINE_CHUNK_MIN_PERCENT` | `66.67` | Mínimo antes de que un encabezado corte, en % (300 → 200) |
+| `material_pipeline.chunk_merge_percent` | `MATERIAL_PIPELINE_CHUNK_MERGE_PERCENT` | `26.67` | Un resto final por debajo se fusiona con el trozo anterior, en % (300 → 80) |
+| `material_pipeline.chunk_max_words` | `MATERIAL_PIPELINE_CHUNK_MAX_WORDS` | no se escribe | Fija el máximo a mano; con un valor > 0 gana a su porcentaje |
+| `material_pipeline.chunk_min_words` | `MATERIAL_PIPELINE_CHUNK_MIN_WORDS` | no se escribe | Fija el mínimo a mano; gana a su porcentaje |
+| `material_pipeline.chunk_merge_threshold_words` | `MATERIAL_PIPELINE_CHUNK_MERGE_THRESHOLD_WORDS` | no se escribe | Fija la fusión a mano; gana a su porcentaje |
+| `material_pipeline.dedupe_high` | `MATERIAL_PIPELINE_DEDUPE_HIGH` | `0.93` | Coseno desde el que dos candidatas son duplicadas sin preguntar al modelo |
+| `material_pipeline.dedupe_low` | `MATERIAL_PIPELINE_DEDUPE_LOW` | `0.50` | Coseno bajo el que son distintas sin preguntar; entre los dos juzga el modelo |
+| `material_pipeline.relevance_min` | `MATERIAL_PIPELINE_RELEVANCE_MIN` | `0.4` | Puntuación de relevancia (0..1) bajo la que una candidata se descarta |
+| `material_pipeline.relevance_mode` | `MATERIAL_PIPELINE_RELEVANCE_MODE` | `local` | Proveedor del paso de relevancia: `local` o `api` |
+| `material_pipeline.verbatim_max_words` | `MATERIAL_PIPELINE_VERBATIM_MAX_WORDS` | `25` | Una candidata que copia más palabras seguidas de su trozo no sale por API |
+| `material_pipeline.relevance_max_ideas` | `MATERIAL_PIPELINE_RELEVANCE_MAX_IDEAS` | `50` | Ideas del agregado del job que ve cada juicio de relevancia |
+| `material_pipeline.target_questions_default` | `MATERIAL_PIPELINE_TARGET_QUESTIONS_DEFAULT` | `20` | Preguntas del borrador cuando el job no trae `target_questions` |
+
+- Los tres porcentajes se aplican sobre `chunk_target_words` y se redondean al entero más cercano: al subir el
+  objetivo, el máximo, el mínimo y la fusión lo siguen.
+- **Cambiar los números del troceo pide repetir la medida** (ADR 0048 del ecosistema): los topes de salida de la
+  política, el tope de 120 s por llamada y las corridas ya hechas están medidos con trozos de 300.
+- `0` o ausente es el valor por defecto. Una sección incoherente **no arranca** (`ErrInvalidMaterialPipeline`),
+  con un mensaje que nombra la clave y su variable: un valor negativo, un mínimo mayor que el objetivo, un
+  objetivo mayor que el máximo, una fusión mayor que el mínimo, `dedupe_low` mayor que `dedupe_high`, un umbral
+  fuera de 0..1 o un `relevance_mode` que no sea `local` ni `api`.
+- El arnés no mide sin `config/config.yaml`: si no lo encuentra (busca en `./config` y `../config`), falla y
+  dice dónde buscó. Se corre desde la raíz del repo (`make llm-harness`).
+
 ## Secretos
 
 **NUNCA** commitear secretos en archivos YAML.

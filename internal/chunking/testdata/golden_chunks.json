@@ -1,0 +1,130 @@
+{
+  "config": {
+    "target_words": 300,
+    "max_words": 400,
+    "min_words": 200,
+    "merge_threshold_words": 80
+  },
+  "docs": [
+    {
+      "pdf": "ciclo_del_agua.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 354,
+          "sha256": "6ed737b4633b76e5be2254659ae0d39c11c83d91761bee3f964ce3c75a0bd2df"
+        }
+      ]
+    },
+    {
+      "pdf": "fotosintesis.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 302,
+          "sha256": "1cd10d97b4c6dc85f49609287b6a74def1a6fd484a86ea56a3bd4f08b8267138"
+        },
+        {
+          "index": 1,
+          "words": 312,
+          "sha256": "3c7478d7803896b43448a80417046549a42e757dc38bbd1ee7f58e6fc7d0efaf"
+        },
+        {
+          "index": 2,
+          "words": 186,
+          "sha256": "91f358ca31507414f546d7ed991cc911b848e757dc23f8634590bfdd1e62cf45"
+        }
+      ]
+    },
+    {
+      "pdf": "independencia_hispanoamerica.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 321,
+          "sha256": "f27fc1c9f23112966650af00d561d3e9097f4a50d35f1b902de7e54f0829d6dc"
+        },
+        {
+          "index": 1,
+          "words": 305,
+          "sha256": "2415fb1dd424c5789ddd4691d227b04356968e90ba0d0d0c4d32d15fa74fc873"
+        },
+        {
+          "index": 2,
+          "words": 308,
+          "sha256": "6db60addfb56efdb0dc28f523a4cfc891592cc2e1cddbe983123068786ce09f8"
+        },
+        {
+          "index": 3,
+          "words": 302,
+          "sha256": "dc179a09ffcb34443b16bae8aea781aefa4ffa435de1f5107f82dbc9ac4daa1c"
+        },
+        {
+          "index": 4,
+          "words": 303,
+          "sha256": "63a81990520f8252deb97ed33d56ab9d295699e5660b9c677714ff9612e9333b"
+        },
+        {
+          "index": 5,
+          "words": 308,
+          "sha256": "68da2786384b2d5372e3ef1d416640f65418e63b9b94004d2585b599854e04d0"
+        },
+        {
+          "index": 6,
+          "words": 317,
+          "sha256": "20beb91a9712dd5fdeac825be085e3b94337c3c212c2337469ddd20f91795cbe"
+        },
+        {
+          "index": 7,
+          "words": 311,
+          "sha256": "e21c3c483e283a3ece98232628378ab6dc38c446afc221af43927760a2b15794"
+        },
+        {
+          "index": 8,
+          "words": 166,
+          "sha256": "0422657271f6154ed49f3892c4f93a098b372d3c11f8e60bd83b387ba28203f1"
+        }
+      ]
+    },
+    {
+      "pdf": "la_celula.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 164,
+          "sha256": "bd61b3bd3354fdad86d0ba17d1dfd17ebac7fad83db247ab9b1d23a7988206e0"
+        }
+      ]
+    },
+    {
+      "pdf": "la_energia.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 179,
+          "sha256": "f1c81031c4eca49de2115c5e3053ea7cae2cdd51cbce1d435a8d5fc2b7fb464a"
+        }
+      ]
+    },
+    {
+      "pdf": "los_ecosistemas.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 178,
+          "sha256": "bb5646dfd1961c3a28ed32545a53b7c26439071cbcba46c49631db6adf1306bc"
+        }
+      ]
+    },
+    {
+      "pdf": "sistema_solar.pdf",
+      "chunks": [
+        {
+          "index": 0,
+          "words": 229,
+          "sha256": "b17a9f26ca9d333552daef65a1cbd0dab9bd1d33dc5b705a7eb01c1a1432bd3e"
+        }
+      ]
+    }
+  ]
+}

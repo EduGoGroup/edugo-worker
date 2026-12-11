@@ -47,6 +47,29 @@ api_learning:
   base_url: "http://api-learning:8065"
   timeout: "5s"
 
+# Carril material→evaluación (plan 043/044, AR-PDF.1). Variables MATERIAL_PIPELINE_<CLAVE>.
+# Estos son los valores con los que corre el worker y mide el arnés: el código solo
+# guarda los mismos como red (un test comprueba que coinciden).
+material_pipeline:
+  download_max_bytes: 104857600 # 100 MB; único tope de tamaño del PDF (descarga y extractor)
+  # --- Troceo. Cambiar estos cuatro pide repetir la medida (ADR 0048): con trozos
+  # mayores cambian el éxito del resumen, los cortes por los topes de salida de la
+  # política y la comparación con las corridas ya hechas.
+  chunk_target_words: 300 # palabras que busca cada trozo; el único número que se toca
+  chunk_max_percent: 133.33 # tope duro del trozo, en % del objetivo (300 → 400)
+  chunk_min_percent: 66.67 # mínimo antes de que un encabezado corte, en % (300 → 200)
+  chunk_merge_percent: 26.67 # un resto final por debajo se fusiona con el anterior, en % (300 → 80)
+  # chunk_max_words, chunk_min_words y chunk_merge_threshold_words fijan a mano un valor
+  # en palabras que gana a su porcentaje; no se escriben aquí.
+  # --- Reducción.
+  dedupe_high: 0.93 # coseno desde el que dos candidatas son duplicadas sin preguntar al modelo
+  dedupe_low: 0.50 # coseno bajo el que son distintas sin preguntar; entre ambos juzga el modelo
+  relevance_min: 0.4 # puntuación de relevancia (0..1) bajo la que una candidata se descarta
+  relevance_mode: "local" # proveedor del paso de relevancia: local | api
+  verbatim_max_words: 25 # una candidata que copia más palabras seguidas del trozo no sale por API
+  relevance_max_ideas: 50 # ideas del agregado del job que ve cada juicio de relevancia
+  target_questions_default: 20 # preguntas del borrador cuando el job no trae target_questions
+
 # Firma del service JWT M2M (HS256). secret = env SERVICE_JWT_SECRET (Secret
 # Manager en cloud), distinto del secret de usuarios. Issuer/Audience por
 # convención del ecosistema (academic espera iss=edugo-identity, aud=edugo-api-academic).
