@@ -211,8 +211,8 @@ func assertEmptyDir(t *testing.T, dir string) {
 
 func countKinds(images []Image) (rendered, embedded int) { return countImages(images) }
 
-// Apagada, no existe: el doble no recibe ninguna llamada (ni la búsqueda de los
-// programas), no se crea ningún temporal y cada página trae la lista vacía.
+// Off, it does not exist: the double gets no call (not even the program lookup),
+// no temporary file is created and every page has an empty list.
 func TestImages_OffRunsNothing(t *testing.T) {
 	f := &fakePoppler{embedded: map[int]int{2: 1}}
 	ex, log, root := imagesExtractor(t, f, ImageSettings{Enabled: false, RenderDPI: 100, PageTimeout: time.Second})
@@ -232,7 +232,7 @@ func TestImages_OffRunsNothing(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// Los llamadores existentes (sin opciones) quedan como estaban.
+// The existing callers (without options) stay as they were.
 func TestImages_NoOptionIsTextOnly(t *testing.T) {
 	ex, err := NewExtractor(newTestLogger(), testMaxBytes)
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestImages_OnFillsEveryPageAndTheLogLine(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// Sin incrustadas en la lista, pdfimages no se llama para extraer.
+// With no embedded image in the list, pdfimages is not called to extract.
 func TestImages_NoEmbeddedSkipsTheExtraction(t *testing.T) {
 	f := &fakePoppler{}
 	ex, _, root := imagesExtractor(t, f, imagesOn)
@@ -322,7 +322,7 @@ func TestImages_OnlyThePagesOfTheRange(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// Una página que no se puede leer como texto pide igual sus imágenes.
+// A page without text (empty) still gets its images.
 func TestImages_PageWithoutTextStillGetsItsImages(t *testing.T) {
 	f := &fakePoppler{}
 	ex, _, _ := imagesExtractor(t, f, imagesOn)
@@ -374,8 +374,8 @@ func TestImages_TimeoutLeavesThePageWithoutImages(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// Nada queda en disco tampoco si se cancela el contexto a mitad: la extracción
-// devuelve la cancelación.
+// Nothing is left on disk when the context is cancelled midway either: the
+// extraction returns the cancellation.
 func TestImages_CancelledMidwayLeavesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -393,8 +393,8 @@ func TestImages_CancelledMidwayLeavesNothing(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// El arranque: encendido y sin uno de los dos programas, el error nombra el programa
-// y la clave con su variable, y no se crea el extractor.
+// Startup: on and without one of the two programs, the error names the program and
+// the key with its variable, and no extractor is built.
 func TestImages_StartupWithoutPrograms(t *testing.T) {
 	for _, program := range []string{pdftoppmProgram, pdfimagesProgram} {
 		t.Run(program, func(t *testing.T) {
@@ -446,7 +446,7 @@ func TestImages_ListingParsing(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Un fichero que no es PNG es un fallo de la página, no del documento.
+// A file that is not a PNG fails the page, not the document.
 func TestImages_UnreadableImageFailsThePage(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "rendered.png"), []byte("no es png"), 0o600))

@@ -109,8 +109,8 @@ func TestImagesIntegration_CountsPerPDF(t *testing.T) {
 	}
 }
 
-// Encendida, el texto no cambia: con y sin imágenes, el mismo Text y el mismo texto
-// por página, byte a byte, en los diez PDF.
+// On, the text does not change: with and without images, the same Text and the same
+// text per page, byte for byte, in the ten PDFs.
 func TestImagesIntegration_TextIdenticalWithAndWithout(t *testing.T) {
 	plain := newTestExtractor(t, testMaxBytes)
 	root := t.TempDir()
@@ -155,7 +155,7 @@ func TestImagesIntegration_OnlyThePagesOfTheRange(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
-// Nada queda en disco al cancelar el contexto a mitad del documento de seis páginas.
+// Nothing is left on disk when the context is cancelled midway through the six-page PDF.
 func TestImagesIntegration_CancelledMidwayLeavesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -202,9 +202,9 @@ func (d *timingDocument) PageImages(ctx context.Context, page int) ([]Image, err
 
 func (d *timingDocument) Close() error { return d.inner.Close() }
 
-// La medida (no es un gate y no afirma umbral): por PDF, páginas, milisegundos por
-// página y KB por página renderizada, a la resolución por defecto. También deja la
-// línea de log de un documento con el interruptor encendido.
+// The measure (not a gate, it asserts no threshold): per PDF, pages, milliseconds per
+// page and KB per rendered page, at the default resolution. It also prints the log
+// line of a document with the switch on.
 func TestImagesIntegration_Measure(t *testing.T) {
 	version, err := exec.Command("pdftoppm", "-v").CombinedOutput()
 	require.NoError(t, err)

@@ -220,7 +220,7 @@ func TestLoad_MaterialPipelineFromFile(t *testing.T) {
 	}
 }
 
-// Las imágenes de cada página (AR-PDF.4) quedan apagadas, a 100 dpi y con 10 s por página.
+// The page images (AR-PDF.4) default to off, 100 dpi and 10 s per page.
 func TestMaterialPipeline_ImagesDefaults(t *testing.T) {
 	r := resolveOK(t, MaterialPipelineConfig{})
 	if r.ImagesEnabled || r.ImagesRenderDPI != 100 || r.ImagesPageTimeout != 10*time.Second {
