@@ -68,6 +68,8 @@ type PipelineJob struct {
 	CreatedAt      string         `json:"created_at"`
 	UpdatedAt      string         `json:"updated_at"`
 	CompletedAt    *string        `json:"completed_at,omitempty"`
+	PageFrom       *int           `json:"page_from,omitempty"` // requested range, 1-based; nil = no lower bound
+	PageTo         *int           `json:"page_to,omitempty"`   // requested range, 1-based; nil = no upper bound
 }
 
 // PresignedFile es la URL firmada (GET presignado) del PDF del material y su
@@ -82,6 +84,8 @@ type PresignedFile struct {
 type ChunkInput struct {
 	Seq       int    `json:"seq"`
 	ChunkText string `json:"chunk_text"`
+	PageFrom  int    `json:"page_from,omitempty"` // first PDF page of the chunk, 1-based
+	PageTo    int    `json:"page_to,omitempty"`   // last PDF page of the chunk, inclusive
 }
 
 // NextChunk es el siguiente chunk pendiente de procesar por el LLM (GET

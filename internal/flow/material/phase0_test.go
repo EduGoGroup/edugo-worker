@@ -75,24 +75,32 @@ func (s *fakeSettings) callCount() int {
 type fakeExtractor struct {
 	mu     sync.Mutex
 	calls  int
+	ranges []pdf.PageRange
 	result *pdf.ExtractionResult
 	err    error
 }
 
-func (e *fakeExtractor) Extract(ctx context.Context, r io.Reader) (string, error) {
-	res, err := e.ExtractWithMetadata(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	return res.Text, nil
-}
-
-func (e *fakeExtractor) ExtractWithMetadata(_ context.Context, r io.Reader) (*pdf.ExtractionResult, error) {
+// ExtractWithMetadata records the range it gets. A result without pages (the shared
+// harness only sets Text) comes back with its whole text as page 1, as the real
+// extractor does for a one-page PDF.
+func (e *fakeExtractor) ExtractWithMetadata(_ context.Context, r io.Reader, pageRange pdf.PageRange) (*pdf.ExtractionResult, error) {
 	_, _ = io.Copy(io.Discard, r)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls++
-	return e.result, e.err
+	e.ranges = append(e.ranges, pageRange)
+	if e.err != nil || e.result == nil || e.result.Pages != nil {
+		return e.result, e.err
+	}
+	res := *e.result
+	res.Pages = []pdf.Page{{Number: 1, Text: res.Text}}
+	return &res, nil
+}
+
+func (e *fakeExtractor) callCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.calls
 }
 
 type fakeDownloader struct {
@@ -278,5 +286,70 @@ func TestFlow_SettingsRejectedFails(t *testing.T) {
 	}
 	if !strings.HasPrefix(fc.lastError, jobReasonPermanent) {
 		t.Fatalf("last_error = %q, debe iniciar con %q", fc.lastError, jobReasonPermanent)
+	}
+}
+
+func intPtr(v int) *int { return &v }
+
+func TestFlow_Phase0PassesJobRangeAndSavesPages(t *testing.T) {
+	h := newTestHarness(t)
+	h.store.job.PageFrom = intPtr(3)
+	h.store.job.PageTo = intPtr(4)
+	page3 := "La independencia de Hispanoamérica fue un proceso largo y diverso."
+	page4 := "Las juntas de gobierno nacieron en las principales ciudades del continente."
+	h.extract.result = &pdf.ExtractionResult{
+		Text:  page3 + "\n" + page4,
+		Pages: []pdf.Page{{Number: 3, Text: page3}, {Number: 4, Text: page4}},
+	}
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(h.extract.ranges) != 1 || h.extract.ranges[0] != (pdf.PageRange{From: 3, To: 4}) {
+		t.Fatalf("el rango del job debía llegar al extractor: %+v", h.extract.ranges)
+	}
+	if len(h.store.savedChunks) != 1 {
+		t.Fatalf("trozos guardados = %d, quiero 1", len(h.store.savedChunks))
+	}
+	got := h.store.savedChunks[0]
+	if got.PageFrom != 3 || got.PageTo != 4 {
+		t.Fatalf("el trozo guardado debía decir de la página 3 a la 4: %+v", got)
+	}
+}
+
+func TestFlow_Phase0WithoutRangeIsWholeDocument(t *testing.T) {
+	h := newTestHarness(t)
+
+	if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(h.extract.ranges) != 1 || h.extract.ranges[0] != (pdf.PageRange{}) {
+		t.Fatalf("sin rango en el job, el extractor debía recibir el rango vacío: %+v", h.extract.ranges)
+	}
+	if len(h.store.savedChunks) != 1 || h.store.savedChunks[0].PageFrom != 1 || h.store.savedChunks[0].PageTo != 1 {
+		t.Fatalf("el único trozo debía ir de la página 1 a la 1: %+v", h.store.savedChunks)
+	}
+}
+
+func TestFlow_Phase0HalfRangeReachesExtractor(t *testing.T) {
+	cases := []struct {
+		name     string
+		from, to *int
+		want     pdf.PageRange
+	}{
+		{name: "solo page_from", from: intPtr(5), want: pdf.PageRange{From: 5}},
+		{name: "solo page_to", to: intPtr(2), want: pdf.PageRange{To: 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHarness(t)
+			h.store.job.PageFrom, h.store.job.PageTo = tc.from, tc.to
+			if err := h.flow.Process(context.Background(), eventPayload("job-1", "mat-1", "school-1")); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if len(h.extract.ranges) != 1 || h.extract.ranges[0] != tc.want {
+				t.Fatalf("rango en el extractor = %+v, quiero %+v", h.extract.ranges, tc.want)
+			}
+		})
 	}
 }

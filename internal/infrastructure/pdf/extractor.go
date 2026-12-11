@@ -27,6 +27,14 @@ var (
 	ErrPDFScanned = errors.New("PDF escaneado sin texto extraíble - requiere OCR")
 	// ErrPDFCorrupt indica que el PDF está corrupto
 	ErrPDFCorrupt = errors.New("PDF corrupto o inválido")
+	// ErrPageRangeOutOfDocument reports that the requested range starts after the
+	// document's last page.
+	ErrPageRangeOutOfDocument = errors.New("el rango de páginas empieza después del final del documento")
+	// ErrPageRangeWithoutText reports that the requested pages have no extractable
+	// text (the "scanned" thresholds, measured only over those pages).
+	ErrPageRangeWithoutText = errors.New("las páginas del rango no tienen texto extraíble")
+	// ErrInvalidMaxBytes reports that the extractor was built without a valid size cap.
+	ErrInvalidMaxBytes = errors.New("el tope de tamaño del PDF debe ser mayor que 0")
 )
 
 // metadataKeys son las entradas del diccionario Info que se copian a Metadata.
@@ -40,39 +48,22 @@ type PDFExtractor struct {
 	maxBytes int64
 }
 
-// Option configura el extractor al construirlo.
-type Option func(*PDFExtractor)
-
-// WithMaxBytes fija el tope de tamaño del PDF que el extractor acepta. Es el mismo
-// tope que el de la descarga (material_pipeline.download_max_bytes): el worker y el
-// arnés lo pasan desde la configuración, que es su única fuente. Sin esta opción, o
-// con un valor <= 0, el extractor no pone tope propio.
-func WithMaxBytes(n int64) Option {
-	return func(e *PDFExtractor) {
-		e.maxBytes = n
+// NewExtractor builds the PDF extractor. maxBytes is mandatory: it is the same cap
+// as the download (material_pipeline.download_max_bytes), which the worker and the
+// harness pass from the configuration, its single source. A value <= 0 is rejected
+// with ErrInvalidMaxBytes.
+func NewExtractor(log logger.Logger, maxBytes int64) (Extractor, error) {
+	if maxBytes <= 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidMaxBytes, maxBytes)
 	}
+	return &PDFExtractor{
+		logger:   log,
+		cleaner:  NewCleaner(),
+		maxBytes: maxBytes,
+	}, nil
 }
 
-func NewExtractor(log logger.Logger, opts ...Option) Extractor {
-	e := &PDFExtractor{
-		logger:  log,
-		cleaner: NewCleaner(),
-	}
-	for _, opt := range opts {
-		opt(e)
-	}
-	return e
-}
-
-func (e *PDFExtractor) Extract(ctx context.Context, reader io.Reader) (string, error) {
-	result, err := e.ExtractWithMetadata(ctx, reader)
-	if err != nil {
-		return "", err
-	}
-	return result.Text, nil
-}
-
-func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader) (*ExtractionResult, error) {
+func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader, pageRange PageRange) (*ExtractionResult, error) {
 	e.logger.Debug("iniciando extracción de PDF")
 
 	// Validar entrada
@@ -80,10 +71,8 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		return nil, ErrPDFEmpty
 	}
 
-	// Leer datos con el límite de tamaño, si lo hay
-	if e.maxBytes > 0 {
-		reader = io.LimitReader(reader, e.maxBytes+1)
-	}
+	// Read the data under the size cap
+	reader = io.LimitReader(reader, e.maxBytes+1)
 	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, fmt.Errorf("error leyendo PDF: %w", err)
@@ -94,7 +83,7 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		return nil, ErrPDFEmpty
 	}
 
-	if e.maxBytes > 0 && int64(len(data)) > e.maxBytes {
+	if int64(len(data)) > e.maxBytes {
 		sizeMB := float64(len(data)) / (1024 * 1024)
 		e.logger.Warn("PDF excede tamaño máximo", "size_mb", sizeMB, "max_mb", float64(e.maxBytes)/(1024*1024))
 		return nil, ErrPDFTooLarge
@@ -103,7 +92,7 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 	e.logger.Debug("PDF leído", "size_bytes", len(data))
 
 	// Extraer texto y metadatos con ledongthuc/pdf (soporta Type0/CID Identity-H).
-	extracted, err := e.extract(ctx, bytes.NewReader(data), int64(len(data)))
+	extracted, err := e.extract(ctx, bytes.NewReader(data), int64(len(data)), pageRange)
 	if err != nil {
 		return nil, err
 	}
@@ -117,24 +106,39 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 	cleanText := e.cleaner.Clean(rawText)
 	totalWords := len(strings.Fields(cleanText))
 
+	// Without a range the thresholds are measured over the whole document, as always;
+	// with a range, only over its pages, and their failure is ErrPageRangeWithoutText.
+	// A range that ends up covering every page is the whole document: it fails as
+	// the document does without a range.
+	scannedErr := ErrPDFScanned
+	if pageRange.IsSet() && extracted.rangePages < extracted.pageCount {
+		scannedErr = ErrPageRangeWithoutText
+		if extracted.rangePages == 0 {
+			e.logger.Warn("el rango de páginas no contiene ninguna página",
+				"page_from", pageRange.From, "page_to", pageRange.To, "pages", extracted.pageCount)
+			return nil, scannedErr
+		}
+	}
+
 	// Detección mejorada de PDFs escaneados
-	avgWordsPerPage := float64(totalWords) / float64(extracted.pageCount)
-	isScanned := e.detectScannedPDF(totalWords, extracted.pageCount, extracted.pagesWithText, avgWordsPerPage)
+	avgWordsPerPage := float64(totalWords) / float64(extracted.rangePages)
+	isScanned := e.detectScannedPDF(totalWords, extracted.rangePages, extracted.pagesWithText, avgWordsPerPage)
 
 	if isScanned {
 		e.logger.Warn("PDF escaneado detectado",
 			"total_words", totalWords,
-			"pages", extracted.pageCount,
+			"pages", extracted.rangePages,
 			"pages_with_text", extracted.pagesWithText,
 			"avg_words_per_page", avgWordsPerPage,
+			"page_range", pageRange.IsSet(),
 		)
-		return nil, ErrPDFScanned
+		return nil, scannedErr
 	}
 
 	// Validar que haya contenido mínimo útil
 	if totalWords < minWordsPerPage {
-		e.logger.Warn("PDF con muy poco texto", "words", totalWords, "pages", extracted.pageCount)
-		return nil, ErrPDFScanned
+		e.logger.Warn("PDF con muy poco texto", "words", totalWords, "pages", extracted.rangePages, "page_range", pageRange.IsSet())
+		return nil, scannedErr
 	}
 
 	e.logger.Info("extracción completada",
@@ -142,6 +146,8 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		"words", totalWords,
 		"pages_with_text", extracted.pagesWithText,
 		"avg_words_per_page", avgWordsPerPage,
+		"page_from", extracted.firstPage,
+		"page_to", extracted.lastPage,
 	)
 
 	return &ExtractionResult{
@@ -154,14 +160,19 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		// recorrer los recursos de cada página; se conserva el valor neutro previo.
 		HasImages: false,
 		IsScanned: false,
+		Pages:     extracted.pages,
 	}, nil
 }
 
 // extraction agrupa lo que produce el recorrido del PDF antes de limpiar/validar.
 type extraction struct {
 	rawText       string
-	pageCount     int
-	pagesWithText int
+	pageCount     int // pages of the whole document
+	firstPage     int // first page of the range actually read
+	lastPage      int // last page of the range actually read (page_to clamped to pageCount)
+	rangePages    int // pages in the range: lastPage-firstPage+1, or 0 if empty
+	pagesWithText int // pages of the range with at least minWordsPerPage words
+	pages         []Page
 	metadata      map[string]string
 }
 
@@ -169,7 +180,7 @@ type extraction struct {
 // de páginas y los metadatos. El linaje rsc.io/pdf entra en panic ante xrefs o
 // estructuras rotas, por eso todo el recorrido va envuelto en un recover()
 // defensivo que se traduce a ErrPDFCorrupt.
-func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64) (result extraction, err error) {
+func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, pageRange PageRange) (result extraction, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			e.logger.Error("panic extrayendo PDF (estructura/xref corrupta)", "panic", r)
@@ -190,13 +201,29 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64) 
 		return extraction{pageCount: 0, metadata: map[string]string{}}, nil
 	}
 
-	e.logger.Debug("extrayendo texto de páginas", "total_pages", pageCount)
+	// The range is applied here: a page_to past the end is clamped to the total, and
+	// a page_from past the end is its own error.
+	first, last := 1, pageCount
+	if pageRange.From > 0 {
+		first = pageRange.From
+	}
+	if pageRange.To > 0 && pageRange.To < pageCount {
+		last = pageRange.To
+	}
+	if first > pageCount {
+		e.logger.Warn("el rango de páginas empieza después del final del documento",
+			"page_from", pageRange.From, "page_to", pageRange.To, "pages", pageCount)
+		return extraction{}, fmt.Errorf("%w: página %d de %d", ErrPageRangeOutOfDocument, first, pageCount)
+	}
+
+	e.logger.Debug("extrayendo texto de páginas", "total_pages", pageCount, "page_from", first, "page_to", last)
 
 	var textBuilder strings.Builder
 	pagesWithText := 0
 	fonts := make(map[string]*pdf.Font)
+	pages := make([]Page, 0, max(last-first+1, 0))
 
-	for i := 1; i <= pageCount; i++ {
+	for i := first; i <= last; i++ {
 		// Verificar contexto de cancelación
 		select {
 		case <-ctx.Done():
@@ -216,6 +243,7 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64) 
 		pageText, perr := p.GetPlainText(fonts)
 		if perr != nil {
 			e.logger.Warn("error extrayendo texto de página", "page", i, "error", perr.Error())
+			pages = append(pages, Page{Number: i})
 			continue
 		}
 
@@ -225,12 +253,20 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64) 
 
 		textBuilder.WriteString(pageText)
 		textBuilder.WriteString("\n")
+		// The cleaner works line by line and the pages are joined with "\n", so the
+		// words of each page cleaned alone are, in order, the words of the whole
+		// cleaned text. Text keeps being cleaned once over the joined pages.
+		pages = append(pages, Page{Number: i, Text: e.cleaner.Clean(pageText)})
 	}
 
 	return extraction{
 		rawText:       textBuilder.String(),
 		pageCount:     pageCount,
+		firstPage:     first,
+		lastPage:      last,
+		rangePages:    max(last-first+1, 0),
 		pagesWithText: pagesWithText,
+		pages:         pages,
 		metadata:      extractMetadata(r),
 	}, nil
 }

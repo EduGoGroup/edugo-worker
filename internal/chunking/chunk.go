@@ -8,6 +8,10 @@ import "strings"
 type Chunk struct {
 	Seq  int
 	Text string
+	// PageFrom and PageTo are the first and last PDF page (1-based, inclusive) the
+	// chunk's words come from. Only SplitPages fills them; Split leaves them at 0.
+	PageFrom int
+	PageTo   int
 }
 
 // block es la unidad atómica interna del porcionado: un párrafo (o un fragmento

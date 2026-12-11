@@ -112,11 +112,15 @@ func newIntegrationMaterialRegistry(
 	// y la prueba es del transporte, no del tamaño de los trozos.
 	chunkCfg := chunking.Config{TargetWords: 650, MaxWords: 800, MinWords: 500, MergeThresholdWords: 150}
 
+	extractor, err := pdf.NewExtractor(log, 1024*1024)
+	if err != nil {
+		t.Fatalf("pdf.NewExtractor: %v", err)
+	}
 	matFlow := material.New(material.Config{
 		Engine:            eng,
 		Settings:          stubSettingsReader{mode: schoolsettings.PipelineModeOn},
 		Store:             store,
-		Extractor:         pdf.NewExtractor(log, pdf.WithMaxBytes(1024*1024)),
+		Extractor:         extractor,
 		Download:          m2m.DownloadFile,
 		Provider:          gen,
 		ChunkConfig:       chunkCfg,

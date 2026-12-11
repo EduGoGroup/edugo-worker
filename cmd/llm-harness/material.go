@@ -110,7 +110,10 @@ func loadMaterialPipeline(dirs ...string) (config.MaterialPipelineConfig, error)
 // prepareMaterialCases comprueba todos los casos con el extractor y el troceo de
 // producción. Un error aquí es del arnés (no pudo correr), no del modelo.
 func prepareMaterialCases(cases []materialCase, mp config.MaterialPipelineConfig, log logger.Logger) ([]preparedCase, error) {
-	extractor := pdf.NewExtractor(log, pdf.WithMaxBytes(mp.DownloadMaxBytes))
+	extractor, err := pdf.NewExtractor(log, mp.DownloadMaxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("construyendo el extractor: %w", err)
+	}
 	chunkCfg := chunkConfigFrom(mp)
 	out := make([]preparedCase, 0, len(cases))
 	for _, c := range cases {
@@ -118,7 +121,7 @@ func prepareMaterialCases(cases []materialCase, mp config.MaterialPipelineConfig
 		if err != nil {
 			return nil, fmt.Errorf("caso %q: leyendo el PDF: %w", c.ID, err)
 		}
-		res, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(raw))
+		res, err := extractor.ExtractWithMetadata(context.Background(), bytes.NewReader(raw), pdf.PageRange{})
 		if err != nil {
 			return nil, fmt.Errorf("caso %q: extrayendo el texto de %s: %w", c.ID, c.PDF, err)
 		}

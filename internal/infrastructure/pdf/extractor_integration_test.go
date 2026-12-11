@@ -49,14 +49,14 @@ func TestExtractWithMetadata_RealPDFs(t *testing.T) {
 		},
 	}
 
-	ex := NewExtractor(newTestLogger())
+	ex := newTestExtractor(t, testMaxBytes)
 
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", tc.file))
 			require.NoError(t, err)
 
-			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(data))
+			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(data), PageRange{})
 			require.NoError(t, err, "el PDF de una página no debe rechazarse")
 			require.NotNil(t, res)
 
@@ -82,7 +82,7 @@ func TestExtractWithMetadata_RealPDFs(t *testing.T) {
 // solo re-envuelto por el generador). Comprobamos que comparten la mayoría de
 // palabras significativas.
 func TestExtractWithMetadata_MatchesSourceText(t *testing.T) {
-	ex := NewExtractor(newTestLogger())
+	ex := newTestExtractor(t, testMaxBytes)
 
 	for _, name := range []string{
 		"ciclo_del_agua", "fotosintesis", "sistema_solar",
@@ -94,7 +94,7 @@ func TestExtractWithMetadata_MatchesSourceText(t *testing.T) {
 			txtData, err := os.ReadFile(filepath.Join("testdata", name+".txt"))
 			require.NoError(t, err)
 
-			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(pdfData))
+			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(pdfData), PageRange{})
 			require.NoError(t, err)
 
 			srcWords := uniqueWords(string(txtData))
@@ -160,14 +160,14 @@ func TestExtractWithMetadata_CIDContent(t *testing.T) {
 		},
 	}
 
-	ex := NewExtractor(newTestLogger())
+	ex := newTestExtractor(t, testMaxBytes)
 
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("testdata", tc.file))
 			require.NoError(t, err)
 
-			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(data))
+			res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(data), PageRange{})
 			require.NoError(t, err, "un PDF CID/Identity-H debe extraerse, no rechazarse")
 			require.NotNil(t, res)
 

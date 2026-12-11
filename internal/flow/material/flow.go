@@ -75,6 +75,10 @@ const (
 	ReasonRelevanceRejectedUnknown      = flow.Reason("relevance_rejected_unknown")
 	ReasonQualityRejectedData           = flow.Reason("quality_rejected_data")
 	ReasonQualityRejectedUnknown        = flow.Reason("quality_rejected_unknown")
+	// ReasonPageRangeOutOfDocument closes a job whose page_from is past the last page.
+	ReasonPageRangeOutOfDocument = flow.Reason("page_range_out_of_document")
+	// ReasonPageRangeWithoutText closes a job whose requested pages have no readable text.
+	ReasonPageRangeWithoutText = flow.Reason("page_range_without_text")
 )
 
 // ErrMalformedEvent marks an undecodable or incomplete material.assessment_requested event.
@@ -119,6 +123,7 @@ func Spec() flow.Spec {
 			ReasonDedupeRejectedData, ReasonDedupeRejectedUnknown,
 			ReasonRelevanceRejectedData, ReasonRelevanceRejectedUnknown,
 			ReasonQualityRejectedData, ReasonQualityRejectedUnknown,
+			ReasonPageRangeOutOfDocument, ReasonPageRangeWithoutText,
 		},
 	}
 }
@@ -155,8 +160,7 @@ type DownloaderFunc func(ctx context.Context, url string, maxBytes int64) ([]byt
 var _ DownloaderFunc = m2m.DownloadFile
 
 var _ pdf.Extractor = (interface {
-	Extract(context.Context, io.Reader) (string, error)
-	ExtractWithMetadata(context.Context, io.Reader) (*pdf.ExtractionResult, error)
+	ExtractWithMetadata(context.Context, io.Reader, pdf.PageRange) (*pdf.ExtractionResult, error)
 })(nil)
 
 // DedupeRunner runs reduce pass 1 (deduplication) for a job.
@@ -322,7 +326,7 @@ func (f *Flow) Process(ctx context.Context, payload []byte) error {
 
 	if job.Phase < 1 || job.ChunkCounts["pending"] > 0 {
 		if totalChunks(job.ChunkCounts) == 0 {
-			if !f.runPhase0(ctx, hb, jobID) {
+			if !f.runPhase0(ctx, hb, jobID, pageRangeOf(job)) {
 				return nil
 			}
 		} else {
