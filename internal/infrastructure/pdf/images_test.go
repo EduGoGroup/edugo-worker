@@ -31,6 +31,7 @@ type fakePoppler struct {
 	embedded  map[int]int // embedded images per page
 	masks     map[int]int // smask rows per page (listed and extracted, never counted)
 	failPage  int         // page on which pdftoppm fails
+	failList  int         // page on which pdfimages -list fails, after a good render
 	blockPage int         // page on which pdftoppm waits for its context to end
 	onCall    func(page int)
 }
@@ -104,6 +105,9 @@ func (f *fakePoppler) run(ctx context.Context, program string, args ...string) (
 		return nil, writePNG(args[len(args)-1]+".png", 85, 110)
 	case pdfimagesProgram:
 		images, masks := f.embedded[page], f.masks[page]
+		if args[0] == "-list" && page == f.failList {
+			return nil, errors.New("pdfimages: exit status 1: Syntax Error: broken xref")
+		}
 		if args[0] == "-list" {
 			var b strings.Builder
 			b.WriteString("page   num  type   width height color comp bpc  enc interp  object ID x-ppi y-ppi size ratio\n")
@@ -357,6 +361,27 @@ func TestImages_ToolFailureLeavesThePageWithoutImages(t *testing.T) {
 	assertEmptyDir(t, root)
 }
 
+// pdfimages failing after a good render leaves the page without any image, the
+// rendered one included (proposal 4 of AR-PDF.4: the page is left without images).
+func TestImages_EmbeddedFailureDropsTheRenderedPageToo(t *testing.T) {
+	f := &fakePoppler{failList: 2, embedded: map[int]int{1: 1}}
+	ex, log, root := imagesExtractor(t, f, imagesOn)
+
+	res, err := ex.ExtractWithMetadata(context.Background(), bytes.NewReader(threeTextPages(t)), PageRange{})
+	require.NoError(t, err)
+
+	assert.Len(t, res.Pages[0].Images, 2)
+	assert.Empty(t, res.Pages[1].Images)
+	assert.Len(t, res.Pages[2].Images, 1)
+	warns := log.find("warn", "no se pudieron sacar las imágenes de la página")
+	require.Len(t, warns, 1)
+	assert.Equal(t, 2, field(warns[0], "page"))
+	lines := log.find("info", "imágenes por página")
+	require.Len(t, lines, 1)
+	assert.Equal(t, "1:1+1 2:0+0 3:1+0", field(lines[0], "per_page"))
+	assertEmptyDir(t, root)
+}
+
 func TestImages_TimeoutLeavesThePageWithoutImages(t *testing.T) {
 	f := &fakePoppler{blockPage: 1}
 	ex, log, root := imagesExtractor(t, f, ImageSettings{Enabled: true, RenderDPI: 100, PageTimeout: 500 * time.Millisecond})
@@ -435,9 +460,9 @@ func TestImages_InvalidSettings(t *testing.T) {
 }
 
 func TestImages_ListingParsing(t *testing.T) {
-	kept, err := embeddedImageNumbers([]byte("page num type\n-----\n 1 0 image 1 1\n 1 1 smask 1 1\n 1 2 image 1 1\n"))
+	kept, err := embeddedImageNumbers([]byte("page num type\n-----\n 1 0 image 1 1\n 1 1 smask 1 1\n 1 2 image 1 1\n 1 3 stencil 1 1\n 1 4 mask 1 1\n"))
 	require.NoError(t, err)
-	assert.Equal(t, map[int]bool{0: true, 2: true}, kept)
+	assert.Equal(t, map[int]bool{0: true, 2: true, 3: true}, kept, "a stencil is painted by itself; smask and mask are not")
 
 	_, err = embeddedImageNumbers([]byte("Syntax Error\n"))
 	require.Error(t, err, "sin la tabla es un fallo de la página, no cero imágenes")

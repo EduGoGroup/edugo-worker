@@ -189,8 +189,9 @@ func (d *popplerDocument) pageImages(ctx context.Context, page int, pageDir stri
 		return nil, fmt.Errorf("%s dejó %d imágenes de la página %d, se esperaba una", pdftoppmProgram, len(rendered), page)
 	}
 
-	// The embedded images: the list says which entries are images and which are masks
-	// (smask, mask, stencil), which belong to an image and are not counted apart.
+	// The embedded images: the list says which entries are painted by themselves (image,
+	// and stencil, a monochrome image painted with a color) and which are the mask of
+	// another image (smask, mask), which are not counted apart.
 	listing, err := d.source.run(ctx, d.source.pdfimages, "-list", "-f", n, "-l", n, d.pdf)
 	if err != nil {
 		return nil, err
@@ -217,7 +218,7 @@ func (d *popplerDocument) pageImages(ctx context.Context, page int, pageDir stri
 }
 
 // embeddedImageNumbers reads the table of `pdfimages -list` and returns the numbers
-// (the "num" column) of the entries whose type is "image".
+// (the "num" column) of the entries whose type is "image" or "stencil".
 func embeddedImageNumbers(listing []byte) (map[int]bool, error) {
 	kept := make(map[int]bool)
 	pastHeader := false
@@ -236,7 +237,7 @@ func embeddedImageNumbers(listing []byte) (map[int]bool, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s -list dio una fila ilegible %q: %w", pdfimagesProgram, line, err)
 		}
-		if fields[2] == "image" {
+		if fields[2] == "image" || fields[2] == "stencil" {
 			kept[num] = true
 		}
 	}

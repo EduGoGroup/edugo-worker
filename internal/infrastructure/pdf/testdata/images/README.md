@@ -17,8 +17,9 @@ Con las dos herramientas, lo esperado es: en los tres, **una imagen renderizada 
 
 ## Qué cuenta como incrustada
 
-El extractor cuenta solo las filas de `pdfimages -list` de tipo `image`. Las de tipo `smask`, `mask` o
-`stencil` son la transparencia o la máscara de otra imagen y no se cuentan aparte. La foto de `con_foto.pdf`
+El extractor cuenta las filas de `pdfimages -list` de tipo `image` y `stencil` (una imagen de un bit que se
+pinta sola, con un color: un logo o un escaneo en blanco y negro). Las de tipo `smask` o `mask` son la
+transparencia o la máscara de otra imagen y no se cuentan aparte. La foto de `con_foto.pdf`
 es opaca para que la lista tenga exactamente una fila.
 
 ## Cómo se hicieron (2026-12-11, en la Mac)
