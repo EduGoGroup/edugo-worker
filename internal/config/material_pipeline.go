@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 )
 
 // Valores por defecto del carril material→evaluación (plan 043 F2, plan 044, AR-PDF.1).
@@ -27,6 +28,18 @@ const (
 	DefaultVerbatimMaxWords       = 25
 	DefaultRelevanceMaxIdeas      = 50
 	DefaultTargetQuestionsDefault = 20
+	// The page images (AR-PDF.4) are off by default: off, the worker runs no new program.
+	DefaultImagesRenderDPI   = 100
+	DefaultImagesPageTimeout = 10 * time.Second
+)
+
+// Reasonable bounds of the page images settings: below the minimum dpi a page is not
+// legible, above the maximum it weighs too much; the timeout is per page.
+const (
+	MinImagesRenderDPI   = 50
+	MaxImagesRenderDPI   = 300
+	MinImagesPageTimeout = time.Second
+	MaxImagesPageTimeout = 2 * time.Minute
 )
 
 // ErrInvalidMaterialPipeline marca una sección material_pipeline con la que el worker no
@@ -82,6 +95,16 @@ type MaterialPipelineConfig struct {
 	// TargetQuestionsDefault es el cupo de la selección final (pasada 4, D-044.5) cuando
 	// el job no expone `target_questions` (learning no lo publica por M2M).
 	TargetQuestionsDefault int `mapstructure:"target_questions_default"`
+	// ImagesEnabled turns on the images of each page (AR-PDF.4): the extractor renders
+	// every page of the range with pdftoppm and lists its embedded images with
+	// pdfimages (Poppler). They are only counted and logged; nothing reaches the model.
+	// Off (the default), no program runs; on without Poppler, the worker does not start.
+	ImagesEnabled bool `mapstructure:"images_enabled"`
+	// ImagesRenderDPI is the resolution of the rendered page.
+	ImagesRenderDPI int `mapstructure:"images_render_dpi"`
+	// ImagesPageTimeout caps the time the programs may take on one page; past it the
+	// page is left without images and the extraction goes on.
+	ImagesPageTimeout time.Duration `mapstructure:"images_page_timeout"`
 }
 
 // GetMaterialPipelineConfigWithDefaults devuelve la sección con sus valores por defecto
@@ -144,6 +167,10 @@ func (m MaterialPipelineConfig) resolve() (MaterialPipelineConfig, chunkOrigin) 
 	r.VerbatimMaxWords = orInt(r.VerbatimMaxWords, DefaultVerbatimMaxWords)
 	r.RelevanceMaxIdeas = orInt(r.RelevanceMaxIdeas, DefaultRelevanceMaxIdeas)
 	r.TargetQuestionsDefault = orInt(r.TargetQuestionsDefault, DefaultTargetQuestionsDefault)
+	r.ImagesRenderDPI = orInt(r.ImagesRenderDPI, DefaultImagesRenderDPI)
+	if r.ImagesPageTimeout == 0 {
+		r.ImagesPageTimeout = DefaultImagesPageTimeout
+	}
 	return r, origin
 }
 
@@ -244,6 +271,20 @@ func (m MaterialPipelineConfig) validateReduce(invalid func(string, ...any) erro
 		if n.value < 0 {
 			return invalid("%s debe ser positivo", mpKey(n.key, n.value))
 		}
+	}
+	return m.validateImages(invalid)
+}
+
+// validateImages checks the page images settings also when they are off, so that
+// turning them on never reveals a bad value.
+func (m MaterialPipelineConfig) validateImages(invalid func(string, ...any) error) error {
+	if m.ImagesRenderDPI < MinImagesRenderDPI || m.ImagesRenderDPI > MaxImagesRenderDPI {
+		return invalid("%s debe estar entre %d y %d", mpKey("images_render_dpi", m.ImagesRenderDPI),
+			MinImagesRenderDPI, MaxImagesRenderDPI)
+	}
+	if m.ImagesPageTimeout < MinImagesPageTimeout || m.ImagesPageTimeout > MaxImagesPageTimeout {
+		return invalid("%s debe estar entre %s y %s", mpKey("images_page_timeout", m.ImagesPageTimeout),
+			MinImagesPageTimeout, MaxImagesPageTimeout)
 	}
 	return nil
 }

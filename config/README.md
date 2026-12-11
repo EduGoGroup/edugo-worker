@@ -148,7 +148,7 @@ aplica». Token propio, scope `ai_failures.rescue`.
 
 ## Carril material→evaluación (`material_pipeline`, AR-PDF.1)
 
-Los doce valores del carril están escritos en `config.yaml` y son los que usa el worker y con los que mide el
+Los quince valores del carril están escritos en `config.yaml` y son los que usa el worker y con los que mide el
 arnés (`cmd/llm-harness`, modos `material` y `material-pairs`): los dos leen la misma sección con la misma carga
 (fichero, capa del ambiente y entorno). El código guarda los mismos valores como red y un test comprueba que
 coinciden con el fichero; `internal/chunking` no tiene números propios.
@@ -170,6 +170,9 @@ coinciden con el fichero; `internal/chunking` no tiene números propios.
 | `material_pipeline.verbatim_max_words` | `MATERIAL_PIPELINE_VERBATIM_MAX_WORDS` | `25` | Una candidata que copia más palabras seguidas de su trozo no sale por API |
 | `material_pipeline.relevance_max_ideas` | `MATERIAL_PIPELINE_RELEVANCE_MAX_IDEAS` | `50` | Ideas del agregado del job que ve cada juicio de relevancia |
 | `material_pipeline.target_questions_default` | `MATERIAL_PIPELINE_TARGET_QUESTIONS_DEFAULT` | `20` | Preguntas del borrador cuando el job no trae `target_questions` |
+| `material_pipeline.images_enabled` | `MATERIAL_PIPELINE_IMAGES_ENABLED` | `false` | Interruptor de las imágenes de cada página (AR-PDF.4); apagado no se ejecuta ningún programa |
+| `material_pipeline.images_render_dpi` | `MATERIAL_PIPELINE_IMAGES_RENDER_DPI` | `100` | Resolución de la página renderizada, de 50 a 300 |
+| `material_pipeline.images_page_timeout` | `MATERIAL_PIPELINE_IMAGES_PAGE_TIMEOUT` | `10s` | Tope de tiempo por página, de 1 s a 2 min; pasado, la página queda sin imágenes |
 
 - Los tres porcentajes se aplican sobre `chunk_target_words` y se redondean al entero más cercano: al subir el
   objetivo, el máximo, el mínimo y la fusión lo siguen.
@@ -178,7 +181,16 @@ coinciden con el fichero; `internal/chunking` no tiene números propios.
 - `0` o ausente es el valor por defecto. Una sección incoherente **no arranca** (`ErrInvalidMaterialPipeline`),
   con un mensaje que nombra la clave y su variable: un valor negativo, un mínimo mayor que el objetivo, un
   objetivo mayor que el máximo, una fusión mayor que el mínimo, `dedupe_low` mayor que `dedupe_high`, un umbral
-  fuera de 0..1 o un `relevance_mode` que no sea `local` ni `api`.
+  fuera de 0..1, un `relevance_mode` que no sea `local` ni `api`, o una resolución o un tope de las imágenes
+  fuera de su rango (se validan también con el interruptor apagado).
+- **Las imágenes de cada página** (AR-PDF.4): encendidas, el extractor renderiza cada página del rango con
+  `pdftoppm` y saca sus imágenes incrustadas con `pdfimages` (Poppler), las mide (ancho, alto y peso), las borra
+  antes de pasar a la siguiente y escribe una línea por documento, `imágenes por página
+  (página:renderizadas+incrustadas)`, con `per_page` (por ejemplo `1:1+1 2:1+0`). `HasImages` del resultado es
+  `true` si alguna página tiene una incrustada. Nada de esto llega al modelo: el texto, las páginas y los trozos
+  salen idénticos. Una página en la que la herramienta falla o se pasa del tope queda sin imágenes, con un aviso,
+  y la extracción sigue. **Encendido sin Poppler, el worker no arranca**: el error nombra el programa que falta y
+  la clave. El `Dockerfile` no instala Poppler: el interruptor queda apagado mientras no se despliegue.
 - El arnés no mide sin `config/config.yaml`: si no lo encuentra (busca en `./config` y `../config`), falla y
   dice dónde buscó. Se corre desde la raíz del repo (`make llm-harness`).
 

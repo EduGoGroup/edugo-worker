@@ -69,6 +69,12 @@ material_pipeline:
   verbatim_max_words: 25 # una candidata que copia más palabras seguidas del trozo no sale por API
   relevance_max_ideas: 50 # ideas del agregado del job que ve cada juicio de relevancia
   target_questions_default: 20 # preguntas del borrador cuando el job no trae target_questions
+  # --- Imágenes de cada página (AR-PDF.4). Encendido, el extractor renderiza cada página del
+  # rango (pdftoppm) y lista sus imágenes incrustadas (pdfimages), las cuenta en el log y las
+  # borra: nada llega al modelo. Pide Poppler instalado; sin él, encendido, el worker no arranca.
+  images_enabled: false # interruptor; apagado no se ejecuta ningún programa
+  images_render_dpi: 100 # resolución de la página renderizada (50..300)
+  images_page_timeout: "10s" # tope de tiempo por página (1s..2m); pasado, la página queda sin imágenes
 
 # Firma del service JWT M2M (HS256). secret = env SERVICE_JWT_SECRET (Secret
 # Manager en cloud), distinto del secret de usuarios. Issuer/Audience por

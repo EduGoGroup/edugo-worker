@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EduGoGroup/edugo-worker/internal/chunking"
 )
@@ -94,6 +95,12 @@ func TestMaterialPipeline_IncoherentConfigNamesTheKey(t *testing.T) {
 		{"verbatim negativo", MaterialPipelineConfig{VerbatimMaxWords: -1}, "verbatim_max_words"},
 		{"ideas negativas", MaterialPipelineConfig{RelevanceMaxIdeas: -1}, "relevance_max_ideas"},
 		{"cupo negativo", MaterialPipelineConfig{TargetQuestionsDefault: -1}, "target_questions_default"},
+		{"resolución negativa", MaterialPipelineConfig{ImagesRenderDPI: -100}, "images_render_dpi"},
+		{"resolución bajo el mínimo", MaterialPipelineConfig{ImagesRenderDPI: 49}, "images_render_dpi"},
+		{"resolución sobre el máximo", MaterialPipelineConfig{ImagesRenderDPI: 301}, "images_render_dpi"},
+		{"tope por página negativo", MaterialPipelineConfig{ImagesPageTimeout: -time.Second}, "images_page_timeout"},
+		{"tope por página bajo el mínimo", MaterialPipelineConfig{ImagesPageTimeout: 500 * time.Millisecond}, "images_page_timeout"},
+		{"tope por página sobre el máximo", MaterialPipelineConfig{ImagesPageTimeout: 3 * time.Minute}, "images_page_timeout"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,4 +218,40 @@ func TestLoad_MaterialPipelineFromFile(t *testing.T) {
 	if cfg.MaterialPipeline.ChunkTargetWords != 300 || cfg.MaterialPipeline.ChunkMaxPercent != DefaultChunkMaxPercent {
 		t.Fatalf("la sección no salió del fichero: %+v", cfg.MaterialPipeline)
 	}
+}
+
+// Las imágenes de cada página (AR-PDF.4) quedan apagadas, a 100 dpi y con 10 s por página.
+func TestMaterialPipeline_ImagesDefaults(t *testing.T) {
+	r := resolveOK(t, MaterialPipelineConfig{})
+	if r.ImagesEnabled || r.ImagesRenderDPI != 100 || r.ImagesPageTimeout != 10*time.Second {
+		t.Fatalf("imágenes por defecto: enabled=%v dpi=%d timeout=%s", r.ImagesEnabled, r.ImagesRenderDPI, r.ImagesPageTimeout)
+	}
+	r = resolveOK(t, MaterialPipelineConfig{ImagesRenderDPI: 50, ImagesPageTimeout: time.Second})
+	if r.ImagesRenderDPI != 50 || r.ImagesPageTimeout != time.Second {
+		t.Fatalf("los extremos del rango son válidos: dpi=%d timeout=%s", r.ImagesRenderDPI, r.ImagesPageTimeout)
+	}
+}
+
+func TestMaterialPipeline_ImagesFromEnvironment(t *testing.T) {
+	t.Setenv("APP_ENV", "local")
+	t.Setenv("MATERIAL_PIPELINE_IMAGES_ENABLED", "true")
+	t.Setenv("MATERIAL_PIPELINE_IMAGES_RENDER_DPI", "150")
+	t.Setenv("MATERIAL_PIPELINE_IMAGES_PAGE_TIMEOUT", "3s")
+	got, err := LoadMaterialPipeline(repoConfigDir)
+	if err != nil {
+		t.Fatalf("LoadMaterialPipeline: %v", err)
+	}
+	if !got.ImagesEnabled || got.ImagesRenderDPI != 150 || got.ImagesPageTimeout != 3*time.Second {
+		t.Fatalf("imágenes con entorno: enabled=%v dpi=%d timeout=%s", got.ImagesEnabled, got.ImagesRenderDPI, got.ImagesPageTimeout)
+	}
+}
+
+func TestMaterialPipeline_ImagesBadEnvironmentNamesTheVariable(t *testing.T) {
+	t.Setenv("APP_ENV", "local")
+	t.Setenv("MATERIAL_PIPELINE_IMAGES_RENDER_DPI", "1200")
+	_, err := LoadMaterialPipeline(repoConfigDir)
+	if !errors.Is(err, ErrInvalidMaterialPipeline) || !strings.Contains(err.Error(), "MATERIAL_PIPELINE_IMAGES_RENDER_DPI") {
+		t.Fatalf("se esperaba el error con la variable, llegó %v", err)
+	}
+	t.Logf("mensaje: %v", err)
 }
