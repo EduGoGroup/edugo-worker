@@ -201,8 +201,8 @@ func TestPageRange_WithoutText(t *testing.T) {
 	})
 
 	t.Run("los umbrales miran solo las páginas del rango", func(t *testing.T) {
-		// Sin rango, dos de tres páginas vacías bajan el promedio de palabras por
-		// página (60/3 = 20 sigue valiendo); con el rango 3..3, el promedio es 60.
+		// Without a range, two empty pages out of three lower the average words per
+		// page (60/3 = 20 still passes); with the range 3..3 the average is 60.
 		res, err := extractRange(t, data, PageRange{})
 		require.NoError(t, err)
 		assert.Equal(t, []int{1, 2, 3}, pageNumbers(res.Pages))

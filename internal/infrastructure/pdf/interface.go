@@ -7,8 +7,8 @@ import (
 
 // Extractor define la interfaz para extractores de texto desde PDF
 type Extractor interface {
-	// ExtractWithMetadata extrae texto y metadatos del PDF. pageRange limita las
-	// páginas que se leen; el valor cero (PageRange{}) es el documento entero.
+	// ExtractWithMetadata extracts the PDF's text and metadata. pageRange bounds the
+	// pages that are read; its zero value (PageRange{}) is the whole document.
 	ExtractWithMetadata(ctx context.Context, reader io.Reader, pageRange PageRange) (*ExtractionResult, error)
 }
 
@@ -33,9 +33,9 @@ func (r PageRange) IsSet() bool {
 
 // ExtractionResult contiene el resultado de la extracción
 type ExtractionResult struct {
-	Text      string            // Texto extraído y limpiado (de las páginas del rango)
+	Text      string            // Cleaned extracted text (of the range's pages)
 	RawText   string            // Texto sin procesar
-	PageCount int               // Número de páginas del documento entero
+	PageCount int               // Pages of the whole document
 	WordCount int               // Número de palabras
 	Metadata  map[string]string // Metadatos del PDF (autor, título, etc.)
 	HasImages bool              // Si el PDF contiene imágenes

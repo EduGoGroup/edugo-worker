@@ -27,13 +27,13 @@ var (
 	ErrPDFScanned = errors.New("PDF escaneado sin texto extraíble - requiere OCR")
 	// ErrPDFCorrupt indica que el PDF está corrupto
 	ErrPDFCorrupt = errors.New("PDF corrupto o inválido")
-	// ErrPageRangeOutOfDocument indica que el rango pedido empieza después de la
-	// última página del documento.
+	// ErrPageRangeOutOfDocument reports that the requested range starts after the
+	// document's last page.
 	ErrPageRangeOutOfDocument = errors.New("el rango de páginas empieza después del final del documento")
-	// ErrPageRangeWithoutText indica que las páginas del rango pedido no tienen texto
-	// extraíble (los umbrales de «escaneado», medidos solo sobre esas páginas).
+	// ErrPageRangeWithoutText reports that the requested pages have no extractable
+	// text (the "scanned" thresholds, measured only over those pages).
 	ErrPageRangeWithoutText = errors.New("las páginas del rango no tienen texto extraíble")
-	// ErrInvalidMaxBytes indica que el extractor se construyó sin un tope de tamaño válido.
+	// ErrInvalidMaxBytes reports that the extractor was built without a valid size cap.
 	ErrInvalidMaxBytes = errors.New("el tope de tamaño del PDF debe ser mayor que 0")
 )
 
@@ -71,7 +71,7 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 		return nil, ErrPDFEmpty
 	}
 
-	// Leer datos con el límite de tamaño
+	// Read the data under the size cap
 	reader = io.LimitReader(reader, e.maxBytes+1)
 	data, err := io.ReadAll(reader)
 	if err != nil {
@@ -106,8 +106,8 @@ func (e *PDFExtractor) ExtractWithMetadata(ctx context.Context, reader io.Reader
 	cleanText := e.cleaner.Clean(rawText)
 	totalWords := len(strings.Fields(cleanText))
 
-	// Sin rango, los umbrales se miden sobre el documento entero, como siempre; con
-	// rango, solo sobre sus páginas, y su fallo es ErrPageRangeWithoutText.
+	// Without a range the thresholds are measured over the whole document, as always;
+	// with a range, only over its pages, and their failure is ErrPageRangeWithoutText.
 	scannedErr := ErrPDFScanned
 	if pageRange.IsSet() {
 		scannedErr = ErrPageRangeWithoutText
@@ -199,8 +199,8 @@ func (e *PDFExtractor) extract(ctx context.Context, rs io.ReaderAt, size int64, 
 		return extraction{pageCount: 0, metadata: map[string]string{}}, nil
 	}
 
-	// El rango se aplica aquí: page_to más allá del final se recorta al total, y
-	// page_from más allá del final es un error propio.
+	// The range is applied here: a page_to past the end is clamped to the total, and
+	// a page_from past the end is its own error.
 	first, last := 1, pageCount
 	if pageRange.From > 0 {
 		first = pageRange.From
