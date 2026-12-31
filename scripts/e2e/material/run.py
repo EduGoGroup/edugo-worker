@@ -1255,9 +1255,9 @@ def case_m4(res, args, cfg):
     res.check("la evaluación queda published", "published", row["status"],
               row["status"] == "published")
     status, assigned = call("POST", f"{LEARNING}/api/v1/assessments/{assessment_id}/assignments",
-                            {"subject_offering_id": school["offering_id"]}, teacher, ok=None)
-    res.check("asignar a Ciencias 5to B responde 2xx (o 409 si ya estaba)", "200/201/204/409",
-              status, status in (200, 201, 204, 409), None if status < 300 else assigned)
+                            {"subject_offering_ids": [school["offering_id"]]}, teacher, ok=None)
+    res.check("asignar a Ciencias 5to B responde 201", 201,
+              status, status == 201, None if status < 300 else assigned)
 
     # 3 · Wait (capped) for the prep to finish, and note whether it made it in time.
     wait_s = cfg["prep_wait_seconds"]

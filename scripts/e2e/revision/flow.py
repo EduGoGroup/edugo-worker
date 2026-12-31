@@ -258,7 +258,7 @@ def prepare_exam(case, actors, cfg):
     token = teacher(actors)
     c.call("POST", f"{c.LEARNING}/api/v1/assessments/{exam['assessment_id']}/publish", None, token)
     c.call("POST", f"{c.LEARNING}/api/v1/assessments/{exam['assessment_id']}/assignments",
-           {"subject_offering_id": actors["offering"]}, token, ok=(200, 201, 204, 409))
+           {"subject_offering_ids": [actors["offering"]]}, token, ok=(201,))
     case.measure("prep_status_at_publish", {q["key"]: question_row(q["id"])["llm_prep_status"]
                                             for q in exam["questions"]})
     return exam
