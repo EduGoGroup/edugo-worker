@@ -243,33 +243,27 @@ func TestDLQConfig_NoRetries(t *testing.T) {
 	cases := map[string]DLQConfig{
 		"zero value": {},
 		"defaults":   (&Config{}).GetDeadLetterConfigWithDefaults(),
-		"custom":     {Enabled: true, DLXExchange: "custom_dlx", DLXRoutingKey: "custom.dlq"},
+		"enabled":    {Enabled: true},
 	}
 	for name, cfg := range cases {
 		got := cfg.ToShared()
 		if got.MaxRetries != 0 {
 			t.Errorf("%s: ToShared().MaxRetries = %d, want 0", name, got.MaxRetries)
 		}
-		// Whole-struct equality: no delay, no backoff and nothing else set either.
-		want := rabbit.DLQConfig{Enabled: cfg.Enabled, DLXExchange: cfg.DLXExchange, DLXRoutingKey: cfg.DLXRoutingKey}
+		// Whole-struct equality: no delay, no backoff and no exchange/routing key in config.
+		want := rabbit.DLQConfig{Enabled: cfg.Enabled}
 		if got != want {
 			t.Errorf("%s: ToShared() = %+v, want %+v", name, got, want)
 		}
 	}
 }
 
-// TestDeadLetterConfigWithDefaults: an empty configuration enables the dead-letter queue
-// and names it after the review lane; explicit names survive.
+// TestDeadLetterConfigWithDefaults: an empty configuration enables the dead-letter queue;
+// exchange and queue names come from rabbit.EduGoLanes(), not from worker config.
 func TestDeadLetterConfigWithDefaults(t *testing.T) {
 	got := (&Config{}).GetDeadLetterConfigWithDefaults()
-	want := DLQConfig{Enabled: true, DLXExchange: "edugo_dlx", DLXRoutingKey: "edugo.attempt.review_requested.dlq"}
+	want := DLQConfig{Enabled: true}
 	if got != want {
 		t.Errorf("defaults = %+v, want %+v", got, want)
-	}
-	cfg := &Config{}
-	cfg.Messaging.RabbitMQ.DLQ = DLQConfig{DLXExchange: "x_dlx", DLXRoutingKey: "x.dlq"}
-	got = cfg.GetDeadLetterConfigWithDefaults()
-	if !got.Enabled || got.DLXExchange != "x_dlx" || got.DLXRoutingKey != "x.dlq" {
-		t.Errorf("explicit names must survive: %+v", got)
 	}
 }

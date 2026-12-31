@@ -154,8 +154,10 @@ func TestLoaded_SwitchLoadsBeforeCall(t *testing.T) {
 	log := &spyLogger{}
 	loaded := NewLoadedModel().WithLogger(log, m.srv.URL)
 	lim := inferencecap.New("local", 1, nil)
-	pa := New(Config{BaseURL: m.srv.URL, Model: "model-a", Timeout: 120 * time.Millisecond, Limiter: lim, Loaded: loaded})
-	pb := New(Config{BaseURL: m.srv.URL, Model: "model-b", Timeout: 120 * time.Millisecond, Limiter: lim, Loaded: loaded})
+	// Both calls must succeed: the timeout only has to outlast the 80 ms the mock sleeps,
+	// with room for a slow machine.
+	pa := New(Config{BaseURL: m.srv.URL, Model: "model-a", Timeout: 10 * time.Second, Limiter: lim, Loaded: loaded})
+	pb := New(Config{BaseURL: m.srv.URL, Model: "model-b", Timeout: 10 * time.Second, Limiter: lim, Loaded: loaded})
 	loaded.RegisterProvider(pa, "exec-a")
 	loaded.RegisterProvider(pb, "exec-b")
 
@@ -273,10 +275,16 @@ func TestProvider_TimedOutInARow(t *testing.T) {
 	if p.TimedOutInARow() != 2 {
 		t.Fatalf("expected 2 timeouts in a row, got %d", p.TimedOutInARow())
 	}
+	// From here on the short timeout is only for the call the server hangs on. A call the
+	// server answers, and the cancelled one below, get a generous timeout, so a slow
+	// machine cannot turn them into a timeout.
+	const hangTimeout, answerTimeout = 40 * time.Millisecond, 10 * time.Second
 	for _, m := range []int32{0, 2, 3, 4} {
 		srv.genMode.Store(1)
+		p.httpClient.Timeout = hangTimeout
 		_ = reviewErr(context.Background(), p)
 		srv.genMode.Store(m)
+		p.httpClient.Timeout = answerTimeout
 		_ = reviewErr(context.Background(), p)
 		if p.TimedOutInARow() != 0 {
 			t.Fatalf("mode %d: expected reset to 0, got %d", m, p.TimedOutInARow())

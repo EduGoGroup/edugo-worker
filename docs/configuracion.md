@@ -109,12 +109,9 @@ database:
 # Mensajería
 messaging:
   rabbitmq:
-    queues:
-      material_uploaded: "edugo.material.uploaded"
-      assessment_attempt: "edugo.assessment.attempt"
-    exchanges:
-      materials: "edugo.materials"
     prefetch_count: 5
+    dlq:
+      enabled: true   # los nombres de colas e intercambios salen de rabbit.EduGoLanes() (AR-06.19f)
 
 # NLP (IA para generación de contenido)
 nlp:

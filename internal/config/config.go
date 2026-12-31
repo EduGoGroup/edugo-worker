@@ -29,59 +29,25 @@ type MessagingConfig struct {
 
 type RabbitMQConfig struct {
 	URL           string            `mapstructure:"url"`
-	Queues        QueuesConfig      `mapstructure:"queues"`
-	Exchanges     ExchangeConfig    `mapstructure:"exchanges"`
 	PrefetchCount int               `mapstructure:"prefetch_count"`
 	DLQ           DLQConfig         `mapstructure:"dlq"`
 	Resubscribe   ResubscribeConfig `mapstructure:"resubscribe"`
 }
 
 // DLQConfig configures the worker's dead-letter queue. The queue is only transport: there
-// are no retry knobs, the flows retry on the engine (ADR 0051).
+// are no retry knobs, the flows retry on the engine (ADR 0051), and queue/exchange names
+// come from rabbit.EduGoLanes().
 type DLQConfig struct {
-	Enabled       bool   `mapstructure:"enabled"`
-	DLXExchange   string `mapstructure:"dlx_exchange"`
-	DLXRoutingKey string `mapstructure:"dlx_routing_key"`
+	Enabled bool `mapstructure:"enabled"`
 }
 
 // ToShared converts the local configuration into the shared rabbit.DLQConfig. MaxRetries
 // is always 0: the transport never retries, whatever the configuration says.
 func (c DLQConfig) ToShared() rabbit.DLQConfig {
 	return rabbit.DLQConfig{
-		Enabled:       c.Enabled,
-		MaxRetries:    0,
-		DLXExchange:   c.DLXExchange,
-		DLXRoutingKey: c.DLXRoutingKey,
+		Enabled:    c.Enabled,
+		MaxRetries: 0,
 	}
-}
-
-type QueuesConfig struct {
-	// MaterialUploaded es la cola del carril de materiales. Plan 040: el worker
-	// dejó de consumirla (su processor/binding se retiraron); el plan 041 la revive
-	// con su propio processor. Se conserva en config para ese retorno.
-	MaterialUploaded string `mapstructure:"material_uploaded"`
-	// AttemptReviewRequested es la cola del carril de revisión asistida (plan 040):
-	// recibe los eventos attempt.review_requested que publica learning al hacer submit.
-	AttemptReviewRequested string `mapstructure:"attempt_review_requested"`
-	// QuestionPrepRequested es la cola del carril de preparación (plan 042 F2a):
-	// recibe los eventos question.prep_requested que publica learning al crear/editar
-	// una pregunta short_answer/open_ended. Canal propio por riel (D-042.3): NO comparte
-	// cola con el carril de revisión.
-	QuestionPrepRequested string `mapstructure:"question_prep_requested"`
-	// MaterialAssessmentRequested es la cola del carril material→evaluación (plan 043 F3c):
-	// recibe los eventos material.assessment_requested que publica learning al pedir la
-	// generación de una evaluación desde un material. Canal propio por riel (D-043): NO
-	// comparte cola con revisión ni preparación.
-	MaterialAssessmentRequested string `mapstructure:"material_assessment_requested"`
-}
-
-type ExchangeConfig struct {
-	// Materials lo publica learning (carril materiales). El worker sigue declarándolo
-	// aunque no consuma su cola: el publisher no declara exchanges, así que un Rabbit
-	// fresco rompería el publish de material si el worker dejara de declararlo.
-	Materials string `mapstructure:"materials"`
-	// Assessments lo publica learning para el carril de evaluaciones/revisión (plan 040).
-	Assessments string `mapstructure:"assessments"`
 }
 
 type LoggingConfig struct {
@@ -286,72 +252,10 @@ func (c *Config) GetHealthConfigWithDefaults() HealthConfig {
 // GetDeadLetterConfigWithDefaults returns the dead-letter configuration with its defaults.
 func (c *Config) GetDeadLetterConfigWithDefaults() DLQConfig {
 	cfg := c.Messaging.RabbitMQ.DLQ
-
 	if !cfg.Enabled {
 		cfg.Enabled = true
 	}
-	if cfg.DLXExchange == "" {
-		cfg.DLXExchange = "edugo_dlx"
-	}
-	if cfg.DLXRoutingKey == "" {
-		// El único consumidor activo del worker es el carril de revisión (plan 040);
-		// la cola muerta se nombra por él. Es también el nombre de la cola DLQ que
-		// declara el consumer compartido (setupDLQ usa la routing key como nombre).
-		cfg.DLXRoutingKey = "edugo.attempt.review_requested.dlq"
-	}
-
 	return cfg
-}
-
-// GetExchangesConfigWithDefaults retorna la configuración de exchanges con valores por defecto
-func (c *Config) GetExchangesConfigWithDefaults() ExchangeConfig {
-	cfg := c.Messaging.RabbitMQ.Exchanges
-	if cfg.Materials == "" {
-		cfg.Materials = "edugo.materials"
-	}
-	if cfg.Assessments == "" {
-		cfg.Assessments = "edugo.assessments"
-	}
-	return cfg
-}
-
-// GetQueuesConfigWithDefaults retorna la configuración de colas con valores por defecto.
-func (c *Config) GetQueuesConfigWithDefaults() QueuesConfig {
-	cfg := c.Messaging.RabbitMQ.Queues
-	if cfg.MaterialUploaded == "" {
-		cfg.MaterialUploaded = "edugo.material.uploaded"
-	}
-	if cfg.AttemptReviewRequested == "" {
-		cfg.AttemptReviewRequested = "edugo.attempt.review_requested"
-	}
-	if cfg.QuestionPrepRequested == "" {
-		cfg.QuestionPrepRequested = "edugo.question.prep_requested"
-	}
-	if cfg.MaterialAssessmentRequested == "" {
-		cfg.MaterialAssessmentRequested = "edugo.material.assessment.requested"
-	}
-	return cfg
-}
-
-// PrepDLQName es el nombre de la cola muerta del carril de preparación. Sigue la
-// convención del carril de revisión (cola + ".dlq"): dead-letters propios por riel.
-func (c QueuesConfig) PrepDLQName() string {
-	q := c.QuestionPrepRequested
-	if q == "" {
-		q = "edugo.question.prep_requested"
-	}
-	return q + ".dlq"
-}
-
-// MaterialAssessmentDLQName es el nombre de la cola muerta del carril material→
-// evaluación (plan 043 F3c). Sigue la convención de los otros rieles (cola + ".dlq"):
-// dead-letters propios por riel.
-func (c QueuesConfig) MaterialAssessmentDLQName() string {
-	q := c.MaterialAssessmentRequested
-	if q == "" {
-		q = "edugo.material.assessment.requested"
-	}
-	return q + ".dlq"
 }
 
 // RateLimiterConfig configuración del rate limiter

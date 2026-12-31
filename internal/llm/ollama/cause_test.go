@@ -236,16 +236,24 @@ func TestOllamaCause_FourthTimeoutInARowIsService(t *testing.T) {
 		defer srv.Close()
 		defer close(done)
 
+		// Only a call the server hangs on may run out of time: it gets a short deadline.
+		// A call the server answers gets a generous one, so a slow machine cannot turn
+		// its 200 or its 500 into a timeout.
+		const hangDeadline, answerDeadline = 20 * time.Millisecond, 10 * time.Second
 		p := New(Config{
 			BaseURL:           srv.URL,
 			Model:             "m",
-			Timeout:           25 * time.Millisecond,
+			Timeout:           answerDeadline,
 			TimeoutsToService: timeoutsToService,
 		})
 		tr := NewTranslator(func(context.Context) error { return nil }, p)
 
 		for i, wantCause := range want {
-			tryCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			deadline := answerDeadline
+			if modes[i] == "hang" {
+				deadline = hangDeadline
+			}
+			tryCtx, cancel := context.WithTimeout(context.Background(), deadline)
 			_, err := p.ReviewAnswer(tryCtx, llm.ReviewRequest{QuestionText: "q", StudentAnswer: "a"})
 			cancel()
 

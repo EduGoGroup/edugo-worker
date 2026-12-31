@@ -283,12 +283,9 @@ main()
 │     ├─ HealthChecks (PG, Mongo, RMQ)
 │     └─ MetricsServer (Prometheus)
 │
-├─ 3. setupRabbitMQ()                  # Exchange + queue + binding
-│     ├─ ExchangeDeclare("edugo.materials", "topic")
-│     ├─ QueueDeclare("edugo.material.uploaded", durable)
-│     │   └─ x-max-priority: 10
-│     │   └─ x-dead-letter-exchange: "edugo_dlq"
-│     └─ QueueBind("material.uploaded")
+├─ 3. setupRabbitMQ()                  # La lista compartida de colas (AR-06.19f)
+│     └─ conn.EnsureLanes(rabbit.EduGoLanes())
+│         └─ intercambios, colas y enlaces de review, prep, material y section_text
 │
 ├─ 4. MultiRateLimiter                 # Token bucket por event_type
 │
