@@ -66,9 +66,14 @@ func (r *recordingRunner) run(ctx context.Context, program string, args ...strin
 	return runCommand(ctx, program, args...)
 }
 
+// imagesReal are the settings for the tests that run the real Poppler. The page timeout
+// is generous on purpose: these tests count images, they do not measure speed, and on a
+// busy machine a 5 s page timeout turned a slow render into "no image".
+var imagesReal = ImageSettings{Enabled: true, RenderDPI: imagesOn.RenderDPI, PageTimeout: time.Minute}
+
 func realImagesExtractor(t *testing.T, log logger.Logger, run commandRunner, root string) *PDFExtractor {
 	t.Helper()
-	ex, err := NewExtractor(log, testMaxBytes, withImages(imagesOn, run, exec.LookPath, root))
+	ex, err := NewExtractor(log, testMaxBytes, withImages(imagesReal, run, exec.LookPath, root))
 	require.NoError(t, err, "las imágenes de las páginas necesitan Poppler (pdftoppm y pdfimages)")
 	return ex.(*PDFExtractor)
 }
@@ -209,7 +214,7 @@ func TestImagesIntegration_Measure(t *testing.T) {
 	version, err := exec.Command("pdftoppm", "-v").CombinedOutput()
 	require.NoError(t, err)
 	t.Logf("Poppler: %s", strings.TrimSpace(string(version)))
-	t.Logf("resolución: %d dpi; tope por página: %s", imagesOn.RenderDPI, imagesOn.PageTimeout)
+	t.Logf("resolución: %d dpi; tope por página: %s", imagesReal.RenderDPI, imagesReal.PageTimeout)
 	t.Logf("| PDF | páginas | ms/página | KB/página renderizada | incrustadas |")
 	t.Logf("|---|---|---|---|---|")
 
