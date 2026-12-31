@@ -2,23 +2,9 @@
 # Plan 037 (D-037.11): worker en estado esqueleto, sin Postgres ni Mongo.
 messaging:
   rabbitmq:
-    queues:
-      # Carril materiales (plan 041 lo revive como consumidor); hoy el worker no lo consume.
-      material_uploaded: "edugo.material.uploaded"
-      # Carril revisión asistida (plan 040): cola que consume el worker hoy.
-      attempt_review_requested: "edugo.attempt.review_requested"
-      # Carril preparación (plan 042 F2a).
-      question_prep_requested: "edugo.question.prep_requested"
-      # Carril material→evaluación (plan 043 F3c).
-      material_assessment_requested: "edugo.material.assessment.requested"
-    exchanges:
-      materials: "edugo.materials"
-      assessments: "edugo.assessments"
     prefetch_count: 5
     dlq:
       enabled: true
-      dlx_exchange: "edugo_dlx"
-      dlx_routing_key: "edugo.attempt.review_requested.dlq"
     resubscribe:
       initial_delay: "1s" # RABBITMQ_RESUBSCRIBE_INITIAL_DELAY
       max_delay: "30s" # RABBITMQ_RESUBSCRIBE_MAX_DELAY

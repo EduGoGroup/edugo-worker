@@ -64,24 +64,14 @@ El worker está construido con una arquitectura limpia basada en:
 └─────────────────────────────────┘
 ```
 
-### Topología RabbitMQ (estado esqueleto, plan 037 D-037.11)
+### Topología RabbitMQ (lista compartida, AR-06.19f)
 
-El worker declara y conecta la topología de RabbitMQ como cáscara, pero **no
-consume negocio**: el `ProcessorRegistry` arranca vacío.
-
-- **Un exchange** (`topic`): `edugo.materials` — existe; `edugo-api-learning`
-  publica `material.uploaded`.
-- **Una cola**: `edugo.material.uploaded`, con un único binding a la routing key
-  `material.uploaded`, declarada al arrancar (soporte DLQ).
-- **Consumo**: el worker arranca el consumer sobre esa cola, pero al no haber
-  ningún processor registrado, cualquier mensaje sería rechazado al DLQ ("no
-  processor registered"). En la práctica **el worker no procesa nada hasta F3**.
-- **Actores**: `edugo-api-learning` (productor) → `edugo-worker` (consumidor
-  cáscara, sin processors).
-
-RabbitMQ se mantiene cableado a propósito: es la **cola del norte LLM** (D-037.3),
-donde 037-F3 registrará los processors nuevos (evaluación por LLM), con su store
-y orquestación propios.
+La lista única de intercambios, colas, routing keys y colas muertas vive en
+`edugo-shared/messaging/rabbit` (`rabbit.EduGoLanes()`). Al arrancar, tanto
+`edugo-api-learning` como `edugo-worker` declaran esa misma topología con
+`conn.EnsureLanes(rabbit.EduGoLanes())`, y el worker toma de esa lista las colas
+y colas muertas de sus carriles (`review`, `prep` y `material`), sin nombres
+duplicados en `config.yaml` ni variables de entorno para renombrar colas.
 
 Contexto de lo retirado antes del esqueleto:
 
@@ -278,11 +268,9 @@ make llm-harness ARGS="-provider api -api-provider anthropic -api-key $LLM_API_K
 messaging:
   rabbitmq:
     url: amqp://guest:guest@localhost:5672/
-    prefetch_count: 10
-    queues:
-      material_uploaded: material.uploaded
-    exchanges:
-      materials: edugo.materials
+    prefetch_count: 5
+    dlq:
+      enabled: true
 
 logging:
   level: info

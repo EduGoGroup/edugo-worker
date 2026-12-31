@@ -31,14 +31,14 @@ var transportLanes = []struct{ name, consumer string }{
 // which fixes MaxRetries to 0) and the hooks from bootstrap.WithTransportHooks. Only the
 // names of the dead-letter exchange and queue are the test's.
 func laneTransportConfig(consumer, dlxName, dlqName string) rabbit.ConsumerConfig {
-	dlq := (&config.Config{}).GetDeadLetterConfigWithDefaults()
+	dlq := (&config.Config{}).GetDeadLetterConfigWithDefaults().ToShared()
 	dlq.DLXExchange = dlxName
 	dlq.DLXRoutingKey = dlqName
 	return bootstrap.WithTransportHooks(rabbit.ConsumerConfig{
 		Name:          consumer,
 		AutoAck:       false,
 		PrefetchCount: 1,
-		DLQ:           dlq.ToShared(),
+		DLQ:           dlq,
 	}, discardLogger())
 }
 

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/EduGoGroup/edugo-shared/logger"
-	"github.com/EduGoGroup/edugo-shared/messaging/events"
 	rabbit "github.com/EduGoGroup/edugo-shared/messaging/rabbit"
 	"github.com/EduGoGroup/edugo-worker/internal/application/processor"
 	"github.com/EduGoGroup/edugo-worker/internal/application/rescue"
@@ -19,7 +18,6 @@ import (
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/metrics"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/ratelimiter"
 	"github.com/EduGoGroup/edugo-worker/internal/infrastructure/shutdown"
-	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 func main() {
@@ -62,8 +60,8 @@ func main() {
 
 	resources.Logger.Info("✅ Worker iniciado correctamente")
 
-	// 3. Configurar RabbitMQ queue y exchange
-	if err := setupRabbitMQ(resources.RabbitMQChannel, cfg); err != nil {
+	// 3. Configurar topología compartida de RabbitMQ
+	if err := setupRabbitMQ(resources.RabbitMQConn); err != nil {
 		resources.Logger.Error("Error configurando RabbitMQ", "error", err.Error())
 		log.Fatal(err)
 	}
@@ -145,14 +143,15 @@ func main() {
 	}
 
 	// 7. Iniciar supervisores por carril (conexión + consumidor propio por carril; AR-MINT.4)
-	queuesCfg := cfg.GetQueuesConfigWithDefaults()
-	reviewQueue := queuesCfg.AttemptReviewRequested
-	prepQueue := queuesCfg.QuestionPrepRequested
-	materialQueue := queuesCfg.MaterialAssessmentRequested
-
-	specs := defaultLaneSpecs(queuesCfg, dlqCfg)
+	specs, err := defaultLaneSpecs(rabbit.EduGoLanes())
+	if err != nil {
+		resources.Logger.Error("Error resolviendo carriles de RabbitMQ", "error", err.Error())
+		log.Fatal(err)
+	}
 	supervisors := make([]*lane.Supervisor, 0, len(specs))
+	queuesByLane := make(map[string]string, len(specs))
 	for _, s := range specs {
+		queuesByLane[s.name] = s.queue
 		consumerCfg := buildLaneConsumerConfig(s, prefetchCount, dlqCfg, resources.Logger)
 		sup := lane.NewSupervisor(lane.SupervisorConfig{
 			Lane:          s.name,
@@ -175,9 +174,9 @@ func main() {
 	}
 
 	resources.Logger.Info("Worker escuchando eventos",
-		"review_queue", reviewQueue,
-		"prep_queue", prepQueue,
-		"material_queue", materialQueue,
+		"review_queue", queuesByLane["review"],
+		"prep_queue", queuesByLane["prep"],
+		"material_queue", queuesByLane["material"],
 		"prefetch_count", prefetchCount,
 		"dlq_enabled", dlqCfg.Enabled)
 
@@ -268,15 +267,35 @@ type laneSpec struct {
 	name         string
 	queue        string
 	consumerName string
+	dlxExchange  string
 	dlxKey       string
 }
 
-func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []laneSpec {
-	return []laneSpec{
-		{name: "review", queue: queuesCfg.AttemptReviewRequested, consumerName: "edugo-worker", dlxKey: dlqCfg.DLXRoutingKey},
-		{name: "prep", queue: queuesCfg.QuestionPrepRequested, consumerName: "edugo-worker-prep", dlxKey: queuesCfg.PrepDLQName()},
-		{name: "material", queue: queuesCfg.MaterialAssessmentRequested, consumerName: "edugo-worker-material", dlxKey: queuesCfg.MaterialAssessmentDLQName()},
+func defaultLaneSpecs(lanes []rabbit.Lane) ([]laneSpec, error) {
+	byName := make(map[string]rabbit.Lane, len(lanes))
+	for _, l := range lanes {
+		byName[l.Name] = l
 	}
+	consumers := []struct{ name, consumer string }{
+		{name: "review", consumer: "edugo-worker"},
+		{name: "prep", consumer: "edugo-worker-prep"},
+		{name: "material", consumer: "edugo-worker-material"},
+	}
+	specs := make([]laneSpec, 0, len(consumers))
+	for _, c := range consumers {
+		l, ok := byName[c.name]
+		if !ok {
+			return nil, fmt.Errorf("missing shared rabbit lane %q", c.name)
+		}
+		specs = append(specs, laneSpec{
+			name:         c.name,
+			queue:        l.Queue,
+			consumerName: c.consumer,
+			dlxExchange:  l.DeadLetterExchange,
+			dlxKey:       l.DeadLetterQueue,
+		})
+	}
+	return specs, nil
 }
 
 // buildLaneConsumerConfig builds the per-lane RabbitMQ consumer configuration. The queue
@@ -285,6 +304,7 @@ func defaultLaneSpecs(queuesCfg config.QueuesConfig, dlqCfg rabbit.DLQConfig) []
 // WithTransportHooks.
 func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DLQConfig, log logger.Logger) rabbit.ConsumerConfig {
 	laneDLQ := baseDLQ
+	laneDLQ.DLXExchange = spec.dlxExchange
 	laneDLQ.DLXRoutingKey = spec.dlxKey
 	return bootstrap.WithTransportHooks(rabbit.ConsumerConfig{
 		Name:          spec.consumerName,
@@ -294,138 +314,8 @@ func buildLaneConsumerConfig(spec laneSpec, prefetchCount int, baseDLQ rabbit.DL
 	}, log)
 }
 
-// setupRabbitMQ configures exchanges, queue and bindings.
-//
-// Post-diet topology (plan 040 §6.2):
-//   - Declares the exchange `edugo.assessments` (topic, durable) — review lane.
-//   - Declares the queue `edugo.attempt.review_requested` (durable, priority + DLX) and
-//     binds it to `edugo.assessments` with routing key `attempt.review_requested`. It is
-//     the queue the worker consumes today (the review flow, internal/flow/review).
-//   - Still declares the exchange `edugo.materials` even though it does NOT consume its
-//     queue: learning publishes there and the publisher does not declare exchanges; a
-//     fresh Rabbit would break material publishing if the worker stopped declaring it.
-//     Plan 041 revives the queue/consumer.
-//   - Coherent DLX: the queue's `x-dead-letter-exchange` arg takes its name from config
-//     (it used to hardcode `edugo_dlq`, which nobody declared, while the consumer declares
-//     `edugo_dlx`). `x-dead-letter-routing-key` is added so the native dead-letter lands
-//     in the same DLQ queue that the shared consumer declares.
-func setupRabbitMQ(ch *amqp.Channel, cfg *config.Config) error {
-	exchanges := cfg.GetExchangesConfigWithDefaults()
-	queues := cfg.GetQueuesConfigWithDefaults()
-	dlq := cfg.GetDeadLetterConfigWithDefaults()
-
-	// Declarar exchange de materiales (solo declaración; sin cola/consumer — plan 041).
-	if err := ch.ExchangeDeclare(
-		exchanges.Materials,
-		"topic",
-		true,  // durable
-		false, // auto-deleted
-		false, // internal
-		false, // no-wait
-		nil,
-	); err != nil {
-		return fmt.Errorf("error declarando materials exchange: %w", err)
-	}
-
-	// Declarar exchange de evaluaciones (carril de revisión).
-	if err := ch.ExchangeDeclare(
-		exchanges.Assessments,
-		"topic",
-		true,  // durable
-		false, // auto-deleted
-		false, // internal
-		false, // no-wait
-		nil,
-	); err != nil {
-		return fmt.Errorf("error declarando assessments exchange: %w", err)
-	}
-
-	// Declarar cola de revisión con prioridad + DLX coherente con config.
-	_, err := ch.QueueDeclare(
-		queues.AttemptReviewRequested,
-		true,  // durable
-		false, // delete when unused
-		false, // exclusive
-		false, // no-wait
-		amqp.Table{
-			"x-max-priority":            10,
-			"x-dead-letter-exchange":    dlq.DLXExchange,
-			"x-dead-letter-routing-key": dlq.DLXRoutingKey,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("error declarando cola de revisión: %w", err)
-	}
-
-	// Bind cola de revisión al routing key attempt.review_requested.
-	if err := ch.QueueBind(
-		queues.AttemptReviewRequested,
-		"attempt.review_requested",
-		exchanges.Assessments,
-		false,
-		nil,
-	); err != nil {
-		return fmt.Errorf("error binding cola de revisión: %w", err)
-	}
-
-	// Cola del carril de PREPARACIÓN (plan 042 F2a): canal propio por riel (D-042.3),
-	// sobre el mismo exchange edugo.assessments pero con routing key y DLQ propias
-	// (no comparte cola con revisión). Su dead-letter cae en la DLQ del riel de prep.
-	if _, err := ch.QueueDeclare(
-		queues.QuestionPrepRequested,
-		true,  // durable
-		false, // delete when unused
-		false, // exclusive
-		false, // no-wait
-		amqp.Table{
-			"x-max-priority":            10,
-			"x-dead-letter-exchange":    dlq.DLXExchange,
-			"x-dead-letter-routing-key": queues.PrepDLQName(),
-		},
-	); err != nil {
-		return fmt.Errorf("error declarando cola de preparación: %w", err)
-	}
-
-	// Bind cola de preparación al routing key question.prep_requested.
-	if err := ch.QueueBind(
-		queues.QuestionPrepRequested,
-		events.EventTypeQuestionPrepRequested,
-		exchanges.Assessments,
-		false,
-		nil,
-	); err != nil {
-		return fmt.Errorf("error binding cola de preparación: %w", err)
-	}
-
-	// Cola del carril MATERIAL→EVALUACIÓN (plan 043 F3c): canal propio por riel. A
-	// diferencia de revisión/preparación, se bindea al exchange edugo.materials (donde
-	// learning publica material.assessment_requested), con routing key y DLQ propias.
-	if _, err := ch.QueueDeclare(
-		queues.MaterialAssessmentRequested,
-		true,  // durable
-		false, // delete when unused
-		false, // exclusive
-		false, // no-wait
-		amqp.Table{
-			"x-max-priority":            10,
-			"x-dead-letter-exchange":    dlq.DLXExchange,
-			"x-dead-letter-routing-key": queues.MaterialAssessmentDLQName(),
-		},
-	); err != nil {
-		return fmt.Errorf("error declarando cola de materiales: %w", err)
-	}
-
-	// Bind cola de materiales al routing key material.assessment_requested sobre el
-	// exchange edugo.materials.
-	if err := ch.QueueBind(
-		queues.MaterialAssessmentRequested,
-		events.EventTypeMaterialAssessmentRequested,
-		exchanges.Materials,
-		false,
-		nil,
-	); err != nil {
-		return fmt.Errorf("error binding cola de materiales: %w", err)
-	}
-
-	return nil
+// setupRabbitMQ declares the shared RabbitMQ topology (exchanges, queues and bindings)
+// defined in rabbit.EduGoLanes().
+func setupRabbitMQ(conn *rabbit.Connection) error {
+	return conn.EnsureLanes(rabbit.EduGoLanes())
 }

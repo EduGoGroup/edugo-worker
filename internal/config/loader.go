@@ -119,10 +119,6 @@ func Load() (*Config, error) {
 			"service_jwt.secret":    "SERVICE_JWT_SECRET",
 			"api_academic.base_url": "API_ACADEMIC_BASE_URL",
 			"api_learning.base_url": "API_LEARNING_BASE_URL",
-			// Carril de materiales (plan 043 F3c): cola del riel material→evaluación. El
-			// broker real es CloudAMQP (staging); este override permite fijar el nombre por
-			// entorno sin tocar el YAML.
-			"messaging.rabbitmq.queues.material_assessment_requested": "MATERIAL_ASSESSMENT_REQUESTED_QUEUE",
 			// LLM (plan 039 D-039.3, AR-WORKER.5): hosts locales y credenciales API de EduGo.
 			"llm.hosts.local.base_url":      "LLM_LOCAL_BASE_URL",
 			"llm.hosts.local.max_in_flight": "LLM_LOCAL_MAX_IN_FLIGHT",
