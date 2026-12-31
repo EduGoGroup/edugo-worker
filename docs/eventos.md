@@ -57,46 +57,28 @@ const (
 
 ## 3. Queue Configuration
 
-**Archivo:** `cmd/main.go` → `setupRabbitMQ()`
+**Las colas no se declaran ni se nombran aquí** (AR-06.19f). La lista única vive en
+`edugo-shared/messaging/rabbit`, en `rabbit.EduGoLanes()`: intercambio, clave, cola y cola muerta de cada
+carril. `cmd/main.go` → `setupRabbitMQ()` es una sola llamada, `conn.EnsureLanes(rabbit.EduGoLanes())`, y
+`edugo-api-learning` hace la misma al conectar.
 
-```go
-// Queue declaration
-ch.QueueDeclare(
-    "edugo.material.uploaded",  // nombre
-    true,                        // durable
-    false,                       // delete when unused
-    false,                       // exclusive
-    false,                       // no-wait
-    amqp.Table{
-        "x-max-priority":         10,                // Soporte de prioridades
-        "x-dead-letter-exchange": "edugo_dlq",       // Dead Letter Queue
-    },
-)
-```
+| Carril | Intercambio | Clave | Cola |
+|---|---|---|---|
+| `review` | `edugo.assessments` | `attempt.review_requested` | `edugo.attempt.review_requested` |
+| `prep` | `edugo.assessments` | `question.prep_requested` | `edugo.question.prep_requested` |
+| `material` | `edugo.materials` | `material.assessment_requested` | `edugo.material.assessment.requested` |
+| `section_text` | `edugo.materials` | `section.text_requested` | `edugo.section.text_requested` |
 
 | Propiedad | Valor | Descripción |
 |-----------|-------|-------------|
 | Durable | `true` | Sobrevive reinicios del broker |
-| Auto-delete | `false` | No se elimina cuando no hay consumers |
-| Exclusive | `false` | Compartida entre consumers |
 | Max Priority | `10` | Soporte para mensajes con prioridad 0-10 |
-| DLQ Exchange | `edugo_dlq` | Mensajes que exceden reintentos van aquí |
+| DLX | `edugo_dlx` | La cola muerta de cada carril es su cola con `.dlq`; la crea el consumidor |
 | Prefetch Count | `5` | Configurable en `config.yaml` |
 | Auto-ACK | `false` | ACK manual controlado por el worker |
 
-### Queues configuradas
-
-```yaml
-# config/config.yaml
-messaging:
-  rabbitmq:
-    queues:
-      material_uploaded: "edugo.material.uploaded"
-      assessment_attempt: "edugo.assessment.attempt"
-    exchanges:
-      materials: "edugo.materials"
-    prefetch_count: 5
-```
+El worker consume `review`, `prep` y `material`. En `config.yaml` solo quedan `prefetch_count` y
+`dlq.enabled`: los nombres no se pueden cambiar por configuración ni por variable de entorno.
 
 ---
 
@@ -364,27 +346,16 @@ const EventTypeMiNuevoEvento = "mi_nuevo_evento"
 
 Ver guía en [procesadores.md](procesadores.md#11-cómo-agregar-un-nuevo-processor).
 
-### Paso 4: (Si nueva queue) Agregar config
+### Paso 4: (Si nueva cola) Añadirla a la lista compartida
 
-```yaml
-# config/config.yaml
-messaging:
-  rabbitmq:
-    queues:
-      mi_nuevo_evento: "edugo.mi_nuevo.evento"
-```
+Una cola nueva es una fila más de `rabbit.EduGoLanes()`, en `edugo-shared/messaging/rabbit/lanes.go`. Se
+publica una versión nueva de ese módulo y se sube en el `go.mod` del worker y en el de quien publique el
+evento. Aquí no hay nada que configurar.
 
-### Paso 5: (Si nueva queue) Agregar binding en setupRabbitMQ
+### Paso 5: (Si nueva cola) Darle su consumidor
 
-```go
-// cmd/main.go → setupRabbitMQ()
-ch.QueueBind(
-    cfg.Messaging.RabbitMQ.Queues.MiNuevoEvento,
-    "mi_nuevo.*",  // routing key pattern
-    cfg.Messaging.RabbitMQ.Exchanges.Materials,
-    false, nil,
-)
-```
+En `cmd/main.go`, `defaultLaneSpecs` toma de la lista la cola y la cola muerta del carril: se le añade el
+nombre del carril y el de su consumidor.
 
 ### Paso 6: Configurar rate limiting
 

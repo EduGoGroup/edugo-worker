@@ -60,7 +60,7 @@ func main() {
 
 	resources.Logger.Info("✅ Worker iniciado correctamente")
 
-	// 3. Configurar topología compartida de RabbitMQ
+	// 3. Declare the shared RabbitMQ topology
 	if err := setupRabbitMQ(resources.RabbitMQConn); err != nil {
 		resources.Logger.Error("Error configurando RabbitMQ", "error", err.Error())
 		log.Fatal(err)
