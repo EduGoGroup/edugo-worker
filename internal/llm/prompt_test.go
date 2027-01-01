@@ -25,6 +25,16 @@ func TestBuildGenerationPrompt_ContainsRulesAndMaterial(t *testing.T) {
 	}
 }
 
+// El prompt del banco pide lo mismo que el validador (AR-06.7c).
+func TestBuildGenerationPrompt_AsksWhatTheValidatorChecks(t *testing.T) {
+	p := BuildGenerationPrompt(MaterialInput{Content: "x"}, GenerationParams{})
+	for _, want := range []string{"≥2 elementos para multiple_choice", "≥3 para multiple_select", "2 o más opciones correctas DISTINTAS", "\"passing_score\" 1..100"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("el prompt no contiene %q", want)
+		}
+	}
+}
+
 func TestBuildPrepPrompt_ShortAnswer(t *testing.T) {
 	p := BuildPrepPrompt(PrepRequest{
 		QuestionType:  QuestionTypeShortAnswer,
