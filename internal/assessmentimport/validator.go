@@ -3,6 +3,7 @@ package assessmentimport
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -15,7 +16,6 @@ const (
 	DefaultMaxJSONBytes   = 1 << 20 // 1 MiB
 	DefaultMaxOptionsPerQ = 10
 	maxTitleLen           = 255
-	minOptionsChoice      = 2
 )
 
 // Limits agrupa los límites anti-abuso aplicables al validar.
@@ -110,8 +110,8 @@ func Validate(raw []byte, limits Limits) (*Contract, error) {
 	} else if len(title) > maxTitleLen {
 		issues = append(issues, Issue{-1, "assessment.title", fmt.Sprintf("el título excede %d caracteres", maxTitleLen)})
 	}
-	if ps := c.Assessment.PassingScore; ps != nil && (*ps < 0 || *ps > 100) {
-		issues = append(issues, Issue{-1, "assessment.passing_score", "debe estar entre 0 y 100"})
+	if ps := c.Assessment.PassingScore; ps != nil && (*ps < 1 || *ps > 100) {
+		issues = append(issues, Issue{-1, "assessment.passing_score", "debe estar entre 1 y 100"})
 	}
 
 	if len(c.Questions) == 0 {
@@ -148,26 +148,16 @@ func validateQuestion(idx int, q Question, limits Limits) []Issue {
 		issues = append(issues, Issue{idx, "options", fmt.Sprintf("%d opciones exceden el máximo de %d", len(q.Options), limits.MaxOptionsPerQ)})
 	}
 
-	// Cardinalidad de opciones por tipo (design 038 §5).
-	switch q.QuestionType {
-	case QuestionTypeMultipleChoice, QuestionTypeMultipleSelect:
-		if len(q.Options) < minOptionsChoice {
-			issues = append(issues, Issue{idx, "options", fmt.Sprintf("%s requiere al menos %d opciones", q.QuestionType, minOptionsChoice)})
-		}
-	case QuestionTypeTrueFalse, QuestionTypeShortAnswer, QuestionTypeOpenEnded:
-		if len(q.Options) > 0 {
-			issues = append(issues, Issue{idx, "options", fmt.Sprintf("%s no debe llevar opciones", q.QuestionType)})
-		}
+	options := make([]string, len(q.Options))
+	for i, opt := range q.Options {
+		options[i] = opt.OptionText
 	}
-
-	for oi, opt := range q.Options {
-		if strings.TrimSpace(opt.OptionText) == "" {
-			issues = append(issues, Issue{idx, fmt.Sprintf("options[%d].option_text", oi), "no puede estar vacío"})
+	for _, broken := range append(CheckOptions(q.QuestionType, options), CheckCorrectAnswer(q.QuestionType, options, q.CorrectAnswer)...) {
+		if strings.HasPrefix(broken.Field, "options[") {
+			broken.Field += ".option_text"
 		}
+		issues = append(issues, Issue{idx, broken.Field, broken.Reason})
 	}
-
-	// correct_answer: obligatorio salvo open_ended; con match contra opciones.
-	issues = append(issues, validateCorrectAnswer(idx, q)...)
 
 	// difficulty: null o easy/medium/hard.
 	if q.Difficulty != nil {
@@ -186,70 +176,94 @@ func validateQuestion(idx int, q Question, limits Limits) []Issue {
 	return issues
 }
 
-func validateCorrectAnswer(idx int, q Question) []Issue {
-	if q.QuestionType == QuestionTypeOpenEnded {
-		return nil // open_ended no lleva correcta
-	}
+// Las reglas de las opciones y de la correcta son las del editor de learning
+// (domain/question_rules.go, AR-06.7c): lo que se genera se tiene que poder editar. Las usan
+// el contrato del banco y el validador de candidatas, que es el que decide en producción.
 
-	if len(q.CorrectAnswer) == 0 {
-		return []Issue{{idx, "correct_answer", "obligatorio para este tipo de pregunta"}}
-	}
+// minOptions es cuántas opciones pide cada tipo que las lleva.
+var minOptions = map[string]int{QuestionTypeMultipleChoice: 2, QuestionTypeMultipleSelect: 3}
 
-	switch q.QuestionType {
-	case QuestionTypeMultipleSelect:
-		var answers []string
-		if err := json.Unmarshal(q.CorrectAnswer, &answers); err != nil {
-			return []Issue{{idx, "correct_answer", "multiple_select espera un array JSON de textos"}}
-		}
-		if len(answers) == 0 {
-			return []Issue{{idx, "correct_answer", "el array de respuestas no puede estar vacío"}}
-		}
-		opts := optionTextSet(q.Options)
-		var issues []Issue
-		for _, a := range answers {
-			if _, ok := opts[a]; !ok {
-				issues = append(issues, Issue{idx, "correct_answer", fmt.Sprintf("%q no coincide con ninguna opción", a)})
-			}
-		}
-		return issues
+// RuleIssue es una regla rota de una pregunta: options, options[i] o correct_answer.
+type RuleIssue struct{ Field, Reason string }
 
-	case QuestionTypeTrueFalse:
-		var answer string
-		if err := json.Unmarshal(q.CorrectAnswer, &answer); err != nil {
-			return []Issue{{idx, "correct_answer", "true_false espera 'true' o 'false' como string"}}
-		}
-		a := strings.ToLower(strings.TrimSpace(answer))
-		if a != "true" && a != "false" {
-			return []Issue{{idx, "correct_answer", "true_false espera 'true' o 'false'"}}
-		}
-		return nil
-
-	case QuestionTypeMultipleChoice:
-		var answer string
-		if err := json.Unmarshal(q.CorrectAnswer, &answer); err != nil {
-			return []Issue{{idx, "correct_answer", "multiple_choice espera un string con el texto correcto"}}
-		}
-		if _, ok := optionTextSet(q.Options)[answer]; !ok {
-			return []Issue{{idx, "correct_answer", fmt.Sprintf("%q no coincide (match exacto) con ninguna opción", answer)}}
-		}
-		return nil
-
-	default: // short_answer: string libre, solo obligatorio (ya verificado)
-		var answer string
-		if err := json.Unmarshal(q.CorrectAnswer, &answer); err != nil {
-			return []Issue{{idx, "correct_answer", "short_answer espera un string"}}
-		}
-		if strings.TrimSpace(answer) == "" {
-			return []Issue{{idx, "correct_answer", "no puede estar vacío"}}
-		}
-		return nil
-	}
+// sameOption: no cuentan ni las mayúsculas ni los espacios de los lados.
+func sameOption(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-func optionTextSet(opts []Option) map[string]struct{} {
-	set := make(map[string]struct{}, len(opts))
-	for _, o := range opts {
-		set[o.OptionText] = struct{}{}
+// CheckOptions mira cuántas opciones hay y que ninguna esté en blanco ni repetida.
+func CheckOptions(questionType string, options []string) []RuleIssue {
+	var issues []RuleIssue
+	minimum, takesOptions := minOptions[questionType]
+	switch {
+	case !takesOptions && len(options) > 0:
+		issues = append(issues, RuleIssue{"options", questionType + " no debe llevar opciones"})
+	case len(options) < minimum:
+		issues = append(issues, RuleIssue{"options", fmt.Sprintf("%s requiere al menos %d opciones", questionType, minimum)})
 	}
-	return set
+	for i, option := range options {
+		field := fmt.Sprintf("options[%d]", i)
+		repeated := func(other string) bool { return sameOption(other, option) }
+		switch {
+		case strings.TrimSpace(option) == "":
+			issues = append(issues, RuleIssue{field, "no puede estar vacío"})
+		case slices.ContainsFunc(options[:i], repeated):
+			issues = append(issues, RuleIssue{field, fmt.Sprintf("%q está repetida", option)})
+		}
+	}
+	return issues
+}
+
+// CheckCorrectAnswer mira la correcta según el tipo: una lista en multiple_select, un texto en
+// los demás y nada en open_ended. Aquí la correcta copia la opción letra por letra, que es lo
+// que pide el prompt: learning perdona mayúsculas y espacios, y esto nunca deja pasar de más.
+func CheckCorrectAnswer(questionType string, options []string, raw json.RawMessage) []RuleIssue {
+	broken := func(reason string) []RuleIssue { return []RuleIssue{{"correct_answer", reason}} }
+	if questionType == QuestionTypeOpenEnded {
+		return nil
+	}
+	if len(raw) == 0 {
+		return broken("obligatorio para este tipo de pregunta")
+	}
+	if questionType == QuestionTypeMultipleSelect {
+		return checkCorrectList(options, raw)
+	}
+
+	var answer string
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return broken(questionType + " espera un string")
+	}
+	switch questionType {
+	case QuestionTypeTrueFalse:
+		if !sameOption(answer, "true") && !sameOption(answer, "false") {
+			return broken("true_false espera 'true' o 'false'")
+		}
+	case QuestionTypeMultipleChoice:
+		if !slices.Contains(options, answer) {
+			return broken(fmt.Sprintf("%q no coincide (match exacto) con ninguna opción", answer))
+		}
+	default: // short_answer: un texto libre
+		if strings.TrimSpace(answer) == "" {
+			return broken("no puede estar vacío")
+		}
+	}
+	return nil
+}
+
+func checkCorrectList(options []string, raw json.RawMessage) []RuleIssue {
+	var answers []string
+	if err := json.Unmarshal(raw, &answers); err != nil {
+		return []RuleIssue{{"correct_answer", "multiple_select espera un array JSON de textos"}}
+	}
+	// La misma correcta escrita dos veces es una.
+	if !slices.ContainsFunc(answers, func(answer string) bool { return !sameOption(answer, answers[0]) }) {
+		return []RuleIssue{{"correct_answer", "multiple_select requiere al menos 2 respuestas correctas distintas"}}
+	}
+	var issues []RuleIssue
+	for _, answer := range answers {
+		if !slices.Contains(options, answer) {
+			issues = append(issues, RuleIssue{"correct_answer", fmt.Sprintf("%q no coincide con ninguna opción", answer)})
+		}
+	}
+	return issues
 }
