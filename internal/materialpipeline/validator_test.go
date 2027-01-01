@@ -1,7 +1,10 @@
 package materialpipeline
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -228,5 +231,55 @@ func TestValidateCandidate_NotJSON(t *testing.T) {
 	var ve *ValidationError
 	if !errors.As(err, &ve) {
 		t.Fatalf("esperaba *ValidationError, got: %v", err)
+	}
+}
+
+// La regla del editor de learning (AR-06.7c): lo que no se podría editar no llega al borrador.
+func TestValidateCandidate_ChoiceRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, options, correct string
+		field                  string // vacío: vale
+	}{
+		"varias, tres opciones y dos correctas":     {"multiple_select", `["a","b","c"]`, `["a","b"]`, ""},
+		"varias, con dos opciones":                  {"multiple_select", `["a","b"]`, `["a","b"]`, "options"},
+		"varias, con una correcta":                  {"multiple_select", `["a","b","c"]`, `["a"]`, "correct_answer"},
+		"varias, la misma correcta dos veces":       {"multiple_select", `["a","b","c"]`, `["a","a"]`, "correct_answer"},
+		"varias, una opción repetida":               {"multiple_select", `["a","b","c"," B "]`, `["a","b"]`, "options[3]"},
+		"una, con dos opciones":                     {"multiple_choice", `["a","b"]`, `"a"`, ""},
+		"una, una opción repetida salvo mayúsculas": {"multiple_choice", `["sol","luna","SOL"]`, `"sol"`, "options[2]"},
+		"la correcta, letra por letra":              {"multiple_choice", `["Sol","Luna"]`, `"sol"`, "correct_answer"},
+		"dos en blanco no son repetidas":            {"multiple_choice", `["a",""," "]`, `"a"`, "options[1] options[2]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"version":1,"question_type":%q,"question_text":"x","options":%s,"correct_answer":%s}`, tc.kind, tc.options, tc.correct)
+			_, err := ValidateCandidatePayload([]byte(raw))
+			var got []string
+			var ve *ValidationError
+			if errors.As(err, &ve) {
+				for _, issue := range ve.Issues {
+					got = append(got, issue.Field)
+				}
+			}
+			if fields := strings.Join(got, " "); fields != tc.field {
+				t.Fatalf("campos rotos = %q, se esperaba %q (%v)", fields, tc.field, err)
+			}
+		})
+	}
+}
+
+// Una candidata que no cumple se descarta sola: el resto de la generación sigue.
+func TestConsolidate_DropsOnlyTheBadChoice(t *testing.T) {
+	candidate := func(options []string, correct string) CandidatePayloadV1 {
+		return CandidatePayloadV1{Version: 1, QuestionType: "multiple_select", QuestionText: "x", Options: options, CorrectAnswer: json.RawMessage(correct)}
+	}
+	kept, discarded := Consolidate([]ProposedBatch{{RequestedType: "multiple_select", Candidates: []CandidatePayloadV1{
+		candidate([]string{"a", "b"}, `["a","b"]`),
+		candidate([]string{"a", "b", "c"}, `["a"]`),
+		candidate([]string{"a", "b", "c"}, `["a","a"]`),
+		candidate([]string{"a", "b", "b"}, `["a","b"]`),
+		candidate([]string{"a", "b", "c"}, `["a","c"]`),
+	}}})
+	if len(kept) != 1 || len(discarded) != 4 {
+		t.Fatalf("quedan %d y se descartan %d; se esperaba 1 y 4: %+v", len(kept), len(discarded), discarded)
 	}
 }

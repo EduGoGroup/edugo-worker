@@ -1,6 +1,8 @@
 package assessmentimport
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -169,4 +171,37 @@ func hasField(ve *ValidationError, field string) bool {
 		}
 	}
 	return false
+}
+
+// La misma regla que el editor de learning (AR-06.7c), en el contrato del banco de medida.
+func TestValidate_ChoiceRules(t *testing.T) {
+	question := func(kind, options, correct string) string {
+		return fmt.Sprintf(`{"format":"edugo.assessment_import","version":1,"assessment":{"title":"x"},
+		"questions":[{"question_text":"q","question_type":%q,"options":%s,"correct_answer":%s}]}`, kind, options, correct)
+	}
+	const two, three = `[{"option_text":"A"},{"option_text":"B"}]`, `[{"option_text":"A"},{"option_text":"B"},{"option_text":"C"}]`
+	for name, tc := range map[string]struct{ raw, field string }{
+		"varias, con dos opciones":            {question("multiple_select", two, `["A","B"]`), "options"},
+		"varias, con una correcta":            {question("multiple_select", three, `["A"]`), "correct_answer"},
+		"varias, la misma correcta dos veces": {question("multiple_select", three, `["A","A"]`), "correct_answer"},
+		"una opción repetida":                 {question("multiple_choice", `[{"option_text":"A"},{"option_text":" a"}]`, `"A"`), "options[1].option_text"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Validate([]byte(tc.raw), DefaultLimits())
+			var ve *ValidationError
+			if !errors.As(err, &ve) || !hasField(ve, tc.field) {
+				t.Fatalf("se esperaba un fallo en %s: %v", tc.field, err)
+			}
+		})
+	}
+}
+
+// Con 0 aprobaría todo el mundo: la nota de corte va de 1 a 100, como en learning.
+func TestValidate_PassingScoreFromOne(t *testing.T) {
+	for score, valid := range map[int]bool{0: false, 1: true, 100: true, 101: false} {
+		raw := strings.Replace(validJSON, `"passing_score": 60`, fmt.Sprintf(`"passing_score": %d`, score), 1)
+		if _, err := Validate([]byte(raw), DefaultLimits()); (err == nil) != valid {
+			t.Errorf("passing_score %d: err = %v, se esperaba válido = %v", score, err, valid)
+		}
+	}
 }
