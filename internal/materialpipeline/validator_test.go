@@ -247,6 +247,7 @@ func TestValidateCandidate_ChoiceRules(t *testing.T) {
 		"varias, una opción repetida":               {"multiple_select", `["a","b","c"," B "]`, `["a","b"]`, "options[3]"},
 		"una, con dos opciones":                     {"multiple_choice", `["a","b"]`, `"a"`, ""},
 		"una, una opción repetida salvo mayúsculas": {"multiple_choice", `["sol","luna","SOL"]`, `"sol"`, "options[2]"},
+		"la correcta, letra por letra":              {"multiple_choice", `["Sol","Luna"]`, `"sol"`, "correct_answer"},
 		"dos en blanco no son repetidas":            {"multiple_choice", `["a",""," "]`, `"a"`, "options[1] options[2]"},
 	} {
 		t.Run(name, func(t *testing.T) {

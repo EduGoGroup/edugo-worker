@@ -33,7 +33,7 @@ type QualityReport struct {
 
 // Run corre la pasada 3 sobre un job: valida cada candidata viva (status=candidate) contra
 // el contrato import v1 (materialpipeline.ValidateCandidatePayload — tipos, opciones
-// completas y ≥2 en mc/ms, correct_answer presente en opciones, obligatorio salvo
+// completas, ≥2 en mc y ≥3 en ms, correct_answer presente en opciones, obligatorio salvo
 // open_ended) más el techo anti-abuso de opciones del 038 (≤ MaxOptionsPerQ). La que no
 // valida → dropped_irrelevant (contrato §4: no hay estado nuevo, «no apta» ⊂ «no entra al
 // draft»). Idempotente: las terminales se saltan; nada se borra.
